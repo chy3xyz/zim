@@ -1,0 +1,226 @@
+//! Cross-replica WebSocket fanout over PostgreSQL `LISTEN/NOTIFY`.
+//!
+//! A message handled by replica A is pushed locally to every receiver that is
+//! connected to A. Receivers connected to other replicas are published as a
+//! compact notification (`origin`, conversation, server message ID, user IDs);
+//! every replica listens and pushes to the IDs it actually holds. With no
+//! fanout (single replica), `onMessageSent` simply pushes locally as before.
+//!
+//! PostgreSQL caps a NOTIFY payload at 8000 bytes, so user IDs are chunked and
+//! the message body is re-read from `messages` by `server_msg_id` on the
+//! receiving replica instead of travelling in the notification.
+
+const std = @import("std");
+const core = @import("core");
+const zmodu = @import("zmodu");
+const c = @import("libpq");
+const config_mod = @import("config.zig");
+const db_mod = @import("db_postgres.zig");
+const ws = @import("websocket.zig");
+const sdkws = @import("sdkws");
+
+pub const info = zmodu.api.Module{
+    .name = "ws_fanout",
+    .description = "Cross-replica WebSocket push via PostgreSQL LISTEN/NOTIFY",
+    .dependencies = &.{ "db_postgres", "websocket", "config" },
+};
+
+const channel = "zim_ws_push";
+/// 120 IDs × ~40 bytes keeps a notification comfortably under 8 KB.
+const users_per_notify = 120;
+
+var g_thread: ?std.Thread = null;
+var g_running = std.atomic.Value(bool).init(false);
+var g_enabled: bool = false;
+var g_instance_id: []u8 = &.{};
+
+pub fn init() !void {
+    const allocator = core.getAllocator();
+    const cfg = config_mod.getConfig();
+    if (cfg.gateway.instance_id.len > 0) {
+        g_instance_id = try allocator.dupe(u8, cfg.gateway.instance_id);
+    } else {
+        var bytes: [8]u8 = undefined;
+        core.secureRandomBytes(&bytes);
+        const hex = std.fmt.bytesToHex(bytes, .lower);
+        g_instance_id = try std.fmt.allocPrint(allocator, "zim-{s}", .{hex});
+    }
+    if (!db_mod.isInitialized()) return;
+    g_running.store(true, .release);
+    g_thread = std.Thread.spawn(.{}, worker, .{}) catch |err| {
+        core.logJson(.{ .event = "ws_fanout_start_failed", .module = "ws_fanout", .level = "warn", .err = @errorName(err) });
+        g_running.store(false, .release);
+        return;
+    };
+    g_enabled = true;
+    core.logJson(.{ .event = "ws_fanout_ready", .instance = g_instance_id, .channel = channel });
+}
+
+pub fn deinit() void {
+    g_enabled = false;
+    if (g_thread) |t| {
+        g_running.store(false, .release);
+        t.join();
+        g_thread = null;
+    }
+    if (g_instance_id.len > 0) core.getAllocator().free(g_instance_id);
+    g_instance_id = &.{};
+}
+
+pub fn isEnabled() bool {
+    return g_enabled;
+}
+
+/// Publish to peers. `user_ids` must contain only receivers this replica did
+/// NOT push to locally.
+pub fn publishMessage(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8) void {
+    if (!g_enabled or user_ids.len == 0) return;
+    var start: usize = 0;
+    while (start < user_ids.len) : (start += users_per_notify) {
+        const end = @min(start + users_per_notify, user_ids.len);
+        publishOne(.{
+            .o = g_instance_id,
+            .c = conversation_id,
+            .s = server_msg_id,
+            .u = user_ids[start..end],
+        });
+    }
+}
+
+pub fn publishKick(user_ids: []const []const u8) void {
+    if (!g_enabled or user_ids.len == 0) return;
+    var start: usize = 0;
+    while (start < user_ids.len) : (start += users_per_notify) {
+        const end = @min(start + users_per_notify, user_ids.len);
+        publishOne(.{
+            .o = g_instance_id,
+            .k = "kick",
+            .u = user_ids[start..end],
+        });
+    }
+}
+
+const Payload = struct {
+    o: []const u8 = "",
+    k: []const u8 = "",
+    c: []const u8 = "",
+    s: []const u8 = "",
+    u: []const []const u8 = &.{},
+};
+
+fn publishOne(payload: Payload) void {
+    const allocator = core.getAllocator();
+    const json = std.json.Stringify.valueAlloc(allocator, payload, .{}) catch return;
+    defer allocator.free(json);
+    _ = db_mod.getClient().execParams("SELECT pg_notify('zim_ws_push', $1)", &.{.{ .string = json }}) catch |err| {
+        core.logJson(.{ .event = "ws_fanout_publish_failed", .module = "ws_fanout", .level = "warn", .err = @errorName(err) });
+    };
+}
+
+fn worker() void {
+    const allocator = core.getAllocator();
+    while (g_running.load(.acquire)) {
+        const conn_str = db_mod.getConnString();
+        const conn_z = dupZ(allocator, conn_str) catch return;
+        defer allocator.free(conn_z);
+        const conn = c.PQconnectdb(conn_z.ptr) orelse {
+            sleepMs(2000);
+            continue;
+        };
+        defer c.PQfinish(conn);
+        if (c.PQstatus(conn) != c.CONNECTION_OK) {
+            sleepMs(2000);
+            continue;
+        }
+        if (!execOk(conn, "LISTEN " ++ channel)) {
+            sleepMs(2000);
+            continue;
+        }
+        core.logJson(.{ .event = "ws_fanout_listening", .instance = g_instance_id });
+
+        const fd = c.PQsocket(conn);
+        while (g_running.load(.acquire)) {
+            var pfd = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            _ = std.posix.poll(&pfd, 1000) catch break;
+            if (c.PQconsumeInput(conn) == 0) break;
+            var notified = false;
+            while (true) {
+                const note = c.PQnotifies(conn);
+                if (note == null) break;
+                notified = true;
+                if (note[0].extra != null) handleNotification(std.mem.span(note[0].extra));
+                c.PQfreemem(note);
+            }
+            if (notified and c.PQstatus(conn) != c.CONNECTION_OK) break;
+        }
+        core.logJson(.{ .event = "ws_fanout_disconnected", .instance = g_instance_id });
+    }
+}
+
+fn execOk(conn: *c.PGconn, sql: [*:0]const u8) bool {
+    const res = c.PQexec(conn, sql) orelse return false;
+    defer c.PQclear(res);
+    return c.PQresultStatus(res) == c.PGRES_COMMAND_OK;
+}
+
+fn handleNotification(payload: []const u8) void {
+    var arena = std.heap.ArenaAllocator.init(core.getAllocator());
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const parsed = std.json.parseFromSlice(Payload, allocator, payload, .{}) catch return;
+    defer parsed.deinit();
+    const note = parsed.value;
+    if (note.o.len > 0 and std.mem.eql(u8, note.o, g_instance_id)) return;
+
+    if (std.mem.eql(u8, note.k, "kick")) {
+        for (note.u) |user| ws.kickUser(user, "kicked by administrator");
+        return;
+    }
+    if (note.s.len == 0 or note.u.len == 0) return;
+
+    const result = db_mod.getClient().queryParams(
+        "SELECT sender_id, receiver_id, group_id, client_msg_id, server_msg_id, content, seq, send_time, content_type, session_type " ++
+            "FROM messages WHERE server_msg_id = $1 LIMIT 1",
+        &.{.{ .string = note.s }},
+    ) catch return;
+    defer freeRows(result);
+    if (result.rows.len == 0) return;
+    const row = result.rows[0];
+    if (row.len < 10) return;
+
+    const msg = sdkws.MsgData{
+        .send_id = row[0],
+        .recv_id = row[1],
+        .group_id = row[2],
+        .client_msg_id = row[3],
+        .server_msg_id = row[4],
+        .content = row[5],
+        .seq = std.fmt.parseInt(i64, row[6], 10) catch 0,
+        .send_time = std.fmt.parseInt(i64, row[7], 10) catch 0,
+        .content_type = std.fmt.parseInt(i32, row[8], 10) catch 0,
+        .session_type = std.fmt.parseInt(i32, row[9], 10) catch 0,
+    };
+    for (note.u) |user| {
+        if (ws.hasLocalClient(user)) ws.pushMsgProtobuf(user, note.c, msg);
+    }
+}
+
+fn freeRows(result: db_mod.QueryResult) void {
+    const allocator = core.getAllocator();
+    for (result.rows) |row| {
+        for (row) |cell| allocator.free(cell);
+        allocator.free(row);
+    }
+    allocator.free(result.rows);
+}
+
+fn sleepMs(ms: u64) void {
+    std.Io.sleep(core.getIo(), .{ .nanoseconds = ms * 1_000_000 }, .real) catch {};
+}
+
+fn dupZ(allocator: std.mem.Allocator, s: []const u8) ![:0]u8 {
+    const out = try allocator.allocSentinel(u8, s.len, 0);
+    @memcpy(out[0..s.len], s);
+    return out;
+}

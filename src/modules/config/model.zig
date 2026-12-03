@@ -16,6 +16,12 @@ pub const GatewayConfig = struct {
     /// 0=DefaultNotKick 1=AllLoginButSameTermKick 2=SingleTerminalLogin
     /// 3=WebAndOther 4=AllLoginButSameClassKick 5=PCAndOther 6=Customize
     login_policy: u8 = 1,
+    /// Per-IP WebSocket handshakes per second. Raise behind a trusted proxy
+    /// (or lower it for a public edge); 0 keeps the 30/s default.
+    ws_handshake_rate: u32 = 30,
+    /// Stable identity for this replica. Auto-generated when empty; used by
+    /// cross-replica WebSocket fanout to skip the origin instance.
+    instance_id: []const u8 = "",
 };
 
 pub const JwtConfig = struct {
@@ -23,6 +29,12 @@ pub const JwtConfig = struct {
     require_strong_secret: bool = false,
     secret: []const u8,
     expiry_hours: u32,
+};
+
+pub const MetricsConfig = struct {
+    /// When set, `/metrics` requires `Authorization: Bearer <token>` (or
+    /// `?token=`). Empty keeps it public for local Prometheus scrapes.
+    token: []const u8 = "",
 };
 
 pub const RedisConfig = struct {
@@ -45,6 +57,26 @@ pub const ObjectStorageConfig = struct {
     use_ssl: bool,
 };
 
+pub const AuthConfig = struct {
+    /// DEV ONLY: return the generated verification code in the HTTP response.
+    /// Must stay false in production.
+    expose_verification_code: bool = false,
+    /// External SMS/email gateway. Receives
+    /// {phoneNumber,email,areaCode,code}; a 2xx response confirms delivery.
+    code_delivery_url: []const u8 = "",
+    code_delivery_secret: []const u8 = "",
+    code_delivery_timeout_ms: u32 = 5000,
+};
+
+pub const PushConfig = struct {
+    /// External push gateway endpoint. The worker POSTs the queued JSON
+    /// envelope here and deletes the queue item only on a 2xx response.
+    /// Empty = delivery disabled; queued notifications are retained.
+    offline_url: []const u8 = "",
+    offline_secret: []const u8 = "",
+    timeout_ms: u32 = 5000,
+};
+
 pub const WebhookConfig = struct {
     url: []const u8,
     secret: []const u8,
@@ -60,15 +92,22 @@ pub const WebhookConfig = struct {
     /// single/group message sends POST the message here and the JSON response
     /// gates the send (errCode != 0 → reject; "content" field → replace).
     before_send_url: []const u8 = "",
+    /// Generic Before callback endpoint for user/friend/group/message mutation
+    /// hooks. Request body: {eventType,payload}. errCode != 0 rejects.
+    before_url: []const u8 = "",
+    before_timeout_ms: u32 = 3000,
 };
 
 pub const Config = struct {
     database: DatabaseConfig,
     gateway: GatewayConfig,
     jwt: JwtConfig,
+    metrics: MetricsConfig = .{},
+    auth: AuthConfig = .{},
     redis: RedisConfig,
     queue: QueueConfig,
     object_storage: ObjectStorageConfig,
+    push: PushConfig = .{},
     webhook: WebhookConfig,
     log: LogConfig = .{},
 };

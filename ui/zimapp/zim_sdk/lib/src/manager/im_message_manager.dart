@@ -1,4 +1,3 @@
-
 import 'package:zim_sdk/zim_sdk.dart';
 
 class MessageManager {
@@ -19,6 +18,7 @@ class MessageManager {
         'setAdvancedMsgListener',
         _buildParam({
           'id': listener.id,
+          'listener': listener,
         }));
   }
 
@@ -51,7 +51,8 @@ class MessageManager {
           'operationID': Utils.checkOperationID(operationID),
         }));
     if (value is Message) return value;
-    return Utils.toObj<Message>(value as String, (map) => Message.fromJson(map));
+    return Utils.toObj<Message>(
+        value as String, (map) => Message.fromJson(map));
   }
 
   /// Delete a message from local storage
@@ -124,7 +125,9 @@ class MessageManager {
                 "senderID": senderID,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Insert a group chat message into local storage
   /// [groupID] Group ID
@@ -145,7 +148,9 @@ class MessageManager {
                 "senderID": senderID,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a text message
   Future<Message> createTextMessage({
@@ -159,7 +164,8 @@ class MessageManager {
           "operationID": Utils.checkOperationID(operationID),
         }));
     if (value is Message) return value;
-    return Utils.toObj<Message>(value as String, (map) => Message.fromJson(map));
+    return Utils.toObj<Message>(
+        value as String, (map) => Message.fromJson(map));
   }
 
   /// Create an @ message
@@ -185,7 +191,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create an image message
   /// [imagePath] Path
@@ -201,7 +209,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create an image message from a full path
   /// [imagePath] Path
@@ -217,7 +227,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a sound message
   /// [soundPath] Path
@@ -236,7 +248,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a sound message from a full path
   /// [soundPath] Path
@@ -255,7 +269,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a video message
   /// [videoPath] Path
@@ -279,7 +295,9 @@ class MessageManager {
                 'snapshotPath': snapshotPath,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a video message from a full path
   /// [videoPath] Path
@@ -303,7 +321,9 @@ class MessageManager {
                 'snapshotPath': snapshotPath,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a file message
   /// [filePath] Path
@@ -321,7 +341,9 @@ class MessageManager {
               'fileName': fileName,
               "operationID": Utils.checkOperationID(operationID),
             }))
-        .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+        .then((value) => value is Message
+            ? value as Message
+            : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
   }
 
   /// Create a file message from a full path
@@ -340,7 +362,9 @@ class MessageManager {
                 'fileName': fileName,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a merged message
   /// [messageList] Selected messages
@@ -361,7 +385,9 @@ class MessageManager {
                 'summaryList': summaryList,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a forwarded message
   /// [message] Message to be forwarded
@@ -376,7 +402,9 @@ class MessageManager {
               'message': message.toJson(),
               "operationID": Utils.checkOperationID(operationID),
             }))
-        .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+        .then((value) => value is Message
+            ? value as Message
+            : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
   }
 
   /// Create a location message
@@ -398,7 +426,9 @@ class MessageManager {
                 'description': description,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a custom message
   /// [data] Custom data
@@ -419,7 +449,9 @@ class MessageManager {
                 'description': description,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a quoted message
   /// [text] Reply content
@@ -437,7 +469,9 @@ class MessageManager {
                 'quoteMessage': quoteMsg.toJson(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a card message
   /// [data] Custom data
@@ -460,7 +494,9 @@ class MessageManager {
                 },
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a custom emoji message
   /// [index] Positional emoji, matched based on index
@@ -478,7 +514,9 @@ class MessageManager {
                 'data': data,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Search messages
   /// [conversationID] Query based on conversation, pass null for global search
@@ -519,7 +557,8 @@ class MessageManager {
                 },
                 'operationID': Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toObj(value, (map) => SearchResult.fromJson(map)));
+          .then((value) =>
+              Utils.toObj(value, (map) => SearchResult.fromJson(map)));
 
   /// Revoke a message
   /// [message] The message to be revoked
@@ -574,7 +613,8 @@ class MessageManager {
                 'viewType': viewType.rawValue,
                 'operationID': Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toObj(value, (map) => AdvancedMessage.fromJson(map)));
+          .then((value) =>
+              Utils.toObj(value, (map) => AdvancedMessage.fromJson(map)));
 
   /// Get chat history (newly received chat history after startMsg). Used for locating a specific message in global search and then fetching messages received after that message.
   /// [conversationID] Conversation ID, can be used for querying notifications
@@ -597,7 +637,8 @@ class MessageManager {
                 'viewType': viewType.rawValue,
                 'operationID': Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toObj(value, (map) => AdvancedMessage.fromJson(map)));
+          .then((value) =>
+              Utils.toObj(value, (map) => AdvancedMessage.fromJson(map)));
 
   Future<List<Message>> fetchSurroundingMessages(
     FetchSurroundingMessagesReq req, {
@@ -610,7 +651,8 @@ class MessageManager {
               ...req.toJson(),
               'operationID': Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toObj(value, (map) => AdvancedMessage.fromJson(map).messageList ?? []));
+        .then((value) => Utils.toObj(
+            value, (map) => AdvancedMessage.fromJson(map).messageList ?? []));
   }
 
   /// Find message details
@@ -627,7 +669,8 @@ class MessageManager {
                 'searchParams': searchParams.map((e) => e.toJson()).toList(),
                 'operationID': Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toObj(value, (map) => SearchResult.fromJson(map)));
+          .then((value) =>
+              Utils.toObj(value, (map) => SearchResult.fromJson(map)));
 
   /// Rich text message
   /// [text] Input content
@@ -646,7 +689,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Rich text message with quote
   /// [text] Content for the reply
@@ -667,7 +712,9 @@ class MessageManager {
                 'richMessageInfoList': list.map((e) => e.toJson()).toList(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Send a message
   /// [message] Message body [createImageMessageByURL],[createSoundMessageByURL],[createVideoMessageByURL],[createFileMessageByURL]
@@ -693,7 +740,9 @@ class MessageManager {
                 'isOnlineOnly': isOnlineOnly,
                 'operationID': Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create an image message by URL
   Future<Message> createImageMessageByURL({
@@ -714,7 +763,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a sound message
   Future<Message> createSoundMessageByURL({
@@ -729,7 +780,9 @@ class MessageManager {
               "operationID": Utils.checkOperationID(operationID),
             }),
           )
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a video message
   Future<Message> createVideoMessageByURL({
@@ -743,7 +796,9 @@ class MessageManager {
                 'videoElem': videoElem.toJson(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   /// Create a file message
   Future<Message> createFileMessageByURL({
@@ -757,7 +812,9 @@ class MessageManager {
                 'fileElem': fileElem.toJson(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => value is Message ? value as Message : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
+          .then((value) => value is Message
+              ? value as Message
+              : Utils.toObj<Message>(value, (map) => Message.fromJson(map)));
 
   ///
   Future setCustomBusinessListener(OnCustomBusinessListener listener) {
@@ -784,7 +841,8 @@ class MessageManager {
                 'list': list.map((e) => e.toJson()).toList(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (map) => TypeKeySetResult.fromJson(map)));
+          .then((value) =>
+              Utils.toList(value, (map) => TypeKeySetResult.fromJson(map)));
 
   Future<List<TypeKeySetResult>> deleteMessageReactionExtensions({
     required Message message,
@@ -799,7 +857,8 @@ class MessageManager {
                 'list': list,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (map) => TypeKeySetResult.fromJson(map)));
+          .then((value) =>
+              Utils.toList(value, (map) => TypeKeySetResult.fromJson(map)));
 
   Future<List<MessageTypeKeyMapping>> getMessageListReactionExtensions({
     List<Message> messageList = const [],
@@ -812,7 +871,8 @@ class MessageManager {
                 'messageList': messageList.map((e) => e.toJson()).toList(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (map) => MessageTypeKeyMapping.fromJson(map)));
+          .then((value) => Utils.toList(
+              value, (map) => MessageTypeKeyMapping.fromJson(map)));
 
   Future<List<TypeKeySetResult>> addMessageReactionExtensions({
     required Message message,
@@ -827,7 +887,8 @@ class MessageManager {
                 'list': list.map((e) => e.toJson()).toList(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (map) => TypeKeySetResult.fromJson(map)));
+          .then((value) =>
+              Utils.toList(value, (map) => TypeKeySetResult.fromJson(map)));
 
   Future<List<MessageTypeKeyMapping>> getMessageListSomeReactionExtensions({
     List<Message> messageList = const [],
@@ -842,7 +903,8 @@ class MessageManager {
                 'list': kvList.map((e) => e.toJson()).toList(),
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (map) => MessageTypeKeyMapping.fromJson(map)));
+          .then((value) => Utils.toList(
+              value, (map) => MessageTypeKeyMapping.fromJson(map)));
 
   /// Group chat gets read list
   /// [filter] 0: readed 1: unread
@@ -865,7 +927,8 @@ class MessageManager {
               'count': count,
               'operationID': Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toList(value, (map) => GroupMembersInfo.fromJson(map)));
+        .then((value) =>
+            Utils.toList(value, (map) => GroupMembersInfo.fromJson(map)));
   }
 
   /// Group chat sends read receipt
@@ -907,7 +970,10 @@ class MessageManager {
     return _channel.invokeMethod(
         'modifyMessage',
         _buildParam({
-          "req": {'message': message.toJson(), 'conversationID': conversationID},
+          "req": {
+            'message': message.toJson(),
+            'conversationID': conversationID
+          },
           "operationID": Utils.checkOperationID(operationID),
         }));
   }

@@ -40,6 +40,7 @@ part 'chat_mention_logic.dart';
 part 'chat_history_logic.dart';
 part 'chat_msg_display_logic.dart';
 part 'chat_send_logic.dart';
+part 'chat_lifecycle_logic.dart';
 
 abstract class ChatLogicBase extends SuperController {
   final imLogic = Get.find<IMController>();
@@ -160,10 +161,13 @@ abstract class ChatLogicBase extends SuperController {
 
   String get memberStr => isSingleChat ? "" : "($memberCount)";
 
-  String? get senderName => isSingleChat ? OpenIM.iMManager.userInfo.nickname : groupMembersInfo?.nickname;
+  String? get senderName => isSingleChat
+      ? OpenIM.iMManager.userInfo.nickname
+      : groupMembersInfo?.nickname;
 
   bool get isAdminOrOwner =>
-      groupMemberRoleLevel.value == GroupRoleLevel.admin || groupMemberRoleLevel.value == GroupRoleLevel.owner;
+      groupMemberRoleLevel.value == GroupRoleLevel.admin ||
+      groupMemberRoleLevel.value == GroupRoleLevel.owner;
 
   final directionalUsers = <GroupMembersInfo>[].obs;
 
@@ -171,14 +175,16 @@ abstract class ChatLogicBase extends SuperController {
 
   /// 是当前聊天窗口
 
-
   // Query multimedia messages and prepare for large image browsing.
   Future<List<Message>> searchMediaMessage() async {
-    final messageList = await OpenIM.iMManager.messageManager.searchLocalMessages(
-        conversationID: conversationInfo.conversationID,
-        messageTypeList: [MessageType.picture, MessageType.video],
-        count: 500);
-    return messageList.searchResultItems?.first.messageList?.reversed.toList() ?? [];
+    final messageList = await OpenIM.iMManager.messageManager
+        .searchLocalMessages(
+            conversationID: conversationInfo.conversationID,
+            messageTypeList: [MessageType.picture, MessageType.video],
+            count: 500);
+    return messageList.searchResultItems?.first.messageList?.reversed
+            .toList() ??
+        [];
   }
 
   void viewUserInfo(UserInfo userInfo, {bool isCard = false});
@@ -186,7 +192,8 @@ abstract class ChatLogicBase extends SuperController {
 
   void _putMemberInfo(List<GroupMembersInfo>? list);
   void clearCurAtMap();
-  void _setAtMapping({String? faceURL, required String nickname, required String userID});
+  void _setAtMapping(
+      {String? faceURL, required String nickname, required String userID});
   void _handleAtMemberList(memberList, cursor);
 
   // Abstract declarations for behaviors implemented by ChatHistoryLogic (chat_history_logic.dart).
@@ -210,331 +217,14 @@ abstract class ChatLogicBase extends SuperController {
   void parseClickEvent(Message msg);
   void closeMultiSelMode();
   void _changeInputStatus(bool focus);
-  Future _sendMessage(Message message, { String? userId, String? groupId, bool addToUI = true, bool notOSS = false, });
+  Future _sendMessage(
+    Message message, {
+    String? userId,
+    String? groupId,
+    bool addToUI = true,
+    bool notOSS = false,
+  });
   void setQuoteMsg(Message? message);
-
-  @override
-  void onReady() {
-    _readDraftText();
-    _queryUserOnlineStatus();
-    _resetGroupAtType();
-    _getInputState();
-    _clearUnreadCount();
-    onScrollToBottomLoad();
-    scrollController.addListener(() {
-      focusNode.unfocus();
-    });
-    super.onReady();
-  }
-
-  @override
-  void onInit() {
-    // timeDilation = 10.0;
-    var arguments = Get.arguments;
-    conversationInfo = arguments['conversationInfo'];
-    searchMessage = arguments['searchMessage'];
-    nickname.value = conversationInfo.showName ?? '';
-    faceUrl.value = conversationInfo.faceURL ?? '';
-    messageCache = MessageCache(conversationInfo.conversationID);
-    _initChatConfig();
-    _initPlayListener();
-    _setSdkSyncDataListener();
-
-    conversationSub = imLogic.conversationChangedSubject.listen((value) {
-      final obj = value.firstWhereOrNull((e) => e.conversationID == conversationInfo.conversationID);
-
-      if (obj != null) {
-        conversationInfo = obj;
-      }
-    });
-
-    _newMessageSubscription = imLogic.recvNewMessageSubject.listen((Message message) async {
-      if (isCurrentChat(message)) {
-        if (message.contentType == MessageType.typing) {
-        } else {
-          // if (!messageList.contains(message) && !scrollingCacheMessageList.contains(message)) {
-          if (!messageList.contains(message)) {
-            _isReceivedMessageWhenSyncing = true;
-            _parseAnnouncement(message);
-            if (isShowPopMenu.value ||
-                (scrollController.hasClients &&
-                    scrollController.positions.length == 1 &&
-                    scrollController.offset != 0)) {
-              // scrollingCacheMessageList.add(message);
-              needIncrementUnreadMsgCount = true;
-              _addMessage(message);
-            } else {
-              final exist = messageList.indexWhere((e) => e.clientMsgID == message.clientMsgID);
-              if (exist != -1) {
-                Logger.print('onRecvNewMessage: message exist ${message.toJson()}');
-                messageList[exist] = message; // 更新已存在的消息
-                messageCache.updateMessage(message); // 更新缓存
-              } else {
-                needIncrementUnreadMsgCount = true;
-                _addMessage(message);
-              }
-              scrollBottom();
-            }
-          }
-        }
-      }
-    });
-
-    // 已被撤回消息监听（新版本）
-    imLogic.onRecvMessageRevoked = (RevokedInfo info) {
-      var message = messageList.firstWhereOrNull((e) => e.clientMsgID == info.clientMsgID);
-      message?.notificationElem = NotificationElem(detail: jsonEncode(info));
-      message?.contentType = MessageType.revokeMessageNotification;
-      // message?.content = jsonEncode(info);
-      // message?.contentType = MessageType.advancedRevoke;
-      formatQuoteMessage(info.clientMsgID!);
-
-      if (info.clientMsgID == quoteMsg?.clientMsgID) {
-        quoteMsg = null;
-        quoteContent.value = '';
-
-        IMViews.showToast(StrRes.quoteContentBeRevoked);
-      }
-
-      if (null != message) {
-        messageList.refresh();
-      }
-    };
-    // 消息已读回执监听
-    imLogic.onRecvC2CReadReceipt = (List<ReadReceiptInfo> list) {
-      try {
-        for (var readInfo in list) {
-          if (readInfo.userID == userID) {
-            for (var e in messageList) {
-              if (readInfo.msgIDList?.contains(e.clientMsgID) == true) {
-                e.isRead = true;
-                e.hasReadTime = _timestamp;
-              }
-            }
-          }
-        }
-        messageList.refresh();
-      } catch (e) {}
-    };
-    // 消息已读回执监听
-    imLogic.onRecvGroupReadReceipt = (GroupMessageReceipt receipt) {
-      if (receipt.conversationID == conversationInfo.conversationID) {
-        for (var element in receipt.groupMessageReadInfo) {
-          // enum all message
-          final msg = messageList.firstWhereOrNull((e) => e.clientMsgID == element.clientMsgID);
-          if (msg != null) {
-            msg.attachedInfoElem?.groupHasReadInfo?.unreadCount = element.unreadCount;
-            msg.attachedInfoElem?.groupHasReadInfo?.hasReadCount = element.hasReadCount;
-          }
-        }
-        messageList.refresh();
-      }
-    };
-    // 消息发送进度
-    imLogic.onMsgSendProgress = (String msgId, int progress) {
-      sendProgressSub.addSafely(
-        MsgStreamEv<int>(id: msgId, value: progress),
-      );
-    };
-
-    joinedGroupAddedSub = imLogic.joinedGroupAddedSubject.listen((event) {
-      if (event.groupID == groupID) {
-        isInGroup.value = true;
-        _queryGroupInfo();
-      }
-    });
-
-    joinedGroupDeletedSub = imLogic.joinedGroupDeletedSubject.listen((event) {
-      if (event.groupID == groupID) {
-        isInGroup.value = false;
-        inputCtrl.clear();
-      }
-    });
-
-    // 有新成员进入
-    memberAddSub = imLogic.memberAddedSubject.listen((info) {
-      var groupId = info.groupID;
-      if (groupId == groupID) {
-        _putMemberInfo([info]);
-      }
-    });
-
-    memberDelSub = imLogic.memberDeletedSubject.listen((info) {
-      if (info.groupID == groupID && info.userID == OpenIM.iMManager.userID) {
-        isInGroup.value = false;
-        inputCtrl.clear();
-      }
-    });
-
-    // 成员信息改变
-    memberInfoChangedSub = imLogic.memberInfoChangedSubject.listen((info) {
-      if (info.groupID == groupID) {
-        if (info.userID == OpenIM.iMManager.userID) {
-          muteEndTime.value = info.muteEndTime ?? 0;
-          groupMemberRoleLevel.value = info.roleLevel ?? GroupRoleLevel.member;
-          groupMembersInfo = info;
-          _mutedClearAllInput();
-        }
-        _putMemberInfo([info]);
-
-        final index = ownerAndAdmin.indexWhere((element) => element.userID == info.userID);
-        if (info.roleLevel == GroupRoleLevel.member) {
-          if (index > -1) {
-            ownerAndAdmin.removeAt(index);
-          }
-        } else if (info.roleLevel == GroupRoleLevel.admin || info.roleLevel == GroupRoleLevel.owner) {
-          if (index == -1) {
-            ownerAndAdmin.add(info);
-          } else {
-            ownerAndAdmin[index] = info;
-          }
-        }
-
-        for (var msg in messageList) {
-          if (msg.sendID == info.userID) {
-            if (msg.isNotificationType) {
-              final map = json.decode(msg.notificationElem!.detail!);
-              final ntf = GroupNotification.fromJson(map);
-              ntf.opUser?.nickname = info.nickname;
-              ntf.opUser?.faceURL = info.faceURL;
-              msg.notificationElem?.detail = jsonEncode(ntf);
-            } else {
-              msg.senderFaceUrl = info.faceURL;
-              msg.senderNickname = info.nickname;
-            }
-          }
-        }
-
-        messageList.refresh();
-      }
-    });
-
-    // 群信息变化
-    groupInfoUpdatedSub = imLogic.groupInfoUpdatedSubject.listen((value) {
-      if (groupID == value.groupID) {
-        groupInfo = value;
-        nickname.value = value.groupName ?? '';
-        faceUrl.value = value.faceURL ?? '';
-        groupMutedStatus.value = value.status ?? 0;
-        memberCount.value = value.memberCount ?? 0;
-        _mutedClearAllInput();
-      }
-    });
-
-    // 好友信息变化
-    friendInfoChangedSub = imLogic.friendInfoChangedSubject.listen((value) {
-      if (userID == value.userID) {
-        nickname.value = value.getShowName();
-        faceUrl.value = value.faceURL ?? '';
-
-        for (var msg in messageList) {
-          if (msg.sendID == value.userID) {
-            msg.senderFaceUrl = value.faceURL;
-            msg.senderNickname = value.nickname;
-          }
-
-          messageCache.updateMessage(msg);
-        }
-
-        messageList.refresh();
-      }
-    });
-
-    selfInfoUpdatedSub = imLogic.selfInfoUpdatedSubject.listen((value) {
-      Logger.print('======selfInfoUpdated: $value');
-      for (var msg in messageList) {
-        if (msg.sendID == value.userID) {
-          msg.senderFaceUrl = value.faceURL;
-          msg.senderNickname = value.nickname;
-        }
-
-        messageCache.updateMessage(msg);
-      }
-
-      messageList.refresh();
-    });
-
-    // Subscribe to blacklist events (do not overwrite global callbacks)
-    imLogic.blacklistAddedSubject.listen((value) {
-      if (value.userID == userID) {
-        isInBlacklist.value = true;
-      }
-    });
-
-    imLogic.blacklistDeletedSubject.listen((value) {
-      if (value.userID == userID) {
-        isInBlacklist.value = false;
-      }
-    });
-    // 自定义消息点击事件
-    // clickSubject.listen((Message message) {
-    //   parseClickEvent(message);
-    // });
-
-    // 输入框监听
-    inputCtrl.addListener(() {
-      sendTypingMsg(focus: true);
-      if (_debounce?.isActive ?? false) _debounce?.cancel();
-
-      _debounce = Timer(1.seconds, () {
-        sendTypingMsg(focus: false);
-      });
-      _updateDartText(createDraftText());
-      clearCurAtMap();
-    });
-
-    // 输入框聚焦
-    focusNode.addListener(() {
-      _lastCursorIndex = inputCtrl.selection.start;
-      focusNodeChanged(focusNode.hasFocus);
-    });
-
-    imLogic.inputStateChangedSubject.listen((value) {
-      if (value.conversationID == conversationInfo.conversationID && value.userID == userID) {
-        typing.value = value.platformIDs?.isNotEmpty == true;
-      }
-    });
-
-    // imLogic.conversationChangedSubject.listen((newList) {
-    //   for (var newValue in newList) {
-    //     if (newValue.conversationID == info?.conversationID) {
-    //       burnAfterReading.value = newValue.isPrivateChat!;
-    //       break;
-    //     }
-    //   }
-    // });
-
-    imLogic.onMessageDeleted = (msg) {
-      if (msg.groupID == groupID || msg.sendID == userID) {
-        final msgId = msg.clientMsgID;
-        messageList.removeWhere((element) => element.clientMsgID == msgId);
-        if (msgId != null) {
-          _messageIds.remove(msgId);
-          _formatQuoteRevokeMessage(messageList);
-        }
-      }
-    };
-
-    _setupTotalUnreadMsgCount();
-    _setupScrollObserver();
-
-    Future.delayed(const Duration(seconds: 1), () {
-      showUnreadTip.value = true;
-    });
-
-    super.onInit();
-  }
-
-  @override
-
-  void _setupTotalUnreadMsgCount() async {
-    totalUnreadMsgCount.value = int.parse(await OpenIM.iMManager.conversationManager.getTotalUnreadMsgCount());
-
-    unreadMsgCountEventSubscription = imLogic.unreadMsgCountEventSubject.listen((count) {
-      totalUnreadMsgCount.value = count;
-    });
-  }
-
 
   Widget buildUnreadTipView() {
     return Obx(() => ChatUnreadTipView(
@@ -547,18 +237,11 @@ abstract class ChatLogicBase extends SuperController {
         ));
   }
 
-
-
-
-
-
   Future chatSetup() => isSingleChat
       ? AppNavigator.startChatSetup(conversationInfo: conversationInfo)
       : AppNavigator.startGroupChatSetup(conversationInfo: conversationInfo);
 
-
   /// 记录群成员信息
-
 
   /// 发送文字内容，包含普通内容，引用回复内容，@内容
 
@@ -578,28 +261,33 @@ abstract class ChatLogicBase extends SuperController {
 
   /// 合并转发
 
-
-  Future<({List<String> summarys, List<Message> messages})> createSummarys() async {
+  Future<({List<String> summarys, List<Message> messages})>
+      createSummarys() async {
     final completeMessageList = List<Message>.from(multiSelList.value);
     final tempMultiSelList = multiSelList.value.take(4).toList();
     var summaryList = <String>[];
 
     if (isSingleChat) {
-      final friends = await OpenIM.iMManager.friendshipManager.getFriendsInfo(userIDList: [userID!]);
+      final friends = await OpenIM.iMManager.friendshipManager
+          .getFriendsInfo(userIDList: [userID!]);
 
       if (friends.isNotEmpty) {
         summaryList = tempMultiSelList
-            .map((msg) => '${friends.first.nickname}：${IMUtils.parseMsg(msg, replaceIdToNickname: true)}')
+            .map((msg) =>
+                '${friends.first.nickname}：${IMUtils.parseMsg(msg, replaceIdToNickname: true)}')
             .toList();
       } else {
-        final users = await OpenIM.iMManager.userManager.getUsersInfo(userIDList: [userID!]);
+        final users = await OpenIM.iMManager.userManager
+            .getUsersInfo(userIDList: [userID!]);
         summaryList = tempMultiSelList
-            .map((msg) => '${users.first.nickname}：${IMUtils.parseMsg(msg, replaceIdToNickname: true)}')
+            .map((msg) =>
+                '${users.first.nickname}：${IMUtils.parseMsg(msg, replaceIdToNickname: true)}')
             .toList();
       }
     } else {
       final userIDs = tempMultiSelList.map((e) => e.sendID!).toList();
-      final groupMembers = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+      final groupMembers =
+          await OpenIM.iMManager.groupManager.getGroupMembersInfo(
         groupID: groupID!,
         userIDList: userIDs,
       );
@@ -610,7 +298,8 @@ abstract class ChatLogicBase extends SuperController {
                 '${groupMembers.firstWhere((e) => e.userID == msg.sendID).nickname}：${IMUtils.parseMsg(msg, replaceIdToNickname: true)}')
             .toList();
       } else {
-        final users = await OpenIM.iMManager.userManager.getUsersInfo(userIDList: userIDs);
+        final users = await OpenIM.iMManager.userManager
+            .getUsersInfo(userIDList: userIDs);
         summaryList = tempMultiSelList
             .map((msg) =>
                 '${users.firstWhere((e) => e.userID == msg.sendID).nickname}：${IMUtils.parseMsg(msg, replaceIdToNickname: true)}')
@@ -623,12 +312,14 @@ abstract class ChatLogicBase extends SuperController {
 
   Future<String> _querySenderNickname() async {
     if (isSingleChat) {
-      final friends = await OpenIM.iMManager.friendshipManager.getFriendsInfo(userIDList: [userID!]);
+      final friends = await OpenIM.iMManager.friendshipManager
+          .getFriendsInfo(userIDList: [userID!]);
 
       if (friends.isNotEmpty) {
         return friends.first.nickname ?? '';
       } else {
-        final users = await OpenIM.iMManager.userManager.getUsersInfo(userIDList: [userID!]);
+        final users = await OpenIM.iMManager.userManager
+            .getUsersInfo(userIDList: [userID!]);
 
         return users.first.nickname ?? '';
       }
@@ -643,11 +334,9 @@ abstract class ChatLogicBase extends SuperController {
 
   /// 发送自定义消息
 
-
   ///  消息发送成功
 
   ///  消息发送失败
-
 
   /// todo
 
@@ -670,10 +359,13 @@ abstract class ChatLogicBase extends SuperController {
       context: context,
       useRootNavigator: true, // Use root Navigator with opaque PageRouteBuilder
       builder: (dialogContext) => CustomDialog(
-        title: isMultiple ? StrRes.deleteMessagesHint : StrRes.deleteMessageHint,
+        title:
+            isMultiple ? StrRes.deleteMessagesHint : StrRes.deleteMessageHint,
         alignment: Alignment.centerLeft,
         showCheckbox: false,
-        checkboxText: isMultiple ? StrRes.approveToOthersMultiple : StrRes.approveToOthers,
+        checkboxText: isMultiple
+            ? StrRes.approveToOthersMultiple
+            : StrRes.approveToOthers,
         initialCheckboxValue: deleteForOther,
       ),
     );
@@ -690,8 +382,11 @@ abstract class ChatLogicBase extends SuperController {
         }
       }
 
-      final clientMsgIDs =
-          messages.map((message) => message.clientMsgID).where((id) => id != null).cast<String>().toList();
+      final clientMsgIDs = messages
+          .map((message) => message.clientMsgID)
+          .where((id) => id != null)
+          .cast<String>()
+          .toList();
 
       if (clientMsgIDs.isEmpty) {
         IMViews.showToast('No valid messages to delete');
@@ -711,7 +406,6 @@ abstract class ChatLogicBase extends SuperController {
   }
 
   /// 批量删除
-
 
   /// 合并转发
   // void mergeForward() async {
@@ -755,9 +449,11 @@ abstract class ChatLogicBase extends SuperController {
   _markMessageAsRead(Message message) async {
     if (!message.isRead! && message.sendID != OpenIM.iMManager.userID) {
       try {
-        Logger.print('mark conversation message as read：${message.clientMsgID!} ${message.isRead}');
+        Logger.print(
+            'mark conversation message as read：${message.clientMsgID!} ${message.isRead}');
         await OpenIM.iMManager.conversationManager
-            .markConversationMessageAsRead(conversationID: conversationInfo.conversationID);
+            .markConversationMessageAsRead(
+                conversationID: conversationInfo.conversationID);
       } catch (e) {
         Logger.print(
             'failed to send group message read receipt： ${message.clientMsgID} ${message.isRead} display is read: ${groupInfo?.displayIsRead}');
@@ -765,11 +461,13 @@ abstract class ChatLogicBase extends SuperController {
         Logger.print(
             'send group[$isGroupChat] message read receipt： ${message.clientMsgID} ${message.isRead} display is read: ${groupInfo?.displayIsRead}');
         if (isGroupChat) {
-          groupInfo ??= (await OpenIM.iMManager.groupManager.getGroupsInfo(groupIDList: [groupID!])).firstOrNull;
+          groupInfo ??= (await OpenIM.iMManager.groupManager
+                  .getGroupsInfo(groupIDList: [groupID!]))
+              .firstOrNull;
 
           if (groupInfo?.displayIsRead != false) {
-            await OpenIM.iMManager.messageManager
-                .sendGroupMessageReadReceipt(conversationInfo.conversationID, [message.clientMsgID!]);
+            await OpenIM.iMManager.messageManager.sendGroupMessageReadReceipt(
+                conversationInfo.conversationID, [message.clientMsgID!]);
           }
         }
 
@@ -783,17 +481,12 @@ abstract class ChatLogicBase extends SuperController {
 
   _clearUnreadCount() {
     if (conversationInfo.unreadCount > 0) {
-      OpenIM.iMManager.conversationManager
-          .markConversationMessageAsRead(conversationID: conversationInfo.conversationID);
+      OpenIM.iMManager.conversationManager.markConversationMessageAsRead(
+          conversationID: conversationInfo.conversationID);
     }
   }
 
-
-
   /// 多选删除
-
-
-
 
   /// 触摸其他地方强制关闭工具箱
 
@@ -822,8 +515,6 @@ abstract class ChatLogicBase extends SuperController {
 
   /// 名片
 
-
-
   TextSpan? directionalText() {
     if (directionalUsers.isNotEmpty) {
       final temp = <TextSpan>[];
@@ -847,7 +538,6 @@ abstract class ChatLogicBase extends SuperController {
     return null;
   }
 
-
   /// 处理消息点击事件
 
   /// 点击引用消息
@@ -855,11 +545,6 @@ abstract class ChatLogicBase extends SuperController {
   // 长按引用消息后，会定位到原消息位置
 
   /// 群聊天长按头像为@用户
-
-
-
-
-
 
   /// 读取草稿
 
@@ -888,9 +573,10 @@ abstract class ChatLogicBase extends SuperController {
 
   String? get subTile => typing.value ? StrRes.typing : onlineStatusDesc.value;
 
-
   bool enabledReadStatus(Message message) {
-    if (message.isNotificationType || message.isCallType || (isGroupChat && groupInfo?.displayIsRead != true)) {
+    if (message.isNotificationType ||
+        message.isCallType ||
+        (isGroupChat && groupInfo?.displayIsRead != true)) {
       return false;
     }
     return true;
@@ -907,8 +593,6 @@ abstract class ChatLogicBase extends SuperController {
     }
     return null;
   }
-
-
 
   void addEmoji(Message message) {
     if (message.contentType == MessageType.picture) {
@@ -939,7 +623,8 @@ abstract class ChatLogicBase extends SuperController {
   void sendFavoritePic(int index, String url) async {
     var emoji = cacheLogic.favoriteList.elementAt(index);
     var message = await OpenIM.iMManager.messageManager.createFaceMessage(
-      data: json.encode({'url': emoji.url, 'width': emoji.width, 'height': emoji.height}),
+      data: json.encode(
+          {'url': emoji.url, 'width': emoji.width, 'height': emoji.height}),
     );
     _sendMessage(message);
   }
@@ -1033,15 +718,14 @@ abstract class ChatLogicBase extends SuperController {
         var diff = (end - _timestamp) ~/ 1000;
 
         if (diff > 0) {
-          privateMessageList.addIf(() => !privateMessageList.contains(message), message);
+          privateMessageList.addIf(
+              () => !privateMessageList.contains(message), message);
         }
         return diff < 0 ? 0 : diff;
       }
     }
     return 0;
   }
-
-  static int get _timestamp => DateTime.now().millisecondsSinceEpoch;
 
   /// 退出页面即把所有当前已展示的私聊消息删除
   void destroyMsg() {
@@ -1063,7 +747,8 @@ abstract class ChatLogicBase extends SuperController {
       userIDList: [OpenIM.iMManager.userID],
     );
     groupMembersInfo = list.firstOrNull;
-    groupMemberRoleLevel.value = groupMembersInfo?.roleLevel ?? GroupRoleLevel.member;
+    groupMemberRoleLevel.value =
+        groupMembersInfo?.roleLevel ?? GroupRoleLevel.member;
     muteEndTime.value = groupMembersInfo?.muteEndTime ?? 0;
     if (null != groupMembersInfo) {
       memberUpdateInfoMap[OpenIM.iMManager.userID] = groupMembersInfo!;
@@ -1075,7 +760,8 @@ abstract class ChatLogicBase extends SuperController {
 
   Future _queryOwnerAndAdmin() async {
     if (isGroupChat) {
-      ownerAndAdmin = await OpenIM.iMManager.groupManager.getGroupMemberList(groupID: groupID!, filter: 5, count: 20);
+      ownerAndAdmin = await OpenIM.iMManager.groupManager
+          .getGroupMemberList(groupID: groupID!, filter: 5, count: 20);
     }
     return;
   }
@@ -1119,7 +805,9 @@ abstract class ChatLogicBase extends SuperController {
   /// 1普通成员, 2群主，3管理员
   bool get havePermissionMute =>
       isGroupChat &&
-      (groupInfo?.ownerUserID == OpenIM.iMManager.userID /*||
+      (groupInfo?.ownerUserID ==
+          OpenIM.iMManager
+              .userID /*||
           groupMembersInfo?.roleLevel == 2*/
       );
 
@@ -1132,8 +820,10 @@ abstract class ChatLogicBase extends SuperController {
 
   void _queryUserOnlineStatus() {
     if (isSingleChat) {
-      OpenIM.iMManager.userManager.subscribeUsersStatus([userID!]).then((value) {
-        final status = value.firstWhereOrNull((element) => element.userID == userID);
+      OpenIM.iMManager.userManager
+          .subscribeUsersStatus([userID!]).then((value) {
+        final status =
+            value.firstWhereOrNull((element) => element.userID == userID);
         _configUserStatusChanged(status);
       });
       userStatusChangedSub = imLogic.userStatusChangedSubject.listen((value) {
@@ -1153,8 +843,9 @@ abstract class ChatLogicBase extends SuperController {
   void _configUserStatusChanged(UserStatusInfo? status) {
     if (status != null) {
       onlineStatus.value = status.status == 1;
-      onlineStatusDesc.value =
-          status.status == 0 ? StrRes.offline : _onlineStatusDes(status.platformIDs!) + StrRes.online;
+      onlineStatusDesc.value = status.status == 0
+          ? StrRes.offline
+          : _onlineStatusDes(status.platformIDs!) + StrRes.online;
     }
   }
 
@@ -1220,7 +911,6 @@ abstract class ChatLogicBase extends SuperController {
       isInBlacklist.value = user != null;
     }
   }
-
 
   /// 未超过24小时
   bool isExceed24H(Message message) {
@@ -1329,17 +1019,20 @@ abstract class ChatLogicBase extends SuperController {
   }
 
   /// 存在未读的公告
-  bool _isExitUnreadAnnouncement() => conversationInfo.groupAtType == GroupAtType.groupNotification;
+  bool _isExitUnreadAnnouncement() =>
+      conversationInfo.groupAtType == GroupAtType.groupNotification;
 
   /// 是公告消息
   bool isAnnouncementMessage(message) => _getAnnouncement(message) != null;
 
   String? _getAnnouncement(Message message) {
-    if (message.contentType! == MessageType.groupInfoSetAnnouncementNotification) {
+    if (message.contentType! ==
+        MessageType.groupInfoSetAnnouncementNotification) {
       final elem = message.notificationElem!;
       final map = json.decode(elem.detail!);
       final notification = GroupNotification.fromJson(map);
-      if (notification.group?.notification != null && notification.group!.notification!.isNotEmpty) {
+      if (notification.group?.notification != null &&
+          notification.group!.notification!.isNotEmpty) {
         return notification.group!.notification!;
       }
     }
@@ -1350,7 +1043,9 @@ abstract class ChatLogicBase extends SuperController {
     final not = GroupNotification(group: group);
     final elem = NotificationElem(detail: jsonEncode(not));
 
-    return Message(notificationElem: elem, contentType: MessageType.groupInfoSetAnnouncementNotification);
+    return Message(
+        notificationElem: elem,
+        contentType: MessageType.groupInfoSetAnnouncementNotification);
   }
 
   /// 新消息为公告
@@ -1365,14 +1060,17 @@ abstract class ChatLogicBase extends SuperController {
   /// 预览公告
   void previewGroupAnnouncement() async {
     if (null != groupInfo) {
-      pinnedMsgs.removeWhere((e) => e.contentType == MessageType.groupInfoSetAnnouncementNotification);
-      await AppNavigator.startEditGroupAnnouncement(groupID: groupInfo!.groupID);
+      pinnedMsgs.removeWhere((e) =>
+          e.contentType == MessageType.groupInfoSetAnnouncementNotification);
+      await AppNavigator.startEditGroupAnnouncement(
+          groupID: groupInfo!.groupID);
     }
   }
 
   void closeGroupAnnouncement() {
     if (null != groupInfo) {
-      pinnedMsgs.removeWhere((e) => e.contentType == MessageType.groupInfoSetAnnouncementNotification);
+      pinnedMsgs.removeWhere((e) =>
+          e.contentType == MessageType.groupInfoSetAnnouncementNotification);
     }
   }
 
@@ -1382,10 +1080,13 @@ abstract class ChatLogicBase extends SuperController {
   bool get isMuted => isGroupMuted || isUserMuted || isInBlacklist.value;
 
   /// 群开启禁言，排除群组跟管理员
-  bool get isGroupMuted => groupMutedStatus.value == 3 && groupMemberRoleLevel.value == GroupRoleLevel.member;
+  bool get isGroupMuted =>
+      groupMutedStatus.value == 3 &&
+      groupMemberRoleLevel.value == GroupRoleLevel.member;
 
   /// 单独被禁言
-  bool get isUserMuted => muteEndTime.value > DateTime.now().millisecondsSinceEpoch;
+  bool get isUserMuted =>
+      muteEndTime.value > DateTime.now().millisecondsSinceEpoch;
 
   /// 禁言提示
   String? get hintText => isInBlacklist.value
@@ -1425,10 +1126,12 @@ abstract class ChatLogicBase extends SuperController {
     if (result == true) {
       if (isGroupChat) {
         // 群组或管理员撤回群成员的消息
-        var list = await LoadingView.singleton
-            .wrap(asyncFunction: () => OpenIM.iMManager.groupManager.getGroupMemberList(groupID: groupID!, filter: 5));
+        var list = await LoadingView.singleton.wrap(
+            asyncFunction: () => OpenIM.iMManager.groupManager
+                .getGroupMemberList(groupID: groupID!, filter: 5));
         var sender = list.firstWhereOrNull((e) => e.userID == message.sendID);
-        var revoker = list.firstWhereOrNull((e) => e.userID == OpenIM.iMManager.userID);
+        var revoker =
+            list.firstWhereOrNull((e) => e.userID == OpenIM.iMManager.userID);
 
         if (message.sendID == OpenIM.iMManager.userID) {
           canRevoke = true;
@@ -1478,7 +1181,8 @@ abstract class ChatLogicBase extends SuperController {
         ),
       );
       message.contentType = MessageType.revokeMessageNotification;
-      message.notificationElem = NotificationElem(detail: jsonEncode(_buildRevokeInfo(message)));
+      message.notificationElem =
+          NotificationElem(detail: jsonEncode(_buildRevokeInfo(message)));
       formatQuoteMessage(message.clientMsgID!);
       messageList.refresh();
     } catch (e) {
@@ -1509,6 +1213,63 @@ abstract class ChatLogicBase extends SuperController {
         message.isQuoteType;
   }
 
+  /// Only own, already-sent plain text messages can be edited.
+  bool showEditMenu(Message message) {
+    return message.status == MessageStatus.succeeded &&
+        !isPreviewChat &&
+        message.sendID == OpenIM.iMManager.userID &&
+        message.contentType == MessageType.text &&
+        (message.seq ?? 0) > 0;
+  }
+
+  Future<void> editMessage(Message message) async {
+    final original = message.textElem?.content ?? '';
+    if (original.isEmpty) return;
+    final controller = TextEditingController(text: original);
+    final result = await Get.dialog<String>(
+      AlertDialog(
+        title: Text(StrRes.edit),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          minLines: 1,
+          maxLines: 4,
+          maxLength: 2000,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(),
+            child: Text(StrRes.cancel),
+          ),
+          TextButton(
+            onPressed: () {
+              final text = IMUtils.safeTrim(controller.text);
+              if (text.isEmpty) return;
+              Get.back<String>(result: text);
+            },
+            child: Text(StrRes.confirm),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null || result == original) return;
+    try {
+      final edited = Message.fromJson(message.toJson());
+      (edited.textElem ??= TextElem()).content = result;
+      await OpenIM.iMManager.messageManager.modifyMessage(
+        conversationID: conversationInfo.conversationID,
+        message: edited,
+      );
+      (message.textElem ??= TextElem()).content = result;
+      messageList.refresh();
+      IMViews.showToast(StrRes.saveSuccessfully);
+    } catch (e) {
+      Logger.print('editMessage failed: $e');
+      IMViews.showToast(StrRes.saveFailed);
+    }
+  }
+
   /// 删除菜单
   bool showDelMenu(Message message) {
     return !message.isPrivateType;
@@ -1519,7 +1280,10 @@ abstract class ChatLogicBase extends SuperController {
     if (message.status != MessageStatus.succeeded) {
       return false;
     }
-    if (message.isNotificationType || message.isPrivateType || message.isCallType || message.isTagVoiceType) {
+    if (message.isNotificationType ||
+        message.isPrivateType ||
+        message.isCallType ||
+        message.isTagVoiceType) {
       return false;
     }
     return true;
@@ -1558,12 +1322,15 @@ abstract class ChatLogicBase extends SuperController {
       // 群主或管理员
       if (groupMemberRoleLevel.value == GroupRoleLevel.owner ||
           (groupMemberRoleLevel.value == GroupRoleLevel.admin &&
-              ownerAndAdmin.firstWhereOrNull((element) => element.userID == message.sendID) == null)) {
+              ownerAndAdmin.firstWhereOrNull(
+                      (element) => element.userID == message.sendID) ==
+                  null)) {
         return true;
       }
     }
     if (message.sendID == OpenIM.iMManager.userID) {
-      if (DateTime.now().millisecondsSinceEpoch - (message.sendTime ??= 0) < (1000 * 60 * 5)) {
+      if (DateTime.now().millisecondsSinceEpoch - (message.sendTime ??= 0) <
+          (1000 * 60 * 5)) {
         return true;
       }
     }
@@ -1575,7 +1342,9 @@ abstract class ChatLogicBase extends SuperController {
     if (message.status != MessageStatus.succeeded || isPreviewChat) {
       return false;
     }
-    if (message.isNotificationType || message.isPrivateType || message.isCallType) {
+    if (message.isNotificationType ||
+        message.isPrivateType ||
+        message.isCallType) {
       return false;
     }
     return true;
@@ -1591,7 +1360,8 @@ abstract class ChatLogicBase extends SuperController {
       return false;
     }
 
-    if (message.isPictureType && message.pictureElem?.sourcePicture?.url != null) {
+    if (message.isPictureType &&
+        message.pictureElem?.sourcePicture?.url != null) {
       return !cacheLogic.isEmojiExist(message.pictureElem!.sourcePicture!.url!);
     }
 
@@ -1618,7 +1388,9 @@ abstract class ChatLogicBase extends SuperController {
   }
 
   WillPopCallback? willPop() {
-    return multiSelMode.value || isShowPopMenu.value ? () async => this.exit() : null;
+    return multiSelMode.value || isShowPopMenu.value
+        ? () async => this.exit()
+        : null;
   }
 
   /// 当滚动位置处于底部时，将新镇的消息放入列表里
@@ -1638,12 +1410,14 @@ abstract class ChatLogicBase extends SuperController {
       var data = message.customElem!.data;
       var map = json.decode(data!);
       var customType = map['customType'];
-      return customType == CustomMessageType.deletedByFriend || customType == CustomMessageType.blockedByFriend;
+      return customType == CustomMessageType.deletedByFriend ||
+          customType == CustomMessageType.blockedByFriend;
     }
     return false;
   }
 
-  void sendFriendVerification() => AppNavigator.startSendVerificationApplication(userID: userID);
+  void sendFriendVerification() =>
+      AppNavigator.startSendVerificationApplication(userID: userID);
 
   void _setSdkSyncDataListener() {
     connectionSub = imLogic.imSdkStatusPublishSubject.listen((value) {
@@ -1679,7 +1453,9 @@ abstract class ChatLogicBase extends SuperController {
   }
 
   bool showBubbleBg(Message message) {
-    return !isNotificationType(message) && !isFailedHintMessage(message) && !isRevokeMessage(message);
+    return !isNotificationType(message) &&
+        !isFailedHintMessage(message) &&
+        !isRevokeMessage(message);
   }
 
   bool isRevokeMessage(Message message) {
@@ -1687,12 +1463,15 @@ abstract class ChatLogicBase extends SuperController {
   }
 
   void markRevokedMessage(Message message) {
-    if (message.contentType == MessageType.text || message.contentType == MessageType.atText || message.isQuoteType) {
+    if (message.contentType == MessageType.text ||
+        message.contentType == MessageType.atText ||
+        message.isQuoteType) {
       revokedTextMessage[message.clientMsgID!] = jsonEncode(message);
     }
   }
 
-  bool canEditMessage(Message message) => revokedTextMessage.containsKey(message.clientMsgID);
+  bool canEditMessage(Message message) =>
+      revokedTextMessage.containsKey(message.clientMsgID);
 
   void reEditMessage(Message message) {
     final value = revokedTextMessage[message.clientMsgID!]!;
@@ -1729,13 +1508,15 @@ abstract class ChatLogicBase extends SuperController {
 
   void favoriteMessage(Message message) {
     final jsonStr = jsonEncode(message.toJson());
-    Apis.addFavoriteMessage(uuid: message.clientMsgID!, content: jsonStr).then((value) {
+    Apis.addFavoriteMessage(uuid: message.clientMsgID!, content: jsonStr)
+        .then((value) {
       if (value != null) {
         IMViews.showToast(StrRes.favoriteSuccess);
       }
     }).catchError((error) {
       if (error is (int, String)) {
-        IMViews.showToast(error.$1 == 1003 ? StrRes.collectRepeat : StrRes.collectFailed);
+        IMViews.showToast(
+            error.$1 == 1003 ? StrRes.collectRepeat : StrRes.collectFailed);
       }
     });
   }
@@ -1775,9 +1556,6 @@ abstract class ChatLogicBase extends SuperController {
     return messageCache.hasMore;
   }
 
-
-
-
   bool _isBeDeleteMessage(Message message) {
     final isPrivate = message.attachedInfoElem?.isPrivateChat ?? false;
     final hasReadTime = message.hasReadTime ?? 0;
@@ -1788,21 +1566,25 @@ abstract class ChatLogicBase extends SuperController {
   }
 
   void _formatQuoteRevokeMessage(List<Message> list) {
-    final msgs = list.where((msg) => msg.contentType == MessageType.quote).toList();
+    final msgs =
+        list.where((msg) => msg.contentType == MessageType.quote).toList();
 
     for (final message in msgs) {
       final quoteMessage = message.quoteMessage;
-      final isBurnAfterReadingDelete = quoteMessage?.attachedInfoElem?.isPrivateChat == true &&
-          !list.any((msg) => msg.clientMsgID == quoteMessage?.clientMsgID);
-      if (quoteMessage?.contentType != MessageType.revokeMessageNotification && !isBurnAfterReadingDelete) {
+      final isBurnAfterReadingDelete =
+          quoteMessage?.attachedInfoElem?.isPrivateChat == true &&
+              !list.any((msg) => msg.clientMsgID == quoteMessage?.clientMsgID);
+      if (quoteMessage?.contentType != MessageType.revokeMessageNotification &&
+          !isBurnAfterReadingDelete) {
         continue;
       }
 
       final textEelemt = quoteMessage?.textElem ?? TextElem();
       textEelemt.content = StrRes.quoteContentBeRevoked;
       message.quoteMessage?.textElem = textEelemt;
-      message.quoteMessage?.contentType =
-          isBurnAfterReadingDelete ? MessageType.burnAfterReadingNotification : MessageType.revokeMessageNotification;
+      message.quoteMessage?.contentType = isBurnAfterReadingDelete
+          ? MessageType.burnAfterReadingNotification
+          : MessageType.revokeMessageNotification;
     }
   }
 
@@ -1849,33 +1631,16 @@ abstract class ChatLogicBase extends SuperController {
       }
     }
   }
-
-  @override
-  void onDetached() {
-    // TODO: implement onDetached
-  }
-
-  @override
-  void onHidden() {
-    // TODO: implement onHidden
-  }
-
-  @override
-  void onInactive() {
-    // TODO: implement onInactive
-  }
-
-  @override
-  void onPaused() {
-    // TODO: implement onPaused
-  }
-
-  @override
-  void onResumed() {
-    _loadHistoryForSyncEnd();
-  }
 }
 
-/// Concrete controller — ChatLogicBase holds fields + lifecycle; send-family
-/// behaviors come from ChatSendLogic (see chat_send_logic.dart).
-class ChatLogic extends ChatLogicBase with ChatSendLogic, ChatMsgDisplayLogic, ChatHistoryLogic, ChatMentionLogic {}
+/// Concrete controller — ChatLogicBase holds fields and abstract seams; the
+/// behavior mixins supply send/display/history/mention/lifecycle logic.
+class ChatLogic extends ChatLogicBase
+    with
+        ChatSendLogic,
+        ChatMsgDisplayLogic,
+        ChatHistoryLogic,
+        ChatMentionLogic,
+        ChatLifecycleLogic {}
+
+int get _timestamp => DateTime.now().millisecondsSinceEpoch;

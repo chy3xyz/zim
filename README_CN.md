@@ -34,7 +34,7 @@
 
 ## 快速开始
 
-前置：Zig 0.17.0-dev.1970、PostgreSQL 15+、libpq 头文件。
+前置：Zig 0.17.1（最新稳定版）、PostgreSQL 15+、libpq 头文件。
 
 ```bash
 # 1. 数据库（迁移在启动时自动应用）

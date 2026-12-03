@@ -3,8 +3,9 @@ import 'package:openim_common/openim_common.dart';
 import 'package:sprintf/sprintf.dart';
 import 'package:uuid/uuid.dart';
 
+import 'token_store.dart';
+
 class DataSp {
-  static const _loginCertificate = 'loginCertificate';
   static const _loginAccount = 'loginAccount';
   static const _server = "server";
   static const _ip = 'ip';
@@ -28,6 +29,7 @@ class DataSp {
 
   static Future<void> init() async {
     await SpUtil().init();
+    await TokenStore.init();
   }
 
   static String getKey(String key, {String key2 = ""}) {
@@ -40,8 +42,8 @@ class DataSp {
 
   static String? get userID => getLoginCertificate()?.userID;
 
-  static Future<bool>? putLoginCertificate(LoginCertificate lc) {
-    return SpUtil().putObject(_loginCertificate, lc);
+  static Future<void> putLoginCertificate(LoginCertificate lc) {
+    return TokenStore.save(lc);
   }
 
   /// {
@@ -61,11 +63,11 @@ class DataSp {
   static String? getWebServerKey() => SpUtil().getString(webServerKeyKey);
 
   static LoginCertificate? getLoginCertificate() {
-    return SpUtil().getObj(_loginCertificate, (v) => LoginCertificate.fromJson(v.cast()));
+    return TokenStore.certificate;
   }
 
-  static Future<bool>? removeLoginCertificate() {
-    return SpUtil().remove(_loginCertificate);
+  static Future<void> removeLoginCertificate() {
+    return TokenStore.clear();
   }
 
   static Map? getLoginAccount() {
@@ -113,20 +115,24 @@ class DataSp {
     return SpUtil().getInt(_language);
   }
 
-  static Future<bool>? putHaveReadUnHandleGroupApplication(List<String> idList) {
+  static Future<bool>? putHaveReadUnHandleGroupApplication(
+      List<String> idList) {
     return SpUtil().putStringList(getKey(_groupApplication), idList);
   }
 
   static Future<bool>? putHaveReadUnHandleGroupApplicationTime() {
-    return SpUtil().putInt(getKey(_groupApplicationTime), DateTime.now().millisecondsSinceEpoch);
+    return SpUtil().putInt(
+        getKey(_groupApplicationTime), DateTime.now().millisecondsSinceEpoch);
   }
 
-  static Future<bool>? putHaveReadUnHandleFriendApplication(List<String> idList) {
+  static Future<bool>? putHaveReadUnHandleFriendApplication(
+      List<String> idList) {
     return SpUtil().putStringList(getKey(_friendApplication), idList);
   }
 
   static Future<bool>? putHaveReadUnHandleFriendApplicationTime() {
-    return SpUtil().putInt(getKey(_friendApplicationTime), DateTime.now().millisecondsSinceEpoch);
+    return SpUtil().putInt(
+        getKey(_friendApplicationTime), DateTime.now().millisecondsSinceEpoch);
   }
 
   static List<String>? getHaveReadUnHandleGroupApplication() {

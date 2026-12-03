@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:openim/core/im_callback.dart';
 import 'package:openim/pages/home/home_logic.dart';
 import 'package:openim_common/openim_common.dart';
+import 'package:openim_working_circle/openim_working_circle.dart';
 
 import '../../utils/auth/services/oauth_service_factory.dart';
 import '../../core/controller/im_controller.dart';
@@ -13,8 +14,14 @@ import '../../routes/app_navigator.dart';
 class MineLogic extends GetxController {
   final imLogic = Get.find<IMController>();
   final pushController = Get.find<PushController>();
+  final homeLogic = Get.find<HomeLogic>();
 
   late StreamSubscription kickedOfflineSub;
+
+  void workMoments() {
+    homeLogic.clearMomentsCount();
+    WNavigator.startWorkMomentsList();
+  }
 
   void viewMyQrcode() => AppNavigator.startMyQrcode();
 
@@ -63,6 +70,9 @@ class MineLogic extends GetxController {
   }
 
   void _resetAppState() {
+    // Drop the in-memory token as well as the persisted certificate so the
+    // login page never sends a stale token header.
+    ApiService().clearToken();
     try {
       Get.find<HomeLogic>().conversationsAtFirstPage.clear();
     } finally {

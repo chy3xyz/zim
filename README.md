@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/chy3xyz/zim/actions/workflows/ci.yml/badge.svg)](https://github.com/chy3xyz/zim/actions/workflows/ci.yml)
 
-A single-process rewrite of the [OpenIM Server](https://github.com/openimsdk/open-im-server) (Go microservices → **17-module Zig Modulith**, ~53k lines), wire-compatible with the OpenIM Flutter SDK.
+A single-process rewrite of the [OpenIM Server](https://github.com/openimsdk/open-im-server) (Go microservices → **19-module Zig Modulith**, ~26k lines), wire-compatible with the OpenIM Flutter SDK.
 
 [中文文档](README_CN.md)
 
 ## Highlights
 
 - **One process, no Kafka, no MongoDB** — 10+ Go microservices collapse into one Zig binary on PostgreSQL (+JSONB, +PGMQ)
-- **OpenIM wire contracts** — 188 HTTP routes + WebSocket protocol (1001–2100, protobuf) aligned with the OpenIM Flutter SDK; end-to-end Flutter integration test runs against the real server
+- **OpenIM wire contracts** — 193 HTTP routes + WebSocket protocol (1001–2100, protobuf) aligned with the OpenIM Flutter SDK; end-to-end Flutter integration test runs against the real server
 - **zent ORM, migrated incrementally** — all 8 multi-statement atomic transactions run on zent `TxClient` (typed upserts with `GREATEST` monotonic expressions), legacy SQL runs unchanged through a thin executor adapter; dual-path fallback keeps behavior stable
 - **Memory-safety track record** — systematic elimination of libpq result UAFs, allocator-mismatch frees, and data races (the full trail is in [AGENTS.md](AGENTS.md), 87 phases of AI-paired development)
 - **Performance** (ReleaseFast, in-process benchmark, 200 iters/op — see [docs/benchmark.md](docs/benchmark.md)):
@@ -34,7 +34,7 @@ Encryption keys (AES-256), verification codes, message filtering (type intervals
 
 ## Quick start
 
-Prerequisites: Zig 0.17.0-dev.1970, PostgreSQL 15+, libpq headers.
+Prerequisites: Zig 0.17.1 (latest stable), PostgreSQL 15+, libpq headers.
 
 ```bash
 # 1. Database (migrations auto-apply at startup)
@@ -49,9 +49,13 @@ zig build
 # 3. Tests (integration tests skip cleanly when PG is unreachable)
 zig build test
 
-# 4. Full CI gate: build → test → fmt → audit → deadcode → smoke+WS
+# 4. Full CI gate: build → test → fmt → audit → deadcode → smoke → cluster fanout
 bash ../scripts/ci.sh
 ```
+
+Production deployment (Docker / systemd / k8s, TLS, backups, rolling upgrade):
+see [docs/deployment.md](docs/deployment.md). The production-readiness scorecard
+is in [docs/production-readiness.md](docs/production-readiness.md).
 
 Point the [OpenIM Flutter SDK](https://github.com/openimsdk/open-im-sdk-flutter) (or the bundled `ui/zimapp` client, whose `zim_sdk` package is a pure-Dart SDK for this backend) at `http://localhost:10000` / `ws://localhost:10001`.
 

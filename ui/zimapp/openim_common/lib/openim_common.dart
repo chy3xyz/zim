@@ -29,6 +29,7 @@ export 'src/res/strings.dart';
 export 'src/res/styles.dart';
 export 'src/urls.dart';
 export 'src/utils/data_sp.dart';
+export 'src/utils/platform_caps.dart';
 export 'src/utils/http_util.dart';
 export 'src/utils/image_util.dart';
 export 'src/utils/logger.dart';

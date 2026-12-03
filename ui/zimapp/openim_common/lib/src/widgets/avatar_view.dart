@@ -157,12 +157,10 @@ class AvatarView extends StatelessWidget {
       );
 
   /// Text style for avatar text, with fallback to config
-  TextStyle get _textStyle =>
-      textStyle ?? Styles.ts_FFFFFF_16sp;
+  TextStyle get _textStyle => textStyle ?? Styles.ts_FFFFFF_16sp;
 
   /// Background color for text avatars
-  Color get _backgroundColor =>
-      config.defaultBackgroundColor;
+  Color get _backgroundColor => config.defaultBackgroundColor;
 
   /// Determines the avatar type based on available data
   AvatarType get _avatarType {
@@ -191,9 +189,8 @@ class AvatarView extends StatelessWidget {
   VoidCallback? get _tapHandler {
     if (onTap != null) return onTap;
     if (enabledPreview && _isUrlValid) {
-      return () => IMUtils.previewUrlPicture([
-            MediaSource(thumbnail: url!, url: url!)
-          ]);
+      return () =>
+          IMUtils.previewUrlPicture([MediaSource(thumbnail: url!, url: url!)]);
     }
     return null;
   }
@@ -241,8 +238,8 @@ class AvatarView extends StatelessWidget {
       return ClipOval(child: child);
     }
     return ClipRRect(
-      borderRadius: borderRadius ??
-          BorderRadius.circular(config.defaultBorderRadius.r),
+      borderRadius:
+          borderRadius ?? BorderRadius.circular(config.defaultBorderRadius.r),
       child: child,
     );
   }

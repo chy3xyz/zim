@@ -1,7 +1,7 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../utils/platform_caps.dart';
 
 enum PressType {
   longPress,
@@ -93,7 +93,7 @@ class _CustomPopupMenuState extends State<CopyCustomPopupMenu> {
   void _showMenu() {
     // Ensure renderBoxes are available
     if (_childBox == null || _parentBox == null || !mounted) return;
-    
+
     Widget arrow = ClipPath(
       clipper: _ArrowClipper(),
       child: Container(
@@ -160,11 +160,14 @@ class _CustomPopupMenuState extends State<CopyCustomPopupMenu> {
           ),
         );
         return Listener(
-          behavior: widget.enablePassEvent ? HitTestBehavior.translucent : HitTestBehavior.opaque,
+          behavior: widget.enablePassEvent
+              ? HitTestBehavior.translucent
+              : HitTestBehavior.opaque,
           onPointerDown: (PointerDownEvent event) {
             Offset offset = event.localPosition;
             // If tap position in menu
-            if (_menuRect.contains(Offset(offset.dx - widget.horizontalMargin, offset.dy))) {
+            if (_menuRect.contains(
+                Offset(offset.dx - widget.horizontalMargin, offset.dy))) {
               return;
             }
             _controller?.hideMenu();
@@ -172,7 +175,8 @@ class _CustomPopupMenuState extends State<CopyCustomPopupMenu> {
             // but the passed event would trigger [showMenu] again.
             // So, we use time threshold to solve this bug.
             _canResponse = false;
-            Future.delayed(const Duration(milliseconds: 300)).then((_) => _canResponse = true);
+            Future.delayed(const Duration(milliseconds: 300))
+                .then((_) => _canResponse = true);
           },
           child: widget.barrierColor == Colors.transparent
               ? menu
@@ -225,13 +229,13 @@ class _CustomPopupMenuState extends State<CopyCustomPopupMenu> {
     };
     WidgetsBinding.instance.addPostFrameCallback((call) {
       if (!mounted) return;
-      
+
       try {
         final renderObject = context.findRenderObject();
         if (renderObject is RenderBox && renderObject.attached) {
           _childBox = renderObject;
         }
-        
+
         final overlayContext = Overlay.of(context, rootOverlay: false).context;
         final overlayRenderObject = overlayContext.findRenderObject();
         if (overlayRenderObject is RenderBox && overlayRenderObject.attached) {
@@ -250,7 +254,7 @@ class _CustomPopupMenuState extends State<CopyCustomPopupMenu> {
       // Remove listener from old controller
       _controller?.removeListener(_updateView);
       _controller?._hideMenuCallback = null;
-      
+
       // Register new controller
       _controller = widget.controller;
       _controller ??= CustomPopupMenuController();
@@ -298,7 +302,7 @@ class _CustomPopupMenuState extends State<CopyCustomPopupMenu> {
         },
       ),
     );
-    if (Platform.isIOS) {
+    if (PlatformCaps.isIOS) {
       return child;
     } else {
       // android 左滑关闭页面事件
@@ -408,7 +412,8 @@ class _MenuLayoutDelegate extends MultiChildLayoutDelegate {
     } else if (anchorCenterX + contentSize.width / 2 > size.width) {
       menuPosition = isTop ? _MenuPosition.topRight : _MenuPosition.bottomRight;
     } else {
-      menuPosition = isTop ? _MenuPosition.topCenter : _MenuPosition.bottomCenter;
+      menuPosition =
+          isTop ? _MenuPosition.topCenter : _MenuPosition.bottomCenter;
     }
 
     switch (menuPosition) {
@@ -492,13 +497,17 @@ class _MenuLayoutDelegate extends MultiChildLayoutDelegate {
     if (hasChild(_MenuLayoutId.arrow)) {
       positionChild(
         _MenuLayoutId.arrow,
-        isBottom ? Offset(arrowOffset.dx, arrowOffset.dy + 0.1) : const Offset(-100, 0),
+        isBottom
+            ? Offset(arrowOffset.dx, arrowOffset.dy + 0.1)
+            : const Offset(-100, 0),
       );
     }
     if (hasChild(_MenuLayoutId.downArrow)) {
       positionChild(
         _MenuLayoutId.downArrow,
-        !isBottom ? Offset(arrowOffset.dx, arrowOffset.dy - 0.1) : const Offset(-100, 0),
+        !isBottom
+            ? Offset(arrowOffset.dx, arrowOffset.dy - 0.1)
+            : const Offset(-100, 0),
       );
     }
   }

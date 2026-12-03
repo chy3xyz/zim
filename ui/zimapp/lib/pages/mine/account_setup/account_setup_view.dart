@@ -134,14 +134,17 @@ class AccountSetupPage extends StatelessWidget {
                 children: [
                   label.toText..style = textStyle ?? Styles.ts_0C1C33_17sp,
                   const Spacer(),
-                  if (null != value) value.toText..style = Styles.ts_8E9AB0_17sp,
+                  if (null != value)
+                    value.toText..style = Styles.ts_8E9AB0_17sp,
                   if (showSwitchButton)
                     Opacity(
                       opacity: enabled ? 1.0 : 0.5, // Gray out when disabled
                       child: CupertinoSwitch(
                         value: switchOn,
                         activeTrackColor: Styles.c_0089FF,
-                        onChanged: enabled ? onChanged : null, // Disable toggle when not enabled
+                        onChanged: enabled
+                            ? onChanged
+                            : null, // Disable toggle when not enabled
                       ),
                     ),
                   if (showRightArrow)

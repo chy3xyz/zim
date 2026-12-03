@@ -7,6 +7,7 @@ pub const ThirdService = struct {
     allocator: std.mem.Allocator,
     pers: persistence.ThirdPersistence,
     storage_config: model.ObjectStorageConfig,
+    storage_owned: bool = false,
     inited: bool,
 
     pub fn init(allocator: std.mem.Allocator) ThirdService {
@@ -19,14 +20,47 @@ pub const ThirdService = struct {
     }
 
     pub fn deinit(self: *ThirdService) void {
-        _ = self;
+        self.releaseStorageConfig();
     }
 
-    pub fn initStorage(self: *ThirdService, cfg: model.ObjectStorageConfig, db: *@import("../../modules/db_postgres.zig").PostgresClient) void {
-        self.storage_config = cfg;
+    fn releaseStorageConfig(self: *ThirdService) void {
+        if (!self.storage_owned) return;
+        const allocator = core.getGlobalAllocator();
+        allocator.free(self.storage_config.endpoint);
+        allocator.free(self.storage_config.access_key);
+        allocator.free(self.storage_config.secret_key);
+        allocator.free(self.storage_config.bucket);
+        allocator.free(self.storage_config.region);
+        self.storage_owned = false;
+        self.inited = false;
+    }
+
+    pub fn initStorage(self: *ThirdService, cfg: model.ObjectStorageConfig, db: *@import("../../modules/db_postgres.zig").PostgresClient) !void {
+        self.releaseStorageConfig();
+        const allocator = core.getGlobalAllocator();
+        const endpoint = try allocator.dupe(u8, cfg.endpoint);
+        errdefer allocator.free(endpoint);
+        const access_key = try allocator.dupe(u8, cfg.access_key);
+        errdefer allocator.free(access_key);
+        const secret_key = try allocator.dupe(u8, cfg.secret_key);
+        errdefer allocator.free(secret_key);
+        const bucket = try allocator.dupe(u8, cfg.bucket);
+        errdefer allocator.free(bucket);
+        const region = try allocator.dupe(u8, cfg.region);
+        errdefer allocator.free(region);
+
+        self.storage_config = .{
+            .endpoint = endpoint,
+            .access_key = access_key,
+            .secret_key = secret_key,
+            .bucket = bucket,
+            .region = region,
+            .use_ssl = cfg.use_ssl,
+        };
+        self.storage_owned = true;
         self.pers = persistence.ThirdPersistence.init(self.allocator, db);
         self.inited = true;
-        std.log.info("Third module initialized with RustFS endpoint: {s}", .{cfg.endpoint});
+        std.log.info("Third module initialized with RustFS endpoint: {s}", .{endpoint});
     }
 
     pub fn isInited(self: *ThirdService) bool {

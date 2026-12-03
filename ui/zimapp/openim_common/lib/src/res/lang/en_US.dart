@@ -1,5 +1,5 @@
 const Map<String, String> en_US = {
-  "welcome": "Welcome to OpenIM",
+  "welcome": "Welcome to ZIM",
   "userID": "user id",
   "phoneNumber": "Phone Number",
   "plsEnterPhoneNumber": "Please enter your phone number",
@@ -41,10 +41,11 @@ const Map<String, String> en_US = {
   "plsCompleteInfo": "Please complete your personal information",
   "plsEnterYourNickname": "Please enter your nickname",
   "setInfo": "Set Information",
-  "loginPwdFormat": "6 to 20 characters, at least including numbers and letters",
+  "loginPwdFormat":
+      "6 to 20 characters, at least including numbers and letters",
   "passwordLogin": "Password Login",
   'through': 'Through %s',
-  "home": "OpenIM",
+  "home": "ZIM",
   "contacts": "Contacts",
   "workbench": "Discover",
   "mine": "Mine",
@@ -87,8 +88,10 @@ const Map<String, String> en_US = {
   'xChatRecord': '%s\'s Chat Records',
   "revokeMsg": "withdrew a message",
   "aRevokeBMsg": "%s withdrew %s's message",
-  'blockedByFriendHint': 'The message has been sent but rejected by the recipient',
-  'deletedByFriendHint': '%s enabled friend verification. You are not their friend yet.',
+  'blockedByFriendHint':
+      'The message has been sent but rejected by the recipient',
+  'deletedByFriendHint':
+      '%s enabled friend verification. You are not their friend yet.',
   'sendFriendVerification': 'Send Friend Verification',
   'removedFromGroupHint': 'You have been removed from the channel',
   'groupDisbanded': 'The channel has been disbanded',
@@ -109,7 +112,8 @@ const Map<String, String> en_US = {
   "webOnline": "Web",
   "webMiniOnline": "Mini Program",
   "upgradeFind": "Discover New Version",
-  "upgradeVersion": "A new version %s is available. Your current version is %s.",
+  "upgradeVersion":
+      "A new version %s is available. Your current version is %s.",
   "upgradeDescription": "Update Description:",
   "upgradeIgnore": "Ignore",
   "upgradeLater": "Later",
@@ -154,8 +158,10 @@ const Map<String, String> en_US = {
   "addSuccessfully": "Added Successfully",
   "addFailed": "Add Failed",
   "setSuccessfully": "Set Successfully",
-  'callingBusy': 'You are already on a call or in a meeting and cannot perform this operation!',
-  'groupCallHint': 'The channel is currently in a call. Are you sure you want to join the ongoing call?',
+  'callingBusy':
+      'You are already on a call or in a meeting and cannot perform this operation!',
+  'groupCallHint':
+      'The channel is currently in a call. Are you sure you want to join the ongoing call?',
   'joinIn': 'Join',
   'menuCopy': 'Copy',
   'menuDel': 'Delete',
@@ -212,7 +218,7 @@ const Map<String, String> en_US = {
   "addFriend": "Add Friend",
   "addFriendHint": "Add by ID",
   "createGroup": "Create Channel",
-  "createGroupHint": "Create a channel, fully utilize OpenIM",
+  "createGroupHint": "Create a channel, fully utilize ZIM",
   "addGroup": "Add Channel",
   "addGroupHint": "Ask the admin or members for the ID",
   "searchIDAddFriend": "Search ID to Add Friend",
@@ -257,7 +263,8 @@ const Map<String, String> en_US = {
   'addToBlacklist': 'Add to Blacklist',
   'unfriend': 'Unfriend',
   "areYouSureDelFriend": "Are you sure you want to delete this friend?",
-  "areYouSureAddBlacklist": "Are you sure you want to add this friend to the blacklist?",
+  "areYouSureAddBlacklist":
+      "Are you sure you want to add this friend to the blacklist?",
   'otherBeAddedBlacklist': 'The other party has been added to the blacklist.',
   "remark": "Remark",
   "save": "Save",
@@ -342,8 +349,10 @@ const Map<String, String> en_US = {
   "muteAllMember": "Mute All",
   "exitGroup": "Exit Channel",
   "dismissGroup": "Dismiss Channel",
-  "dismissGroupHint": "Once the channel is dismissed, you will lose contact with channel members",
-  "quitGroupHint": "After quitting the channel, you will no longer receive messages from this channel.",
+  "dismissGroupHint":
+      "Once the channel is dismissed, you will lose contact with channel members",
+  "quitGroupHint":
+      "After quitting the channel, you will no longer receive messages from this channel.",
   'joinGroupSet': 'Channel Verification',
   'allowAnyoneJoinGroup': 'Allow Anyone',
   'inviteNotVerification': 'No Verification for Member Invitation',
@@ -364,7 +373,8 @@ const Map<String, String> en_US = {
   'selectedPeopleCount': 'Selected (%s)',
   'confirmSelectedPeople': 'Confirm (%s/%s)',
   'confirm': 'Confirm',
-  "confirmTransferGroupToUser": "Are you sure you want to transfer channel ownership to: %s?",
+  "confirmTransferGroupToUser":
+      "Are you sure you want to transfer channel ownership to: %s?",
   "removeGroupMember": "Remove Channel Member",
   "searchNotResult": "No results found",
   "groupQrcode": "Channel QR Code",
@@ -392,7 +402,8 @@ const Map<String, String> en_US = {
   "selectAll": "Select All",
   "plsEnterGroupNameHint": "Choose a channel name for easy search",
   "completeCreation": "Complete Creation",
-  "sendCarteConfirmHint": "Are you sure you want to send this contact to the chat?",
+  "sendCarteConfirmHint":
+      "Are you sure you want to send this contact to the chat?",
   "sentSeparatelyTo": "Sent separately to:",
   "sentTo": "Sent to:",
   "leaveMessage": "Leave a message",
@@ -453,15 +464,18 @@ const Map<String, String> en_US = {
   "waitingCallHint": "Calling...",
   "waitingVoiceCallHint": "Waiting for the other party to pick up...",
   "invitedVoiceCallHint": "Inviting you for a voice call...",
-  "waitingVideoCallHint": "Waiting for the other party to accept the invitation",
+  "waitingVideoCallHint":
+      "Waiting for the other party to accept the invitation",
   "invitedVideoCallHint": "Inviting you for a video call...",
   "waitingToAnswer": "Waiting to answer",
   "invitedYouToCall": "Invited you to a call",
   "calling": "Calling...",
   "nPeopleCalling": "%s people on the call",
   'busyVideoCallHint': 'A user is busy and cannot receive your invitation',
-  'inviterBusyVideoCallHint': 'You are in another call and cannot send an invitation',
-  'userBusyVideoCallHint': 'The user is in another call and cannot initiate an invitation.',
+  'inviterBusyVideoCallHint':
+      'You are in another call and cannot send an invitation',
+  'userBusyVideoCallHint':
+      'The user is in another call and cannot initiate an invitation.',
   "whoInvitedVoiceCallHint": "%s invited you for a voice call",
   "whoInvitedVideoCallHint": "%s invited you for a video call",
   'joinFailure': 'Join failure',
@@ -522,15 +536,18 @@ const Map<String, String> en_US = {
   'members': 'Members',
   'screenShare': 'Screen Share',
   'screenShareHint': 'Sharing the screen...',
-  'meetingClosedHint': 'The meeting has been closed or the connection has been lost. Are you sure you want to leave?',
+  'meetingClosedHint':
+      'The meeting has been closed or the connection has been lost. Are you sure you want to leave?',
   'meetingIsOver': 'The meeting has ended!',
   'networkError': 'Network error. Please try again later!',
   'shareSuccessfully': 'Shared successfully!',
   'notFoundMinP': 'No mini-programs published yet',
-  'notSendMessageNotInGroup': 'Can\'t send messages in a channel chat that\'s signed out',
+  'notSendMessageNotInGroup':
+      'Can\'t send messages in a channel chat that\'s signed out',
   'whoModifyGroupName': '%s modified the channel name %s',
   "accountWarn": "Warn!",
-  "accountException": "Your account has been logged in to another device, please change your password in time.",
+  "accountException":
+      "Your account has been logged in to another device, please change your password in time.",
   "tagGroup": "TAG",
   "issueNotice": "Mass sending assistant",
   "createTagGroup": "Create tags",
@@ -545,7 +562,8 @@ const Map<String, String> en_US = {
   "emptyNotification": "No notice yet",
   "notificationReceiver": "%s recipients: %s",
   "sendAnother": "Send another",
-  "confirmDelTagNotificationHint": "Are you sure to remove this notification record?",
+  "confirmDelTagNotificationHint":
+      "Are you sure to remove this notification record?",
   "contentNotBlank": "The content can not be blank",
   "plsEnterDescription": "Please enter a description",
   "gifNotSupported": "Gif images are not supported",
@@ -582,10 +600,12 @@ const Map<String, String> en_US = {
   'search_by_phone_and_uid': 'search by phone and uid',
   'special_message': 'special message',
   'edit_group_name': 'Modify channel chat name',
-  'edit_group_tips': 'After modifying the channel chat name, other members will be notified in the channel.',
+  'edit_group_tips':
+      'After modifying the channel chat name, other members will be notified in the channel.',
   'logLevel': 'Log Level',
   'tokenInvalid': 'Invalid token, please log in again.',
-  'supportsTypeHint': 'Only png, jpg, jpeg, gif, bmp and webp formats are supported.',
+  'supportsTypeHint':
+      'Only png, jpg, jpeg, gif, bmp and webp formats are supported.',
   'permissionDeniedTitle': 'Permission denied',
   'permissionDeniedHint': 'Please allow %s permissions in settings.',
   'camera': 'Camera',
@@ -602,9 +622,11 @@ const Map<String, String> en_US = {
   'participantRemovedHit': 'You have been removed from the meeting.',
   'hasBeenSet': 'Has been set.',
   'lockMeeting': 'Lock Meeting',
-  'lockMeetingHint': 'After the meeting is locked, new members cannot enter the meeting',
+  'lockMeetingHint':
+      'After the meeting is locked, new members cannot enter the meeting',
   'voiceMotivation': 'Voice Motivation',
-  'voiceMotivationHint': 'When enabled, the participants who are speaking will be displayed first.',
+  'voiceMotivationHint':
+      'When enabled, the participants who are speaking will be displayed first.',
   'meetingIsLocked': 'The meeting is locked.',
   'today': 'Today',
   'meetingIsEnded': 'The meeting has ended.',
@@ -641,12 +663,18 @@ const Map<String, String> en_US = {
   'favoriteSuccess': 'Favorite success',
   'deleteMessageHint': 'Are you sure you want to delete this message?',
   'deleteMessagesHint': 'Are you sure you want to delete these messages?',
-  'approveToOthers': 'Are you sure you want to delete this message for both parties?',
-  'approveToOthersMultiple': 'Are you sure you want to delete these messages for both parties?',
-  'removeMemberHint': 'Are you sure you want to remove this member from the group?',
-  'removeMembersHint': 'Are you sure you want to remove these members from the group?',
-  'deleteMemberMessageHint': 'Are you sure you want to delete all chat history for this member?',
-  'deleteMembersMessageHint': 'Are you sure you want to delete all chat history for these members?',
+  'approveToOthers':
+      'Are you sure you want to delete this message for both parties?',
+  'approveToOthersMultiple':
+      'Are you sure you want to delete these messages for both parties?',
+  'removeMemberHint':
+      'Are you sure you want to remove this member from the group?',
+  'removeMembersHint':
+      'Are you sure you want to remove these members from the group?',
+  'deleteMemberMessageHint':
+      'Are you sure you want to delete all chat history for this member?',
+  'deleteMembersMessageHint':
+      'Are you sure you want to delete all chat history for these members?',
   'deleteAccount': 'Delete account',
   'confirmDeleteAccount': 'Confirm to delete this account?',
   'confirmDeleteAccountHint':
@@ -671,7 +699,8 @@ const Map<String, String> en_US = {
 const Map<String, String> errorMessages = {
   '500':
       'Internal server error, usually due to an internal network issue, please check if all server nodes are running normally',
-  '1001': 'Parameter error, please check if body and header parameters are correct',
+  '1001':
+      'Parameter error, please check if body and header parameters are correct',
   '1002':
       'Insufficient permissions, usually due to an incorrect token in the header or an operation exceeding permissions',
   '1003': 'Database primary key conflict',

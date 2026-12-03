@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get/get.dart';
@@ -73,11 +72,12 @@ mixin UpgradeManger {
     if (isShowUpgradeDialog || isNowIgnoreUpdate) return;
     await getAppInfo();
     upgradeInfoV2 = await Apis.checkUpgradeV2();
-    // String? ignore = DataSp.getIgnoreVersion();
-    // if (ignore == upgradeInfoV2!.buildVersion! + upgradeInfoV2!.buildVersionNo!) {
-    //   isNowIgnoreUpdate = true;
-    //   return;
-    // }
+    final ignore = DataSp.getIgnoreVersion();
+    if (ignore ==
+        upgradeInfoV2!.buildVersion! + upgradeInfoV2!.buildVersionNo!) {
+      isNowIgnoreUpdate = true;
+      return;
+    }
     if (!canUpdate) return;
     isShowUpgradeDialog = true;
     Get.dialog(
@@ -98,11 +98,13 @@ mixin UpgradeManger {
     final currentBuildNumber = int.tryParse(packageInfo!.buildNumber) ?? 0;
     final newVersion = upgradeInfoV2!.buildVersion!;
     final newBuildNumber = int.tryParse(upgradeInfoV2!.buildVersionNo!) ?? 0;
-    
+
     // Parse semantic version numbers (major.minor.patch)
-    final currentParts = currentVersion.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-    final newParts = newVersion.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-    
+    final currentParts =
+        currentVersion.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final newParts =
+        newVersion.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+
     // Ensure both versions have at least 3 parts
     while (currentParts.length < 3) {
       currentParts.add(0);
@@ -110,13 +112,13 @@ mixin UpgradeManger {
     while (newParts.length < 3) {
       newParts.add(0);
     }
-    
+
     // Compare major.minor.patch
     for (int i = 0; i < 3; i++) {
       if (newParts[i] > currentParts[i]) return true;
       if (newParts[i] < currentParts[i]) return false;
     }
-    
+
     // Version numbers are equal, compare build number
     return newBuildNumber > currentBuildNumber;
   }
@@ -136,7 +138,7 @@ class NotificationService {
   }
 
   NotificationService._internal() {
-    if (Platform.isAndroid) {
+    if (!kIsWeb && PlatformCaps.isAndroid) {
       init();
     }
   }

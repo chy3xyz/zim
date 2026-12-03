@@ -1,0 +1,70 @@
+# Container config: every secret comes from the environment, nothing is baked
+# into the image. `${VAR}` is expanded by the server at load time and a missing
+# required variable refuses startup.
+
+[database]
+host: postgres
+port: 5432
+name: zim
+user: zim
+password: "${ZIM_DB_PASSWORD}"
+max_conns: 20
+min_conns: 5
+
+[gateway]
+host: 0.0.0.0
+http_port: 10000
+ws_port: 10001
+login_policy: 1
+instance_id: "${?ZIM_INSTANCE_ID}"
+
+[jwt]
+secret: "${ZIM_JWT_SECRET}"
+expiry_hours: 24
+require_strong_secret: true
+
+[metrics]
+token: "${?ZIM_METRICS_TOKEN}"
+
+[auth]
+expose_verification_code: false
+code_delivery_url: ""
+code_delivery_secret: ""
+code_delivery_timeout_ms: 5000
+
+[redis]
+host: localhost
+port: 6379
+password: ""
+db: 0
+
+[queue]
+poll_timeout_ms: 5000
+
+[object_storage]
+endpoint: localhost:9000
+access_key: zim
+secret_key: zim-secret
+bucket: zim-files
+region: us-east-1
+use_ssl: false
+
+[push]
+offline_url: ""
+offline_secret: ""
+timeout_ms: 5000
+
+[webhook]
+url: ""
+secret: ""
+enabled: false
+allowed_types: ""
+denied_types: ""
+attention_ids: ""
+before_send_url: ""
+before_url: ""
+before_timeout_ms: 3000
+
+[log]
+file: /var/lib/zim/logs/zim.json
+max_size: 67108864

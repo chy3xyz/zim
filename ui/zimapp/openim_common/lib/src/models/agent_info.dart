@@ -7,7 +7,9 @@ class Agents {
   factory Agents.fromJson(Map<String, dynamic> json) {
     return Agents(
       total: json['total'],
-      agents: json['agents'] == null ? [] : List<Agent>.from(json['agents'].map((x) => Agent.fromJson(x))),
+      agents: json['agents'] == null
+          ? []
+          : List<Agent>.from(json['agents'].map((x) => Agent.fromJson(x))),
     );
   }
 

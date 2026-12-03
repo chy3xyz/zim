@@ -69,7 +69,8 @@ class SelectContactsPage extends StatelessWidget {
                           height: 29.h,
                           alignment: Alignment.centerLeft,
                           margin: EdgeInsets.symmetric(horizontal: 16.w),
-                          child: StrRes.recentConversations.toText..style = Styles.ts_8E9AB0_12sp,
+                          child: StrRes.recentConversations.toText
+                            ..style = Styles.ts_8E9AB0_12sp,
                         ),
                       ),
                     SliverFixedExtentList(
@@ -185,7 +186,8 @@ class CheckedConfirmView extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          sprintf(StrRes.selectedPeopleCount, [logic.checkedList.length]).toText
+                          sprintf(StrRes.selectedPeopleCount,
+                              [logic.checkedList.length]).toText
                             ..style = Styles.ts_0089FF_14sp,
                           ImageRes.expandUpArrow.toImage
                             ..width = 24.w
@@ -244,7 +246,8 @@ class SelectedContactsListView extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    sprintf(StrRes.selectedPeopleCount, [logic.checkedList.length]).toText
+                    sprintf(StrRes.selectedPeopleCount,
+                        [logic.checkedList.length]).toText
                       ..style = Styles.ts_0C1C33_17sp_medium,
                     const Spacer(),
                     GestureDetector(
@@ -253,7 +256,8 @@ class SelectedContactsListView extends StatelessWidget {
                       child: Container(
                         height: 52.h,
                         alignment: Alignment.center,
-                        child: StrRes.confirm.toText..style = Styles.ts_0089FF_17sp,
+                        child: StrRes.confirm.toText
+                          ..style = Styles.ts_0089FF_17sp,
                       ),
                     ),
                   ],

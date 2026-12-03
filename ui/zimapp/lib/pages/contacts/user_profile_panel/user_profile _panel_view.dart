@@ -47,7 +47,8 @@ class UserProfilePanelPage extends StatelessWidget {
                         switchOn: logic.hasAdminPermission.value,
                         onChanged: (_) => logic.toggleAdmin(),
                       ),
-                    if (logic.iHasMutePermissions.value && logic.groupMembersInfo != null)
+                    if (logic.iHasMutePermissions.value &&
+                        logic.groupMembersInfo != null)
                       _buildItemView(
                         label: StrRes.setMute,
                         value: IMUtils.emptyStrToNull(logic.mutedTime.value),
@@ -57,7 +58,8 @@ class UserProfilePanelPage extends StatelessWidget {
                       ),
                     if (logic.isFriendship ||
                         logic.isMyself ||
-                        logic.isGroupMemberPage && !logic.notAllowLookGroupMemberProfiles.value)
+                        logic.isGroupMemberPage &&
+                            !logic.notAllowLookGroupMemberProfiles.value)
                       _buildItemView(
                         label: StrRes.personalInfo,
                         showRightArrow: true,
@@ -103,7 +105,9 @@ class UserProfilePanelPage extends StatelessWidget {
                     ..style = Styles.ts_0C1C33_17sp_medium
                     ..maxLines = 1
                     ..overflow = TextOverflow.ellipsis,
-                  if (!logic.isGroupMemberPage || logic.isGroupMemberPage && !logic.notAllowAddGroupMemberFriend.value)
+                  if (!logic.isGroupMemberPage ||
+                      logic.isGroupMemberPage &&
+                          !logic.notAllowAddGroupMemberFriend.value)
                     Padding(
                       padding: EdgeInsets.only(top: 4.h),
                       child: (logic.userInfo.value.userID ?? '').toText
@@ -118,7 +122,8 @@ class UserProfilePanelPage extends StatelessWidget {
                 !logic.isFriendship &&
                 (!logic.isGroupMemberPage ||
                     logic.forceCanAdd == true ||
-                    logic.isGroupMemberPage && !logic.notAllowAddGroupMemberFriend.value))
+                    logic.isGroupMemberPage &&
+                        !logic.notAllowAddGroupMemberFriend.value))
               Material(
                 child: Ink(
                   decoration: BoxDecoration(
@@ -167,7 +172,9 @@ class UserProfilePanelPage extends StatelessWidget {
               label: StrRes.joinGroupDate,
               value: DateUtil.formatDateMs(
                 logic.joinGroupTime.value,
-                format: Get.locale?.languageCode.toLowerCase() == 'zh' ? DateFormats.zh_y_mo_d : DateFormats.y_mo_d,
+                format: Get.locale?.languageCode.toLowerCase() == 'zh'
+                    ? DateFormats.zh_y_mo_d
+                    : DateFormats.y_mo_d,
               ),
             ),
           if (logic.joinGroupMethod.value.isNotEmpty)
@@ -232,7 +239,8 @@ class UserProfilePanelPage extends StatelessWidget {
                       activeTrackColor: Styles.c_0089FF,
                       onChanged: onChanged,
                     ),
-                  if (null != value) value.toText..style = Styles.ts_0C1C33_17sp,
+                  if (null != value)
+                    value.toText..style = Styles.ts_0C1C33_17sp,
                   if (showRightArrow)
                     ImageRes.rightArrow.toImage
                       ..width = 24.w

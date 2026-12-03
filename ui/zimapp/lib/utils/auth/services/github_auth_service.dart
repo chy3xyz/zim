@@ -25,7 +25,8 @@ class GitHubOAuthConfig extends OAuthServiceConfig {
   }) : super(
           providerName: 'github',
           scopes: scopes ?? const ['user:email', 'read:user'],
-          authorizationEndpoint: authorizationEndpoint ?? 'https://github.com/login/oauth/authorize',
+          authorizationEndpoint: authorizationEndpoint ??
+              'https://github.com/login/oauth/authorize',
           userInfoEndpoint: userInfoEndpoint ?? 'https://api.github.com/user',
           usePkce: usePkce ?? false,
         );
@@ -46,7 +47,9 @@ class GitHubOAuthConfig extends OAuthServiceConfig {
 
   @override
   int get hashCode {
-    return super.hashCode ^ serverTokenEndpoint.hashCode ^ customScheme.hashCode;
+    return super.hashCode ^
+        serverTokenEndpoint.hashCode ^
+        customScheme.hashCode;
   }
 }
 
@@ -93,7 +96,8 @@ class GitHubAuthService implements OAuthService {
   bool get supportsSilentSignIn => true;
 
   @override
-  bool get supportsTokenRefresh => false; // GitHub doesn't support refresh tokens
+  bool get supportsTokenRefresh =>
+      false; // GitHub doesn't support refresh tokens
 /*
   @override
   Future<AuthResult?> signIn() async {
@@ -174,7 +178,8 @@ class GitHubAuthService implements OAuthService {
       );
     } catch (e) {
       debugPrint('GitHub sign in error: $e');
-      if (e.toString().contains('User cancelled') || e.toString().contains('cancelled')) {
+      if (e.toString().contains('User cancelled') ||
+          e.toString().contains('cancelled')) {
         return AuthResult.cancelled(providerName);
       }
       return AuthResult.failure(
@@ -411,7 +416,8 @@ class GitHubAuthService implements OAuthService {
   DateTime? _parseExpiresAt(Map<String, dynamic> tokenData) {
     final expiresIn = tokenData['expires_in'];
     if (expiresIn != null) {
-      final expiresInSeconds = expiresIn is int ? expiresIn : int.tryParse(expiresIn.toString());
+      final expiresInSeconds =
+          expiresIn is int ? expiresIn : int.tryParse(expiresIn.toString());
       if (expiresInSeconds != null) {
         return DateTime.now().add(Duration(seconds: expiresInSeconds));
       }

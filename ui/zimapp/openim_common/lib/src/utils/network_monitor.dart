@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 
 class NetworkMonitor {
   // Singleton instance
@@ -47,6 +48,10 @@ class NetworkMonitor {
 
   /// Check if the network is actually available (requires internet access)
   Future<bool> isNetworkAvailable() async {
+    // dart:io DNS lookups are unavailable in browsers. The platform reports
+    // connectivity through ConnectivityPlus, and the actual HTTP request will
+    // surface any real network failure.
+    if (kIsWeb) return true;
     if (_currentStatus.contains(ConnectivityResult.none)) return false;
     try {
       final result = await InternetAddress.lookup('www.openim.io');

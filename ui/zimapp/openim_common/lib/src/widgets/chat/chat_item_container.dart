@@ -79,7 +79,9 @@ class ChatItemContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onTap: isPrivateChat ? null : (isMultiSelModel ? () => onRadioChanged?.call(!isChecked) : null),
+      onTap: isPrivateChat
+          ? null
+          : (isMultiSelModel ? () => onRadioChanged?.call(!isChecked) : null),
       child: IgnorePointer(
         ignoring: ignorePointer || isMultiSelModel,
         child: Column(
@@ -121,7 +123,8 @@ class ChatItemContainer extends StatelessWidget {
           arrowColor: Styles.c_0C1C33_opacity85,
           barrierColor: Colors.transparent,
           verticalMargin: 0,
-          child: isBubbleBg ? ChatBubble(bubbleType: type, child: child) : child,
+          child:
+              isBubbleBg ? ChatBubble(bubbleType: type, child: child) : child,
         );
 
   Widget _buildLeftView() => Row(
@@ -217,7 +220,8 @@ class ChatItemContainer extends StatelessWidget {
                       readingDuration: readingDuration,
                       onStartDestroy: onStartDestroy,
                     ),
-                  if (!isMultiSelModel && isSending) ChatDelayedStatusView(isSending: isSending),
+                  if (!isMultiSelModel && isSending)
+                    ChatDelayedStatusView(isSending: isSending),
                   4.horizontalSpace,
                   _buildChildView(BubbleType.send),
                 ],

@@ -1,4 +1,3 @@
-
 import 'package:openim_common/openim_common.dart';
 
 enum OperationType {

@@ -9,10 +9,10 @@ on:
 env:
   # Stable toolchain: permanent download URL (dev snapshots get
   # garbage-collected from ziglang.org, which broke the first CI run).
-  # Verified locally on 0.17.1: build + 41/41 tests pass.
+  # Verified locally on 0.17.1: build + full test suite pass.
   ZIG_VERSION: "0.17.1"
-  ZMODU_VERSION: "v0.43.9"
-  ZENT_VERSION: "snap-2026-11-20"
+  ZMODU_VERSION: "v0.43.11"
+  ZENT_VERSION: "v0.97.6"
 
 jobs:
   test:
@@ -59,14 +59,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chy3xyz/zmodu
-          ref: v0.43.9
+          ref: v0.43.11
           path: zig_ws/zigmodu
 
       - name: Checkout zent dependency
         uses: actions/checkout@v4
         with:
           repository: chy3xyz/zent
-          ref: snap-2026-11-20
+          ref: v0.97.6
           path: zig_ws/zent
 
       - name: Map dependency paths for build.zig.zon
@@ -78,6 +78,15 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/zig_ws/zigmodu" "$GITHUB_WORKSPACE/../../zig_ws/zigmodu"
           ln -s "$GITHUB_WORKSPACE/zig_ws/zent" "$GITHUB_WORKSPACE/../../zig_ws/zent"
 
+      - name: Backend must be Zig-only
+        working-directory: .
+        run: |
+          if find src -type f \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) | grep -q .; then
+            echo "ERROR: Go files found in backend tree"
+            find src -type f \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \)
+            exit 1
+          fi
+
       - name: Build
         working-directory: src
         run: zig build
@@ -88,7 +97,7 @@ jobs:
 
       - name: Format check
         working-directory: src
-        run: zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig modules/ proto/
+        run: zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig sdk_smoke.zig sdk_cluster_smoke.zig gob_probe.zig sdk/ modules/ proto/
 
       - name: Build zmodu CLI (audit/deadcode)
         working-directory: ../../zig_ws/zigmodu/tools/zmodu
@@ -103,6 +112,7 @@ jobs:
       - name: Smoke (boot + health + WS + signal)
         # Full parity with scripts/ci.sh [6/6]: real handshake + GetMaxSeq
         # protocol check, then the 1004 room-scoping assertions.
+        timeout-minutes: 5
         working-directory: src
         run: |
           ./zig-out/bin/zim > /tmp/zim-ci.log 2>&1 &
@@ -112,8 +122,20 @@ jobs:
           done
           curl -sf http://localhost:10000/health >/dev/null || { cat /tmp/zim-ci.log; exit 1; }
           python3 ../scripts/ws_smoke.py 10000 10001
+          python3 ../scripts/ws_gzip_smoke.py 10000 10001
+          ./zig-out/bin/sdk_smoke 10000 10001
           python3 ../scripts/signal_smoke.py
           pkill -f zig-out/bin/zim || true
+          bash ../scripts/cluster_smoke.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build production image
+        run: docker build -t zim:ci .
 
   frontend:
     runs-on: ubuntu-latest
@@ -157,14 +179,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chy3xyz/zmodu
-          ref: v0.43.9
+          ref: v0.43.11
           path: zig_ws/zigmodu
 
       - name: Checkout zent dependency
         uses: actions/checkout@v4
         with:
           repository: chy3xyz/zent
-          ref: snap-2026-11-20
+          ref: v0.97.6
           path: zig_ws/zent
 
       - name: Map dependency paths for build.zig.zon
@@ -202,9 +224,13 @@ jobs:
           fi
           echo "analyze gate: no errors"
 
-      - name: Test (zim_sdk protocol contract)
+      - name: Test (zim_sdk protocol + push codec + shared HTTP client)
         working-directory: ui/zimapp/zim_sdk
-        run: flutter test test/message_model_test.dart
+        run: flutter test test/message_model_test.dart test/push_codec_test.dart test/http_client_test.dart
+
+      - name: Test (openim_common security)
+        working-directory: ui/zimapp/openim_common
+        run: flutter test test/openim_common_test.dart
 
       - name: Build backend for e2e integration test
         # The zim_sdk integration test talks to a real zim backend (HTTP+WS).

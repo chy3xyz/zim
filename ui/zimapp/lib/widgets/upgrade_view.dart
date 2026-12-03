@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
@@ -47,7 +45,7 @@ class _UpgradeViewV2State extends State<UpgradeViewV2> {
   }
 
   void _startDownload() {
-    if (Platform.isAndroid) {
+    if (PlatformCaps.isAndroid) {
       Get.back();
       // setState(() {
       //   _showProgress = true;

@@ -100,7 +100,7 @@
 
     <application
         android:icon="@mipmap/ic_launcher"
-        android:label="IM-FE"
+        android:label="ZIM"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true"
         tools:replace="android:label">

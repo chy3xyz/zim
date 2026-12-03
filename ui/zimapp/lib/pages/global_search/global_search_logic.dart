@@ -67,8 +67,11 @@ class GlobalSearchLogic extends CommonSearchLogic {
               searchDeptMember(),
             ]));
 
-    final friendList = (result[0] as List<FriendInfo>)
-        .map((e) => UserInfo(userID: e.userID, nickname: e.nickname, faceURL: e.faceURL, remark: e.remark));
+    final friendList = (result[0] as List<FriendInfo>).map((e) => UserInfo(
+        userID: e.userID,
+        nickname: e.nickname,
+        faceURL: e.faceURL,
+        remark: e.remark));
     final gList = result[1] as List<GroupInfo>;
     final textMessageResult = (result[2] as SearchResult).searchResultItems;
     final fileMessageResult = (result[3] as SearchResult).searchResultItems;
@@ -82,7 +85,8 @@ class GlobalSearchLogic extends CommonSearchLogic {
 
     contactsList.assignAll(friendList);
     for (final element in deptMemberList) {
-      if (contactsList.firstWhereOrNull((e) => e.userID == element.userID) == null) {
+      if (contactsList.firstWhereOrNull((e) => e.userID == element.userID) ==
+          null) {
         contactsList.add(element);
       }
     }
@@ -107,7 +111,8 @@ class GlobalSearchLogic extends CommonSearchLogic {
   }
 
   void loadTextMessage() async {
-    final result = await searchTextMessage(pageIndex: ++textMessagePageIndex, count: count);
+    final result = await searchTextMessage(
+        pageIndex: ++textMessagePageIndex, count: count);
     final textMessageResult = result.searchResultItems;
     textSearchResultItems.addAll(textMessageResult ?? []);
     if ((textMessageResult ?? []).length < count) {
@@ -118,7 +123,8 @@ class GlobalSearchLogic extends CommonSearchLogic {
   }
 
   void loadFileMessage() async {
-    final result = await searchFileMessage(pageIndex: ++fileMessagePageIndex, count: count);
+    final result = await searchFileMessage(
+        pageIndex: ++fileMessagePageIndex, count: count);
     final fileMessageResult = result.searchResultItems;
     if (null != fileMessageResult && fileMessageResult.isNotEmpty) {
       for (var element in fileMessageResult) {
@@ -133,7 +139,8 @@ class GlobalSearchLogic extends CommonSearchLogic {
   }
 
   /// 最多显示2条
-  List<T> subList<T>(List<T> list) => list.sublist(0, list.length > 2 ? 2 : list.length).toList();
+  List<T> subList<T>(List<T> list) =>
+      list.sublist(0, list.length > 2 ? 2 : list.length).toList();
 
   String calContent(Message message) => IMUtils.calContent(
         content: IMUtils.parseMsg(message, replaceIdToNickname: true),
@@ -208,13 +215,16 @@ abstract class CommonSearchLogic extends GetxController {
   Future<List<FriendInfo>> searchFriend() async {
     try {
       final results = await Future.wait([
-        Apis.searchFriendInfo(searchCtrl.text.trim(), showNumber: 100000, showErrorToast: false)
-            .then((list) => list.map((e) => FriendInfo.fromJson(e.toJson())).toList()),
+        Apis.searchFriendInfo(searchCtrl.text.trim(),
+                showNumber: 100000, showErrorToast: false)
+            .then((list) =>
+                list.map((e) => FriendInfo.fromJson(e.toJson())).toList()),
         OpenIM.iMManager.friendshipManager.searchFriends(
           keywordList: [searchCtrl.text.trim()],
           isSearchNickname: true,
           isSearchRemark: true,
-        ).then((imFriends) => imFriends.map((e) => FriendInfo.fromJson(e.toJson())).toList()),
+        ).then((imFriends) =>
+            imFriends.map((e) => FriendInfo.fromJson(e.toJson())).toList()),
       ]);
 
       // Merge results from both sources and remove duplicates
@@ -241,17 +251,22 @@ abstract class CommonSearchLogic extends GetxController {
         keywordList: [searchCtrl.text.trim()],
         isSearchNickname: true,
         isSearchRemark: true,
-      ).then((imFriends) => imFriends.map((e) => FriendInfo.fromJson(e.toJson())).toList());
+      ).then((imFriends) =>
+          imFriends.map((e) => FriendInfo.fromJson(e.toJson())).toList());
 
       return imFriends;
     }
   }
 
   Future<List<MemberUser>> searchDeptMember() =>
-      OApis.searchDeptMember(keyword: searchKey, showErrorToast: false).then((value) => value.members ?? []);
+      OApis.searchDeptMember(keyword: searchKey, showErrorToast: false)
+          .then((value) => value.members ?? []);
 
-  Future<List<GroupInfo>> searchGroup() => OpenIM.iMManager.groupManager
-      .searchGroups(keywordList: [searchCtrl.text.trim()], isSearchGroupName: true, isSearchGroupID: true);
+  Future<List<GroupInfo>> searchGroup() =>
+      OpenIM.iMManager.groupManager.searchGroups(
+          keywordList: [searchCtrl.text.trim()],
+          isSearchGroupName: true,
+          isSearchGroupID: true);
 
   Future<SearchResult> searchTextMessage({
     int pageIndex = 1,

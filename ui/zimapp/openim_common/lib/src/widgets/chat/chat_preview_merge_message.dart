@@ -6,14 +6,19 @@ import 'package:openim_common/openim_common.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class ChatPreviewMergeMsgView extends StatefulWidget {
-  const ChatPreviewMergeMsgView({super.key, required this.messageList, required this.title, this.meetingItemClick});
+  const ChatPreviewMergeMsgView(
+      {super.key,
+      required this.messageList,
+      required this.title,
+      this.meetingItemClick});
 
   final List<Message> messageList;
   final String title;
   final Function(Message msg)? meetingItemClick;
 
   @override
-  State<ChatPreviewMergeMsgView> createState() => _ChatPreviewMergeMsgViewState();
+  State<ChatPreviewMergeMsgView> createState() =>
+      _ChatPreviewMergeMsgViewState();
 }
 
 class _ChatPreviewMergeMsgViewState extends State<ChatPreviewMergeMsgView> {
@@ -31,15 +36,22 @@ class _ChatPreviewMergeMsgViewState extends State<ChatPreviewMergeMsgView> {
 
   Future<void> _updateNicknames() async {
     final userIDs = messageList.map((e) => e.sendID!).toSet().toList();
-    final friends = await OpenIM.iMManager.friendshipManager.getFriendsInfo(userIDList: userIDs);
+    final friends = await OpenIM.iMManager.friendshipManager
+        .getFriendsInfo(userIDList: userIDs);
 
     final friendMap = {
-      for (var f in friends) f.userID: f.remark?.isNotEmpty == true ? '${f.nickname}(${f.remark})' : f.nickname
+      for (var f in friends)
+        f.userID: f.remark?.isNotEmpty == true
+            ? '${f.nickname}(${f.remark})'
+            : f.nickname
     };
-    final others = userIDs.where((userID) => !friends.map((e) => e.userID).contains(userID)).toList();
+    final others = userIDs
+        .where((userID) => !friends.map((e) => e.userID).contains(userID))
+        .toList();
 
     if (others.isNotEmpty) {
-      final otherUsers = await OpenIM.iMManager.userManager.getUsersInfo(userIDList: others);
+      final otherUsers =
+          await OpenIM.iMManager.userManager.getUsersInfo(userIDList: others);
       for (var user in otherUsers) {
         friendMap[user.userID] = user.nickname ?? '';
       }
@@ -93,7 +105,9 @@ class _ChatPreviewMergeMsgViewState extends State<ChatPreviewMergeMsgView> {
   Widget _buildItemView(int index) {
     var message = messageList[index];
     //和上个数据是否相同,相同就隐藏头像
-    bool isSame = index == 0 ? false : messageList[index - 1].senderFaceUrl == message.senderFaceUrl;
+    bool isSame = index == 0
+        ? false
+        : messageList[index - 1].senderFaceUrl == message.senderFaceUrl;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () {
@@ -153,9 +167,11 @@ class _ChatPreviewMergeMsgViewState extends State<ChatPreviewMergeMsgView> {
                     Row(
                       children: [
                         Expanded(
-                          child: (message.senderNickname ?? '').toText..style = Styles.ts_8E9AB0_12sp,
+                          child: (message.senderNickname ?? '').toText
+                            ..style = Styles.ts_8E9AB0_12sp,
                         ),
-                        IMUtils.getChatTimeline(message.sendTime!).toText..style = Styles.ts_8E9AB0_12sp,
+                        IMUtils.getChatTimeline(message.sendTime!).toText
+                          ..style = Styles.ts_8E9AB0_12sp,
                       ],
                     ),
                     10.verticalSpace,
@@ -206,7 +222,8 @@ class _ChatPreviewMergeMsgViewState extends State<ChatPreviewMergeMsgView> {
     }
     if (message.isVoiceType) {
       final sound = message.soundElem;
-      return "[${StrRes.voice}]${sound?.duration}''".toText..style = Styles.ts_8E9AB0_15sp;
+      return "[${StrRes.voice}]${sound?.duration}''".toText
+        ..style = Styles.ts_8E9AB0_15sp;
       // return Container(
       //   padding: EdgeInsets.all(5.sp),
       //   decoration: BoxDecoration(
@@ -308,7 +325,8 @@ class _ChatPreviewMergeMsgViewState extends State<ChatPreviewMergeMsgView> {
   Widget _buildMentionContent(Message message) {
     final atMap = <String, String>{};
     for (var element in message.atTextElem!.atUsersInfo!) {
-      atMap['@${element.atUserID}'] = element.groupNickname ?? element.atUserID!;
+      atMap['@${element.atUserID}'] =
+          element.groupNickname ?? element.atUserID!;
       atMap[element.atUserID!] = element.groupNickname ?? element.atUserID!;
     }
 

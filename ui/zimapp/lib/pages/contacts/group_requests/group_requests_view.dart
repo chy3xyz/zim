@@ -33,7 +33,8 @@ class GroupRequestsPage extends StatelessWidget {
                 extentRatio: .3,
                 children: [
                   CustomSlidableAction(
-                    onPressed: (_) => logic.deleteGroupApplication(logic.list[index]),
+                    onPressed: (_) =>
+                        logic.deleteGroupApplication(logic.list[index]),
                     backgroundColor: Styles.c_FF381F,
                     child: StrRes.delete.toText..style = Styles.ts_FFFFFF_16sp,
                   ),
@@ -126,10 +127,11 @@ class GroupRequestsPage extends StatelessWidget {
                       if (null != IMUtils.emptyStrToNull(info.reqMsg))
                         Padding(
                           padding: EdgeInsets.only(top: 4.h),
-                          child: sprintf(StrRes.applyReason, [info.reqMsg!]).toText
-                            ..style = Styles.ts_8E9AB0_14sp
-                            ..maxLines = 1
-                            ..overflow = TextOverflow.ellipsis,
+                          child:
+                              sprintf(StrRes.applyReason, [info.reqMsg!]).toText
+                                ..style = Styles.ts_8E9AB0_14sp
+                                ..maxLines = 1
+                                ..overflow = TextOverflow.ellipsis,
                         ),
                     ],
                   ),
@@ -151,8 +153,10 @@ class GroupRequestsPage extends StatelessWidget {
             ),
           if (info.handleResult == 0 && isISendRequest)
             StrRes.waitingForVerification.toText..style = Styles.ts_8E9AB0_14sp,
-          if (info.handleResult == -1) StrRes.rejected.toText..style = Styles.ts_8E9AB0_14sp,
-          if (info.handleResult == 1) StrRes.approved.toText..style = Styles.ts_8E9AB0_14sp,
+          if (info.handleResult == -1)
+            StrRes.rejected.toText..style = Styles.ts_8E9AB0_14sp,
+          if (info.handleResult == 1)
+            StrRes.approved.toText..style = Styles.ts_8E9AB0_14sp,
         ],
       ),
     );

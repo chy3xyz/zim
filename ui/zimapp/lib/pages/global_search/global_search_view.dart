@@ -59,13 +59,17 @@ class GlobalSearchPage extends StatelessWidget {
               children: logic
                   .subList(logic.contactsList)
                   .map((e) => _buildItemView(
-                        nickname: e.remark?.isNotEmpty == true ? '${e.nickname} (${e.remark})' : e.nickname,
+                        nickname: e.remark?.isNotEmpty == true
+                            ? '${e.nickname} (${e.remark})'
+                            : e.nickname,
                         faceURL: e.faceURL,
                         content: logic.parseDeptDetailInfo(e),
                         onTap: () => logic.viewUserProfile(e),
                       ))
                   .toList(),
-              seeMoreStr: logic.contactsList.length > 2 ? StrRes.seeMoreRelatedContacts : null,
+              seeMoreStr: logic.contactsList.length > 2
+                  ? StrRes.seeMoreRelatedContacts
+                  : null,
               onSeeMore: () => logic.switchTab(1),
             ),
           if (logic.groupList.isNotEmpty)
@@ -80,7 +84,9 @@ class GlobalSearchPage extends StatelessWidget {
                         onTap: () => logic.viewGroup(e),
                       ))
                   .toList(),
-              seeMoreStr: logic.groupList.length > 2 ? StrRes.seeMoreRelatedGroup : null,
+              seeMoreStr: logic.groupList.length > 2
+                  ? StrRes.seeMoreRelatedGroup
+                  : null,
               onSeeMore: () => logic.switchTab(2),
             ),
           if (logic.textSearchResultItems.isNotEmpty)
@@ -92,8 +98,11 @@ class GlobalSearchPage extends StatelessWidget {
                 final faceURL = e.faceURL;
                 final sendTime = message?.sendTime;
                 final count = e.messageCount ?? 0;
-                final content = count > 1 ? sprintf(StrRes.relatedChatHistory, [count]) : logic.calContent(message!);
-                final time = null == sendTime ? null : IMUtils.getChatTimeline(sendTime);
+                final content = count > 1
+                    ? sprintf(StrRes.relatedChatHistory, [count])
+                    : logic.calContent(message!);
+                final time =
+                    null == sendTime ? null : IMUtils.getChatTimeline(sendTime);
                 return _buildItemView(
                   nickname: showName,
                   faceURL: faceURL,
@@ -104,7 +113,9 @@ class GlobalSearchPage extends StatelessWidget {
                   onTap: () => logic.viewMessage(e),
                 );
               }).toList(),
-              seeMoreStr: logic.textSearchResultItems.length > 2 ? StrRes.seeMoreRelatedChatHistory : null,
+              seeMoreStr: logic.textSearchResultItems.length > 2
+                  ? StrRes.seeMoreRelatedChatHistory
+                  : null,
               onSeeMore: () => logic.switchTab(3),
             ),
           if (logic.fileMessageList.isNotEmpty)
@@ -132,105 +143,117 @@ class GlobalSearchPage extends StatelessWidget {
                         onTap: () => logic.viewFile(e),
                       ))
                   .toList(),
-              seeMoreStr: logic.fileMessageList.length > 2 ? StrRes.seeMoreRelatedFile : null,
+              seeMoreStr: logic.fileMessageList.length > 2
+                  ? StrRes.seeMoreRelatedFile
+                  : null,
               onSeeMore: () => logic.switchTab(4),
             ),
         ],
       );
 
-  Widget _buildContactsListView() => logic.searchKey.isNotEmpty && logic.contactsList.isEmpty
-      ? _emptyListView
-      : ListView(
-          padding: EdgeInsets.only(top: 10.h),
-          children: logic.contactsList
-              .map((e) => _buildItemView(
-                    nickname: e.remark?.isNotEmpty == true ? '${e.nickname} (${e.remark})' : e.nickname,
-                    faceURL: e.faceURL,
-                    content: logic.parseDeptDetailInfo(e),
-                    onTap: () => logic.viewUserProfile(e),
-                  ))
-              .toList(),
-        );
+  Widget _buildContactsListView() =>
+      logic.searchKey.isNotEmpty && logic.contactsList.isEmpty
+          ? _emptyListView
+          : ListView(
+              padding: EdgeInsets.only(top: 10.h),
+              children: logic.contactsList
+                  .map((e) => _buildItemView(
+                        nickname: e.remark?.isNotEmpty == true
+                            ? '${e.nickname} (${e.remark})'
+                            : e.nickname,
+                        faceURL: e.faceURL,
+                        content: logic.parseDeptDetailInfo(e),
+                        onTap: () => logic.viewUserProfile(e),
+                      ))
+                  .toList(),
+            );
 
-  Widget _buildGroupListView() => logic.searchKey.isNotEmpty && logic.groupList.isEmpty
-      ? _emptyListView
-      : ListView(
-          padding: EdgeInsets.only(top: 10.h),
-          children: logic.groupList
-              .map((e) => _buildItemView(
-                    nickname: e.groupName,
-                    faceURL: e.faceURL,
-                    isGroup: true,
-                    onTap: () => logic.viewGroup(e),
-                  ))
-              .toList(),
-        );
+  Widget _buildGroupListView() =>
+      logic.searchKey.isNotEmpty && logic.groupList.isEmpty
+          ? _emptyListView
+          : ListView(
+              padding: EdgeInsets.only(top: 10.h),
+              children: logic.groupList
+                  .map((e) => _buildItemView(
+                        nickname: e.groupName,
+                        faceURL: e.faceURL,
+                        isGroup: true,
+                        onTap: () => logic.viewGroup(e),
+                      ))
+                  .toList(),
+            );
 
-  Widget _buildChatHistoryListView() => logic.searchKey.isNotEmpty && logic.textSearchResultItems.isEmpty
-      ? _emptyListView
-      : SmartRefresher(
-          key: const ValueKey(0),
-          controller: logic.textMessageRefreshCtrl,
-          enablePullDown: false,
-          enablePullUp: true,
-          footer: IMViews.buildFooter(),
-          onLoading: logic.loadTextMessage,
-          child: ListView.builder(
-            padding: EdgeInsets.only(top: 10.h),
-            itemCount: logic.textSearchResultItems.length,
-            itemBuilder: (_, index) {
-              final e = logic.textSearchResultItems.elementAt(index);
-              final message = e.messageList?.firstOrNull;
-              final showName = e.showName;
-              final faceURL = e.faceURL;
-              final sendTime = message?.sendTime;
-              final count = e.messageCount ?? 0;
-              final content = count > 1 ? sprintf(StrRes.relatedChatHistory, [count]) : logic.calContent(message!);
-              final time = null == sendTime ? null : IMUtils.getChatTimeline(sendTime);
-              return _buildItemView(
-                nickname: showName,
-                faceURL: faceURL,
-                time: time,
-                content: content,
-                isChatText: true,
-                isGroup: message?.isSingleChat == false,
-                onTap: () => logic.viewMessage(e),
-              );
-            },
-          ),
-        );
+  Widget _buildChatHistoryListView() =>
+      logic.searchKey.isNotEmpty && logic.textSearchResultItems.isEmpty
+          ? _emptyListView
+          : SmartRefresher(
+              key: const ValueKey(0),
+              controller: logic.textMessageRefreshCtrl,
+              enablePullDown: false,
+              enablePullUp: true,
+              footer: IMViews.buildFooter(),
+              onLoading: logic.loadTextMessage,
+              child: ListView.builder(
+                padding: EdgeInsets.only(top: 10.h),
+                itemCount: logic.textSearchResultItems.length,
+                itemBuilder: (_, index) {
+                  final e = logic.textSearchResultItems.elementAt(index);
+                  final message = e.messageList?.firstOrNull;
+                  final showName = e.showName;
+                  final faceURL = e.faceURL;
+                  final sendTime = message?.sendTime;
+                  final count = e.messageCount ?? 0;
+                  final content = count > 1
+                      ? sprintf(StrRes.relatedChatHistory, [count])
+                      : logic.calContent(message!);
+                  final time = null == sendTime
+                      ? null
+                      : IMUtils.getChatTimeline(sendTime);
+                  return _buildItemView(
+                    nickname: showName,
+                    faceURL: faceURL,
+                    time: time,
+                    content: content,
+                    isChatText: true,
+                    isGroup: message?.isSingleChat == false,
+                    onTap: () => logic.viewMessage(e),
+                  );
+                },
+              ),
+            );
 
-  Widget _buildFileListView() => logic.searchKey.isNotEmpty && logic.fileMessageList.isEmpty
-      ? _emptyListView
-      : SmartRefresher(
-          key: const ValueKey(1),
-          controller: logic.fileMessageRefreshCtrl,
-          enablePullDown: false,
-          enablePullUp: true,
-          footer: IMViews.buildFooter(),
-          onLoading: logic.loadFileMessage,
-          child: ListView.builder(
-            padding: EdgeInsets.only(top: 10.h),
-            itemCount: logic.fileMessageList.length,
-            itemBuilder: (_, index) {
-              final e = logic.fileMessageList.elementAt(index);
-              return _buildItemView(
-                nickname: IMUtils.calContent(
-                  content: e.fileElem?.fileName ?? '',
-                  key: logic.searchKey,
-                  style: Styles.ts_0C1C33_17sp,
-                  usedWidth: 44.w + 80.w + 26.w,
-                ),
-                fileIcon: ChatFileIconView(
-                  message: e,
-                  downloadProgressView: FileDownloadProgressView(e),
-                ),
-                content: e.senderNickname,
-                onTap: () => logic.viewFile(e),
-              );
-            },
-          ),
-        );
+  Widget _buildFileListView() =>
+      logic.searchKey.isNotEmpty && logic.fileMessageList.isEmpty
+          ? _emptyListView
+          : SmartRefresher(
+              key: const ValueKey(1),
+              controller: logic.fileMessageRefreshCtrl,
+              enablePullDown: false,
+              enablePullUp: true,
+              footer: IMViews.buildFooter(),
+              onLoading: logic.loadFileMessage,
+              child: ListView.builder(
+                padding: EdgeInsets.only(top: 10.h),
+                itemCount: logic.fileMessageList.length,
+                itemBuilder: (_, index) {
+                  final e = logic.fileMessageList.elementAt(index);
+                  return _buildItemView(
+                    nickname: IMUtils.calContent(
+                      content: e.fileElem?.fileName ?? '',
+                      key: logic.searchKey,
+                      style: Styles.ts_0C1C33_17sp,
+                      usedWidth: 44.w + 80.w + 26.w,
+                    ),
+                    fileIcon: ChatFileIconView(
+                      message: e,
+                      downloadProgressView: FileDownloadProgressView(e),
+                    ),
+                    content: e.senderNickname,
+                    onTap: () => logic.viewFile(e),
+                  );
+                },
+              ),
+            );
 
   Widget _buildCommonContainer({
     required String title,
@@ -331,7 +354,8 @@ class GlobalSearchPage extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   )),
-                        if (time != null) time.toText..style = Styles.ts_8E9AB0_14sp,
+                        if (time != null)
+                          time.toText..style = Styles.ts_8E9AB0_14sp,
                       ],
                     ),
                     if (null != content)
@@ -365,7 +389,10 @@ class GlobalSearchPage extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                label.toText..style = (isChecked ? Styles.ts_0089FF_16sp_medium : Styles.ts_8E9AB0_16sp),
+                label.toText
+                  ..style = (isChecked
+                      ? Styles.ts_0089FF_16sp_medium
+                      : Styles.ts_8E9AB0_16sp),
                 if (isChecked)
                   Positioned(
                     bottom: 0,

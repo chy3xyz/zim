@@ -36,7 +36,9 @@ class ChatLongPressMenu extends StatelessWidget {
     return Container(
       constraints: BoxConstraints(maxWidth: 256.w, maxHeight: 122.h),
       decoration: BoxDecoration(
-        color: Get.isDarkMode ? Colors.black87.withAlpha(200) : Styles.c_0C1C33_opacity85,
+        color: Get.isDarkMode
+            ? Colors.black87.withAlpha(200)
+            : Styles.c_0C1C33_opacity85,
         borderRadius: BorderRadius.circular(15.r),
       ),
       child: Container(
@@ -108,8 +110,9 @@ class _MenuItemView extends StatelessWidget {
             ..width = 28.w
             ..height = 28.h,
         label.toText
-          ..style =
-              Get.isDarkMode ? TextStyle(color: Colors.white, fontSize: 10) : (labelStyle ?? Styles.ts_FFFFFF_10sp)
+          ..style = Get.isDarkMode
+              ? TextStyle(color: Colors.white, fontSize: 10)
+              : (labelStyle ?? Styles.ts_FFFFFF_10sp)
           ..maxLines = 1
           ..overflow = TextOverflow.ellipsis,
       ],

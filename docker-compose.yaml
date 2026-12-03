@@ -1,0 +1,57 @@
+# Production-shaped local deployment: PostgreSQL + zim.
+#
+#   export POSTGRES_PASSWORD=... ZIM_JWT_SECRET=... ZIM_METRICS_TOKEN=...
+#   docker compose up -d --build
+#
+# The server only needs PostgreSQL (PGMQ is optional and detected at runtime).
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zim
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: zim
+      # Migrations are idempotent; keep the default fsync settings.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zim -d zim"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  zim:
+    build:
+      context: .
+      args:
+        ZMODU_REF: ${ZMODU_REF:-v0.43.11}
+        ZENT_REF: ${ZENT_REF:-v0.97.6}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ZIM_CONFIG: /etc/zim/config.yaml
+      ZIM_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      ZIM_JWT_SECRET: ${ZIM_JWT_SECRET:?set ZIM_JWT_SECRET}
+      ZIM_METRICS_TOKEN: ${ZIM_METRICS_TOKEN:-}
+      ZIM_INSTANCE_ID: ${ZIM_INSTANCE_ID:-zim-1}
+    volumes:
+      - ./deploy/config/docker.yaml:/etc/zim/config.yaml:ro
+      - zimlogs:/var/lib/zim/logs
+    ports:
+      - "10000:10000" # HTTP API
+      - "10001:10001" # WebSocket
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:10000/ready >/dev/null"]
+      interval: 15s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
+    stop_grace_period: 30s
+
+volumes:
+  pgdata:
+  zimlogs:

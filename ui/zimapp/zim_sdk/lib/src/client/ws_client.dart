@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:web_socket_channel/io.dart';
+
+import 'ws_transport.dart';
 
 /// WebSocket push types from server
 enum WsPushType {
@@ -32,6 +33,7 @@ class ZimWsClient {
   String? _wsUrl;
   String? _token;
   String? _userID;
+  int? _platformID;
 
   final _messageController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get messageStream => _messageController.stream;
@@ -52,10 +54,12 @@ class ZimWsClient {
     required String wsUrl,
     required String token,
     required String userID,
+    int? platformID,
   }) {
     _wsUrl = wsUrl;
     _token = token;
     _userID = userID;
+    _platformID = platformID;
   }
 
   Future<void> connect() async {
@@ -65,17 +69,18 @@ class ZimWsClient {
     if (_isConnected) return;
 
     try {
-      _channel = IOWebSocketChannel.connect(
-        Uri.parse(_wsUrl!),
-        headers: {'token': _token},
-        pingInterval: const Duration(seconds: 20),
+      _channel = connectZimWebSocket(
+        url: _wsUrl!,
+        userID: _userID!,
+        token: _token!,
+        platformID: _platformID,
       );
+      // Handshake credentials are carried by the URL; wait for the upgrade
+      // before declaring the connection ready.
+      await _channel!.ready;
       _isConnected = true;
       _reconnectDelayMs = 1000;
       _shouldReconnect = true;
-
-      // Send login message via legacy protocol
-      _sendLogin();
 
       // Listen for messages
       _channel!.stream.listen(
@@ -108,7 +113,9 @@ class ZimWsClient {
 
       // Check for request-response matching
       final msgIncr = data['msgIncr'] as String?;
-      if (msgIncr != null && msgIncr.isNotEmpty && _pendingRequests.containsKey(msgIncr)) {
+      if (msgIncr != null &&
+          msgIncr.isNotEmpty &&
+          _pendingRequests.containsKey(msgIncr)) {
         final completer = _pendingRequests.remove(msgIncr)!;
         final errCode = data['errCode'] as int? ?? 0;
         if (errCode != 0) {

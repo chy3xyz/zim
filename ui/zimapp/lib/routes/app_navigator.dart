@@ -24,14 +24,16 @@ class AppNavigator {
     Get.until((route) => Get.currentRoute == AppRoutes.login);
   }
 
-  static void startMain({bool isAutoLogin = false, List<ConversationInfo>? conversations}) {
+  static void startMain(
+      {bool isAutoLogin = false, List<ConversationInfo>? conversations}) {
     Get.offAllNamed(
       AppRoutes.home,
       arguments: {'isAutoLogin': isAutoLogin, 'conversations': conversations},
     );
   }
 
-  static void startSplashToMain({bool isAutoLogin = false, List<ConversationInfo>? conversations}) {
+  static void startSplashToMain(
+      {bool isAutoLogin = false, List<ConversationInfo>? conversations}) {
     Get.offAndToNamed(
       AppRoutes.home,
       arguments: {'isAutoLogin': isAutoLogin, 'conversations': conversations},
@@ -72,7 +74,8 @@ class AppNavigator {
     if (isPreviewChat) {
       // Use simplified preview implementation with inheritance
       return Get.to<T>(
-        () => PreviewChatPage(conversationName: conversationInfo.showName ?? ''),
+        () =>
+            PreviewChatPage(conversationName: conversationInfo.showName ?? ''),
         binding: ChatPreviewBinding(),
         arguments: arguments,
         preventDuplicates: false,
@@ -108,7 +111,8 @@ class AppNavigator {
         popGesture: true,
       ));
 
-  static startAddContactsBySearch({required SearchType searchType}) => Get.toNamed(
+  static startAddContactsBySearch({required SearchType searchType}) =>
+      Get.toNamed(
         AppRoutes.addContactsBySearch,
         arguments: {"searchType": searchType},
       );
@@ -134,7 +138,8 @@ class AppNavigator {
     };
 
     return offAndToNamed
-        ? Get.offAndToNamed(AppRoutes.userProfilePanel, arguments: arguments)?.whenComplete(() {
+        ? Get.offAndToNamed(AppRoutes.userProfilePanel, arguments: arguments)
+            ?.whenComplete(() {
             GetTags.destroyUserProfileTag();
           })
         : Get.toNamed(
@@ -160,7 +165,8 @@ class AppNavigator {
         'userID': userID,
       });
 
-  static startSetFriendRemark() => Get.toNamed(AppRoutes.setFriendRemark, arguments: {});
+  static startSetFriendRemark() =>
+      Get.toNamed(AppRoutes.setFriendRemark, arguments: {});
 
   static startSendVerificationApplication({
     String? userID,
@@ -202,7 +208,8 @@ class AppNavigator {
   static startMyInfo() => Get.toNamed(AppRoutes.myInfo);
 
   static startEditMyInfo({EditAttr attr = EditAttr.nickname, int? maxLength}) =>
-      Get.toNamed(AppRoutes.editMyInfo, arguments: {'editAttr': attr, 'maxLength': maxLength});
+      Get.toNamed(AppRoutes.editMyInfo,
+          arguments: {'editAttr': attr, 'maxLength': maxLength});
 
   static startAccountSetup() => Get.toNamed(AppRoutes.accountSetup);
 
@@ -223,7 +230,8 @@ class AppNavigator {
         'conversationInfo': conversationInfo,
       });
 
-  static startSetBackgroundImage() => Get.offAndToNamed(AppRoutes.setBackgroundImage);
+  static startSetBackgroundImage() =>
+      Get.offAndToNamed(AppRoutes.setBackgroundImage);
 
   static startSetFontSize() => Get.toNamed(AppRoutes.setFontSize);
 
@@ -286,10 +294,12 @@ class AppNavigator {
     required GroupInfo groupInfo,
     GroupMemberOpType opType = GroupMemberOpType.view,
   }) =>
-      Get.toNamed(AppRoutes.groupMemberList, preventDuplicates: false, arguments: {
-        'groupInfo': groupInfo,
-        'opType': opType,
-      });
+      Get.toNamed(AppRoutes.groupMemberList,
+          preventDuplicates: false,
+          arguments: {
+            'groupInfo': groupInfo,
+            'opType': opType,
+          });
 
   static startSearchGroupMember({
     required GroupInfo groupInfo,
@@ -325,7 +335,10 @@ class AppNavigator {
   static startGroupList() => Get.toNamed(AppRoutes.groupList);
 
   static startGroupReadList(String conversationID, String clientMsgID) =>
-      Get.toNamed(AppRoutes.groupReadList, arguments: {"conversationID": conversationID, "clientMsgID": clientMsgID});
+      Get.toNamed(AppRoutes.groupReadList, arguments: {
+        "conversationID": conversationID,
+        "clientMsgID": clientMsgID
+      });
 
   static startSearchFriend() => Get.toNamed(AppRoutes.searchFriend);
 
@@ -350,15 +363,20 @@ class AppNavigator {
         'ex': ex,
       });
 
-  static startSelectContactsFromFriends() => Get.toNamed(AppRoutes.selectContactsFromFriends);
+  static startSelectContactsFromFriends() =>
+      Get.toNamed(AppRoutes.selectContactsFromFriends);
 
-  static startSelectContactsFromGroup() => Get.toNamed(AppRoutes.selectContactsFromGroup);
+  static startSelectContactsFromGroup() =>
+      Get.toNamed(AppRoutes.selectContactsFromGroup);
 
-  static startSelectContactsFromSearchFriends() => Get.toNamed(AppRoutes.selectContactsFromSearchFriends);
+  static startSelectContactsFromSearchFriends() =>
+      Get.toNamed(AppRoutes.selectContactsFromSearchFriends);
 
-  static startSelectContactsFromSearchGroup() => Get.toNamed(AppRoutes.selectContactsFromSearchGroup);
+  static startSelectContactsFromSearchGroup() =>
+      Get.toNamed(AppRoutes.selectContactsFromSearchGroup);
 
-  static startSelectContactsFromSearch() => Get.toNamed(AppRoutes.selectContactsFromSearch);
+  static startSelectContactsFromSearch() =>
+      Get.toNamed(AppRoutes.selectContactsFromSearch);
 
   static startCreateGroup({
     List<UserInfo> defaultCheckedList = const [],
@@ -371,7 +389,10 @@ class AppNavigator {
     if (list is List<UserInfo>) {
       return Get.toNamed(
         AppRoutes.createGroup,
-        arguments: {'checkedList': list, 'defaultCheckedList': defaultCheckedList},
+        arguments: {
+          'checkedList': list,
+          'defaultCheckedList': defaultCheckedList
+        },
       );
     }
     return null;
@@ -468,13 +489,17 @@ class AppNavigator {
   static startCreateTagGroup({TagInfo? tagInfo}) =>
       Get.toNamed(AppRoutes.createTagGroup, arguments: {'tagInfo': tagInfo});
 
-  static startSelectContactsFromTag() => Get.toNamed(AppRoutes.selectContactsFromTag);
+  static startSelectContactsFromTag() =>
+      Get.toNamed(AppRoutes.selectContactsFromTag);
 
-  static startNotificationIssued() => Get.toNamed(AppRoutes.tagNotificationIssued);
+  static startNotificationIssued() =>
+      Get.toNamed(AppRoutes.tagNotificationIssued);
 
-  static startNewBuildNotification() => Get.toNamed(AppRoutes.buildTagNotification);
+  static startNewBuildNotification() =>
+      Get.toNamed(AppRoutes.buildTagNotification);
 
-  static startNotificationDetail({required TagNotification notification}) => Get.toNamed(
+  static startNotificationDetail({required TagNotification notification}) =>
+      Get.toNamed(
         AppRoutes.tagNotificationDetail,
         arguments: {"notification": notification},
       );
@@ -485,5 +510,6 @@ class AppNavigator {
 
   static startRobotList() => Get.toNamed(AppRoutes.robotList);
 
-  static startSelectContactsFromRobot() => Get.toNamed(AppRoutes.selectContactsFromRobot);
+  static startSelectContactsFromRobot() =>
+      Get.toNamed(AppRoutes.selectContactsFromRobot);
 }

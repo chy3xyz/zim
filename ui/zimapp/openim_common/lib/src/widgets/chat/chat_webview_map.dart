@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -61,7 +60,8 @@ class _ChatWebViewMapState extends State<ChatWebViewMap> {
 
   void _configUrl() {
     locationUrl = "$host?key=$webKey&serverKey=$webServerKey#/";
-    previewLocationUrl = "$host?key=$webKey&serverKey=$webServerKey&location=$longitude,$latitude#/";
+    previewLocationUrl =
+        "$host?key=$webKey&serverKey=$webServerKey&location=$longitude,$latitude#/";
   }
 
   String getStaticMapURL(double longitude, double latitude) {
@@ -100,7 +100,8 @@ class _ChatWebViewMapState extends State<ChatWebViewMap> {
         params = const PlatformWebViewControllerCreationParams();
       }
 
-      final WebViewController controller = WebViewController.fromPlatformCreationParams(params);
+      final WebViewController controller =
+          WebViewController.fromPlatformCreationParams(params);
       // #enddocregion platform_features
 
       controller
@@ -132,7 +133,8 @@ class _ChatWebViewMapState extends State<ChatWebViewMap> {
               return NavigationDecision.navigate;
             },
             onHttpError: (HttpResponseError error) {
-              debugPrint('Error occurred on page: ${error.response?.statusCode}');
+              debugPrint(
+                  'Error occurred on page: ${error.response?.statusCode}');
             },
             onUrlChange: (UrlChange change) {
               debugPrint('url change to ${change.url}');
@@ -170,7 +172,7 @@ class _ChatWebViewMapState extends State<ChatWebViewMap> {
 
       print('previewLocationUrl: $previewLocationUrl');
       // setBackgroundColor is not currently supported on macOS.
-      if (!Platform.isMacOS) {
+      if (!PlatformCaps.isMacOS) {
         controller.setBackgroundColor(const Color(0x80000000));
       }
 
@@ -218,7 +220,8 @@ class _ChatWebViewMapState extends State<ChatWebViewMap> {
 
     if (permission == LocationPermission.deniedForever) {
       // Permissions are denied forever, handle appropriately.
-      return Future.error('Location permissions are permanently denied, we cannot request permissions.');
+      return Future.error(
+          'Location permissions are permanently denied, we cannot request permissions.');
     }
 
     // When we reach here, permissions are granted and we can
@@ -236,14 +239,16 @@ class _ChatWebViewMapState extends State<ChatWebViewMap> {
       await showDialog(
         context: context,
         builder: (_) => AlertDialog(
-          title: StrRes.plsSelectLocation.toText..style = Styles.ts_0C1C33_17sp_semibold,
+          title: StrRes.plsSelectLocation.toText
+            ..style = Styles.ts_0C1C33_17sp_semibold,
           actions: [
             GestureDetector(
               onTap: () => Navigator.pop(context),
               behavior: HitTestBehavior.translucent,
               child: Container(
                 padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 10.h),
-                child: StrRes.determine.toText..style = Styles.ts_0089FF_17sp_semibold,
+                child: StrRes.determine.toText
+                  ..style = Styles.ts_0089FF_17sp_semibold,
               ),
             ),
           ],

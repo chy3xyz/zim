@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screen_lock/flutter_screen_lock.dart';
@@ -44,7 +43,7 @@ class HomeLogic extends SuperController {
   /// 获取消息未读数
   void _getUnreadMsgCount() {
     OpenIM.iMManager.conversationManager.getTotalUnreadMsgCount().then((count) {
-      unreadMsgCount.value = int.tryParse(count) ?? 0;
+      unreadMsgCount.value = count;
       initLogic.showBadge(unreadMsgCount.value);
     });
   }
@@ -55,7 +54,8 @@ class HomeLogic extends SuperController {
     final lastReadTime = DataSp.getHaveReadUnHandleFriendApplicationTime();
     if (lastReadTime == null) {
       var i = 0;
-      var list = await OpenIM.iMManager.friendshipManager.getFriendApplicationListAsRecipient();
+      var list = await OpenIM.iMManager.friendshipManager
+          .getFriendApplicationListAsRecipient();
       var haveReadList = DataSp.getHaveReadUnHandleFriendApplication();
       haveReadList ??= <String>[];
       for (var info in list) {
@@ -71,7 +71,8 @@ class HomeLogic extends SuperController {
         time: lastReadTime,
       );
 
-      final count = await OpenIM.iMManager.friendshipManager.getFriendApplicationUnhandledCount(req);
+      final count = await OpenIM.iMManager.friendshipManager
+          .getFriendApplicationUnhandledCount(req);
 
       unhandledFriendApplicationCount.value = count;
       unhandledCount.value = unhandledGroupApplicationCount.value + count;
@@ -84,7 +85,8 @@ class HomeLogic extends SuperController {
 
     if (lastReadTime == null) {
       var i = 0;
-      var list = await OpenIM.iMManager.groupManager.getGroupApplicationListAsRecipient();
+      var list = await OpenIM.iMManager.groupManager
+          .getGroupApplicationListAsRecipient();
       var haveReadList = DataSp.getHaveReadUnHandleGroupApplication();
       haveReadList ??= <String>[];
       for (var info in list) {
@@ -100,7 +102,8 @@ class HomeLogic extends SuperController {
         time: lastReadTime,
       );
 
-      final count = await OpenIM.iMManager.groupManager.getGroupApplicationUnhandledCount(req);
+      final count = await OpenIM.iMManager.groupManager
+          .getGroupApplicationUnhandledCount(req);
 
       unhandledGroupApplicationCount.value = count;
       unhandledCount.value = unhandledFriendApplicationCount.value + count;
@@ -130,7 +133,9 @@ class HomeLogic extends SuperController {
     });
 
     unreadMomentsCount.listen((value) {
-      unhandledCount.value = value + unhandledFriendApplicationCount.value + unhandledGroupApplicationCount.value;
+      unhandledCount.value = value +
+          unhandledFriendApplicationCount.value +
+          unhandledGroupApplicationCount.value;
     });
 
     Apis.kickoffController.stream.listen((event) {
@@ -222,19 +227,16 @@ class HomeLogic extends SuperController {
   }
 
   @override
-  void onDetached() {
-  }
+  void onDetached() {}
 
   @override
   void onInactive() {}
 
   @override
-  void onPaused() {
-  }
+  void onPaused() {}
 
   @override
-  void onResumed() {
-  }
+  void onResumed() {}
 
   @override
   void onHidden() {

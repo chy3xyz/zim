@@ -4,6 +4,7 @@ const db_mod = @import("db_postgres.zig");
 pub const model = @import("third/model.zig");
 pub const persistence = @import("third/persistence.zig");
 pub const service = @import("third/service.zig");
+pub const webhook = @import("third/webhook.zig");
 const root = @import("third/root.zig");
 
 // Backward-compatible re-exports
@@ -20,9 +21,9 @@ pub fn getStorage() *ThirdStorage {
     return &root.getService().pers;
 }
 
-pub fn initStorage(cfg: ObjectStorageConfig, db: *db_mod.PostgresClient, allocator: std.mem.Allocator) void {
+pub fn initStorage(cfg: ObjectStorageConfig, db: *db_mod.PostgresClient, allocator: std.mem.Allocator) !void {
     _ = allocator;
-    root.getService().initStorage(cfg, db);
+    try root.getService().initStorage(cfg, db);
 }
 
 pub fn isInited() bool {

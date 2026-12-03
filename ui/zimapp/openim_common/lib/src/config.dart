@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:zim_sdk/zim_sdk.dart';
@@ -19,11 +19,13 @@ class Config {
   static const String discoverPageUrl = 'https://docs.openim.io/';
   static const String allowSendMsgNotFriend = '1';
   static const String defaultWebKey = '75a0da9ec836d573102999e99abf4650';
+
   /// Overridable at runtime (server config page) — avoids shipping the default
   /// OpenIM web key in production.
   static String get webKey => DataSp.getWebKey() ?? defaultWebKey;
   static const String defaultWebServerKey = '835638634b8f9b4bba386eeec94aa7df';
-  static String get webServerKey => DataSp.getWebServerKey() ?? defaultWebServerKey;
+  static String get webServerKey =>
+      DataSp.getWebServerKey() ?? defaultWebServerKey;
   static const String locationHost = 'http://location.xxx.xx';
 
   static String get githubClientId => 'Ov23liElEK8rfHLPScaY';
@@ -31,8 +33,10 @@ class Config {
   static String get githubCustomScheme => 'io.github.login';
   static String get githubServerTokenEndpoint => appAuthUrl;
 
-  static String get googleAndroidClientId => '276390714151-s3oi687vd73ctgnagkakgu21io03g028.apps.googleusercontent.com';
-  static String get googleIosClientId => '276390714151-ngdgghc57iih8j88p7a0eb5vbe5s1ipp.apps.googleusercontent.com';
+  static String get googleAndroidClientId =>
+      '276390714151-s3oi687vd73ctgnagkakgu21io03g028.apps.googleusercontent.com';
+  static String get googleIosClientId =>
+      '276390714151-ngdgghc57iih8j88p7a0eb5vbe5s1ipp.apps.googleusercontent.com';
   static String get googleAndroidRedirectUri =>
       'com.googleusercontent.apps.276390714151-s3oi687vd73ctgnagkakgu21io03g028:/oauth2redirect';
   static String get googleIosRedirectUri =>
@@ -42,7 +46,7 @@ class Config {
   static const String groupScheme = 'io.openim.app/joinGroup/';
 
   static final OfflinePushInfo offlinePushInfo = OfflinePushInfo(
-    title: 'OpenIM',
+    title: 'ZIM',
     desc: StrRes.offlineMessage,
     iOSBadgeCount: true,
     iOSPushSound: 'default',
@@ -58,17 +62,20 @@ class Config {
   // ============================================
   // Volo-OpenIM Backend Configuration
   // ============================================
-  
+
   // Default to localhost for development
   // For Android Emulator: use 10.0.2.2
   // For iOS Simulator: use localhost
   // For Real Device: use your computer's IP
-  
+
   static String get _defaultHost {
-    if (Platform.isAndroid) {
+    if (kIsWeb) {
+      return '127.0.0.1';
+    }
+    if (PlatformCaps.isAndroid) {
       // Android Emulator
       return '10.0.2.2';
-    } else if (Platform.isIOS) {
+    } else if (PlatformCaps.isIOS) {
       // iOS Simulator or Device
       // For real device, change this to your computer's IP
       return 'localhost';
@@ -76,7 +83,8 @@ class Config {
     return 'localhost';
   }
 
-  static const String _ipRegex = r'((2[0-4]\d|25[0-5]|[01]?\d\d?)\.){3}(2[0-4]\d|25[0-5]|[01]?\d\d?)';
+  static const String _ipRegex =
+      r'((2[0-4]\d|25[0-5]|[01]?\d\d?)\.){3}(2[0-4]\d|25[0-5]|[01]?\d\d?)';
   static late String cachePath;
 
   static Future<void> init(VoidCallback runApp) async {
@@ -88,14 +96,21 @@ class Config {
 
   static Future<void> _initializeServices() async {
     try {
-      cachePath = '${(await getApplicationDocumentsDirectory()).path}/';
+      if (kIsWeb) {
+        // path_provider/media_kit native backends are unavailable in browsers.
+        cachePath = '';
+        await DataSp.init();
+        await Hive.initFlutter();
+      } else {
+        cachePath = '${(await getApplicationDocumentsDirectory()).path}/';
 
-      await Future.wait<void>([
-        DataSp.init(),
-        Hive.initFlutter(cachePath),
-      ]);
+        await Future.wait<void>([
+          DataSp.init(),
+          Hive.initFlutter(cachePath),
+        ]);
 
-      MediaKit.ensureInitialized();
+        MediaKit.ensureInitialized();
+      }
       HttpUtil.init();
       ApiService().setBaseUrl(imApiUrl);
     } catch (e, stackTrace) {
@@ -109,7 +124,8 @@ class Config {
       DeviceOrientation.portraitDown,
     ]);
 
-    final brightness = Platform.isAndroid ? Brightness.dark : Brightness.light;
+    final brightness =
+        !kIsWeb && PlatformCaps.isAndroid ? Brightness.dark : Brightness.light;
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarBrightness: brightness,
@@ -132,7 +148,7 @@ class Config {
   // ============================================
   // Volo-OpenIM uses unified API on port 10002
   // ============================================
-  
+
   /// Auth URL - Volo-OpenIM uses the same port for auth
   static String get chatTokenUrl {
     final url = _getServerConfig()?['chatTokenUrl'];

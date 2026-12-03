@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:openim_common/openim_common.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -106,7 +104,7 @@ Page resource error:
       ..loadRequest(Uri.parse(widget.url));
 
     // setBackgroundColor is not currently supported on macOS.
-    if (!Platform.isMacOS) {
+    if (!PlatformCaps.isMacOS) {
       controller.setBackgroundColor(const Color(0x80000000));
     }
 

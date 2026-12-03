@@ -73,7 +73,9 @@ class MatchTextView extends StatelessWidget {
     );
     return Container(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: isSupportCopy ? SelectionArea(focusNode: copyFocusNode, child: text) : text);
+        child: isSupportCopy
+            ? SelectionArea(focusNode: copyFocusNode, child: text)
+            : text);
   }
 
   void _normalModel(List<InlineSpan> children) {
@@ -100,7 +102,11 @@ class MatchTextView extends StatelessWidget {
       }
     }
 
-    var regexEmoji = emojiFaces.keys.toList().join('|').replaceAll('[', '\\[').replaceAll(']', '\\]');
+    var regexEmoji = emojiFaces.keys
+        .toList()
+        .join('|')
+        .replaceAll('[', '\\[')
+        .replaceAll(']', '\\]');
 
     mappingMap[regexEmoji] = MatchPattern(type: PatternType.email);
 
@@ -135,7 +141,8 @@ class MatchTextView extends StatelessWidget {
                 recognizer: mapping.onTap == null
                     ? null
                     : (TapGestureRecognizer()
-                      ..onTap = () => mapping.onTap!(_getUrl(userID, mapping.type), mapping.type)),
+                      ..onTap = () => mapping.onTap!(
+                          _getUrl(userID, mapping.type), mapping.type)),
               );
             } else {
               inlineSpan = TextSpan(text: matchText, style: textStyle);
@@ -157,7 +164,8 @@ class MatchTextView extends StatelessWidget {
               recognizer: mapping.onTap == null
                   ? null
                   : (TapGestureRecognizer()
-                    ..onTap = () => mapping.onTap!(_getUrl(matchText, mapping.type), mapping.type)),
+                    ..onTap = () => mapping.onTap!(
+                        _getUrl(matchText, mapping.type), mapping.type)),
             );
           }
         } else {

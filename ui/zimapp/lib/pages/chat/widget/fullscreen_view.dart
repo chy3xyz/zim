@@ -12,12 +12,14 @@ class FullScreenView {
       fontSize: 20, // Text font size: 16px
       fontWeight: FontWeight.normal, // Text font weight: normal
     ), // Text style
-    Duration transitionDuration = const Duration(milliseconds: 300), // Animation duration (default: 500ms)
+    Duration transitionDuration = const Duration(
+        milliseconds: 300), // Animation duration (default: 500ms)
   }) {
     Navigator.push(
       context,
       PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) => _FullScreenView(
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            _FullScreenView(
           text: text,
           backgroundColor: backgroundColor,
           textStyle: textStyle,

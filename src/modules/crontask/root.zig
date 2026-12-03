@@ -65,7 +65,7 @@ fn crontaskLoop() void {
             std.log.err("[Crontask] deliverWebhookEvents failed: {}", .{err});
         };
 
-        if (iteration % 12 == 1) {
+        if (iteration % 12 == 1 and getService().acquireLease("hourly-cleanup")) {
             _ = getService().cleanupOldMessages(30) catch |err| {
                 std.log.err("[Crontask] cleanupOldMessages failed: {}", .{err});
             };
@@ -76,6 +76,14 @@ fn crontaskLoop() void {
 
             _ = getService().cleanupOldAuthTokens() catch |err| {
                 std.log.err("[Crontask] cleanupOldAuthTokens failed: {}", .{err});
+            };
+        }
+
+        // Daily: prune incremental version logs and advance min_version so
+        // clients older than the retention window fall back to full sync.
+        if (iteration % 288 == 1 and getService().acquireLease("daily-sync-prune")) {
+            _ = getService().cleanupSyncChanges(7) catch |err| {
+                std.log.err("[Crontask] cleanupSyncChanges failed: {}", .{err});
             };
         }
 

@@ -17,6 +17,7 @@ const friend = @import("modules/friend.zig");
 const queue = @import("modules/queue.zig");
 const push = @import("modules/push.zig");
 const ws_module = @import("modules/websocket.zig");
+const ws_fanout = @import("modules/ws_fanout.zig");
 const gateway = @import("modules/gateway.zig");
 const office = @import("modules/office.zig");
 const organization = @import("modules/organization.zig");
@@ -41,6 +42,7 @@ fn onUserOnline(ev: core.Event) void {
         else => 0,
     } else 0;
     if (user_id.len > 0) {
+        third.webhook.callBefore("before_online_push", ev.payload) catch return;
         ws_module.pushOnlineStatusChange(user_id, true, platform_id);
     }
 }
@@ -53,6 +55,7 @@ fn onUserOffline(ev: core.Event) void {
     const root = parsed.value.object;
     const user_id = if (root.get("user_id")) |v| v.string else "";
     if (user_id.len > 0) {
+        third.webhook.callBefore("before_offline_push", ev.payload) catch return;
         ws_module.pushOnlineStatusChange(user_id, false, 0);
     }
 }
@@ -68,6 +71,7 @@ fn onMessageSent(ev: core.Event) void {
     defer parsed.deinit();
 
     const root = parsed.value.object;
+    const conversation_id = if (root.get("conversation_id")) |v| v.string else "";
     const sender_id = if (root.get("sender_id")) |v| v.string else "";
     const receiver_id = if (root.get("receiver_id")) |v| v.string else "";
     const group_id = if (root.get("group_id")) |v| v.string else "";
@@ -111,7 +115,12 @@ fn onMessageSent(ev: core.Event) void {
     switch (session_type) {
         1 => { // Single chat
             if (!std.mem.eql(u8, receiver_id, "")) {
-                ws_module.pushMsgProtobuf(receiver_id, msg_data);
+                if (ws_module.hasLocalClient(receiver_id)) {
+                    ws_module.pushMsgProtobuf(receiver_id, conversation_id, msg_data);
+                } else if (ws_fanout.isEnabled()) {
+                    // Receiver may be connected to another replica.
+                    ws_fanout.publishMessage(conversation_id, server_msg_id, &.{receiver_id});
+                }
             }
         },
         2 => { // Group chat
@@ -123,19 +132,47 @@ fn onMessageSent(ev: core.Event) void {
                 for (members) |m| allocator.free(m.user_id);
                 allocator.free(members);
             }
+            var remote = std.ArrayList([]const u8).empty;
+            defer remote.deinit(allocator);
             for (members) |member| {
-                if (!std.mem.eql(u8, member.user_id, sender_id)) {
-                    ws_module.pushMsgProtobuf(member.user_id, msg_data);
+                if (std.mem.eql(u8, member.user_id, sender_id)) continue;
+                if (ws_module.hasLocalClient(member.user_id)) {
+                    ws_module.pushMsgProtobuf(member.user_id, conversation_id, msg_data);
+                } else if (ws_fanout.isEnabled()) {
+                    remote.append(allocator, member.user_id) catch {};
                 }
+            }
+            if (ws_fanout.isEnabled() and remote.items.len > 0) {
+                ws_fanout.publishMessage(conversation_id, server_msg_id, remote.items);
             }
         },
         else => {},
     }
 
     push.onMessageSent(ev);
+}
 
-    third.queueWebhookEvent("message_sent", ev.payload) catch |e| {
-        core.logWarn("[Webhook] Failed to queue message_sent event: {s}", .{@errorName(e)});
+/// Every EventBus event is exposed as an external After callback when webhook
+/// delivery is enabled. A generic mapper keeps the matrix complete as events
+/// are added instead of hand-wiring one subscription per callback.
+fn onWebhookAfter(ev: core.Event) void {
+    const cfg = config.getConfig().webhook;
+    if (!cfg.enabled or cfg.url.len == 0) return;
+
+    const allocator = core.getAllocator();
+    var owned_payload: ?[]u8 = null;
+    defer if (owned_payload) |p| allocator.free(p);
+
+    var payload = ev.payload;
+    if (std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{})) |parsed| {
+        parsed.deinit();
+    } else |_| {
+        owned_payload = std.json.Stringify.valueAlloc(allocator, ev.payload, .{}) catch return;
+        payload = owned_payload.?;
+    }
+
+    third.queueWebhookEvent(third.webhook.afterEventName(ev), payload) catch |e| {
+        core.logWarn("[Webhook] Failed to queue {s}: {s}", .{ third.webhook.afterEventName(ev), @errorName(e) });
     };
 }
 
@@ -232,6 +269,13 @@ fn subscribeEvents() !void {
     try eb.subscribe(.friend_deleted, onFriendDeleted, "gateway");
     try eb.subscribe(.black_added, onBlackAdded, "gateway");
     try eb.subscribe(.black_removed, onBlackRemoved, "gateway");
+
+    // Complete After-callback matrix: every emitted event is eligible for
+    // external webhook delivery (actual delivery still gated by config).
+    inline for (@typeInfo(core.EventType).@"enum".field_values) |value| {
+        const et: core.EventType = @fromBackingInt(@intCast(value));
+        try eb.subscribeAsync(et, onWebhookAfter, "webhook");
+    }
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -248,12 +292,12 @@ pub fn main(init: std.process.Init) !void {
     core.logInfo("========================================", .{});
     core.logInfo("  ZIM Server v0.4.0 (Modulith)", .{});
     core.logInfo("  OpenIM Server Rewrite in Zig", .{});
-    core.logInfo("  Framework: zmodu v0.43.9", .{});
+    core.logInfo("  Framework: zmodu v0.43.11", .{});
     core.logInfo("  Mode: Deep Integration (ThreadSafeEventBus + WorkerPool + RuntimeOptions)", .{});
     core.logInfo("========================================", .{});
 
     // Structured startup event (readable JSON) — same sink as access logs.
-    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.9", .mode = "modulith" });
+    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.11", .mode = "modulith" });
 
     // Initialize Application using the zmodu ApplicationBuilder (fluent API)
     var app_builder = zmodu.builder(allocator, init.io);
@@ -280,6 +324,7 @@ pub fn main(init: std.process.Init) !void {
         third,
         crontask,
         ws_module,
+        ws_fanout,
         gateway,
     });
     core.setApp(&app);
@@ -289,6 +334,9 @@ pub fn main(init: std.process.Init) !void {
     }
 
     // Start all modules (calls init() in dependency order)
+    // ZIM_CONFIG / ${ENV} expansion must be available before the config module
+    // initializes (module init reads config.yaml).
+    config.setEnviron(init.environ_map);
     try app.start();
     core.logInfo("All modules started", .{});
 
@@ -306,6 +354,12 @@ pub fn main(init: std.process.Init) !void {
     }
     // Declared after the app/core defer so the zent pool closes first (LIFO).
     defer @import("zent_db.zig").deinit();
+
+    // Admin seed uses the zent-backed persistence layer, so it must run after
+    // zent_db.init() above. Weak/default secrets intentionally skip seeding.
+    admin.ensureAdminSeed() catch |err| {
+        core.logJson(.{ .event = "admin_seed_failed", .err = @errorName(err) });
+    };
 
     // Report per-module runtime resource usage (zmodu ModuleRuntime)
     for ([_][]const u8{ "gateway", "websocket", "push", "db_postgres", "auth", "message", "crontask" }) |name| {
@@ -328,8 +382,7 @@ pub fn main(init: std.process.Init) !void {
 
     // Initialize third-party services (RustFS object storage)
     // The JWT secret must not be the shipped default in production.
-    const weak_secret = std.mem.eql(u8, cfg.jwt.secret, "zim-secret-change-in-production") or
-        std.mem.eql(u8, cfg.jwt.secret, "zim-secret");
+    const weak_secret = config.isWeakJwtSecret(cfg.jwt.secret);
     if (weak_secret and cfg.jwt.require_strong_secret) {
         core.logErr("Refusing to start: [jwt] secret is the shipped default and require_strong_secret=true. Set a strong secret in config.yaml.", .{});
         return error.WeakJwtSecret;
@@ -337,7 +390,7 @@ pub fn main(init: std.process.Init) !void {
     if (weak_secret) {
         core.logWarn("JWT secret is the default value — set [jwt] secret in config.yaml before production!", .{});
     }
-    third.initStorage(.{
+    try third.initStorage(.{
         .endpoint = cfg.object_storage.endpoint,
         .access_key = cfg.object_storage.access_key,
         .secret_key = cfg.object_storage.secret_key,

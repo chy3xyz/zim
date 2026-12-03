@@ -108,7 +108,9 @@ class ImageUtil {
     BorderRadius? borderRadius,
   }) =>
       ExtendedImage.file(
-        file,
+        // extended_image's web File is a separate mock type; dynamic keeps
+        // this mobile-only path compilable for web builds.
+        file as dynamic,
         width: width,
         height: height,
         fit: fit,

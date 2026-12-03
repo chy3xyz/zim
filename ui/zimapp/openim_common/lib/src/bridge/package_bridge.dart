@@ -138,7 +138,8 @@ class GetTags {
 
   static String? get chat => _chatTags.isNotEmpty ? _chatTags.last : null;
 
-  static String? get chatPreview => _chatPreviewTags.isNotEmpty ? _chatPreviewTags.last : null;
+  static String? get chatPreview =>
+      _chatPreviewTags.isNotEmpty ? _chatPreviewTags.last : null;
 
   static String get moments => _momentsTags.last;
 

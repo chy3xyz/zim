@@ -21,5 +21,4 @@ class BlacklistLogic extends GetxController {
     _getBlacklist();
     super.onReady();
   }
-
 }

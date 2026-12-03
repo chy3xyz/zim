@@ -33,6 +33,12 @@ pub fn getClient() *persistence.PostgresClient {
     return &global_client.?;
 }
 
+/// Connection string for modules that need a dedicated session (LISTEN).
+pub fn getConnString() []const u8 {
+    if (global_client) |*client| return client.conn_str;
+    return "";
+}
+
 pub fn isInitialized() bool {
     return db_initialized;
 }

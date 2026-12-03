@@ -1,0 +1,50 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "HTTP requests / s",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(rate(zim_http_requests_total[5m]))", "legendFormat": "req/s" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "HTTP p99 latency",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [{ "expr": "histogram_quantile(0.99, sum by (le) (rate(zim_http_request_duration_seconds_bucket[5m])))", "legendFormat": "p99" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "WebSocket connections",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [{ "expr": "sum(zim_ws_connections)", "legendFormat": "connections" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Messages sent / s",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [{ "expr": "sum(rate(zim_messages_sent_total[5m]))", "legendFormat": "msg/s" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Database p99 latency",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [{ "expr": "histogram_quantile(0.99, sum by (le) (rate(zim_db_query_duration_seconds_bucket[5m])))", "legendFormat": "p99" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Offline queue depth",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [{ "expr": "sum(zim_queue_depth)", "legendFormat": "queued" }]
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["zim"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "ZIM overview",
+  "uid": "zim-overview",
+  "version": 1
+}

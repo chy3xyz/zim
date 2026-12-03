@@ -46,6 +46,43 @@ pub const CrontaskPersistence = struct {
         return affected;
     }
 
+    /// Try to become the single runner of `name` for the next 10 minutes.
+    /// Returns false when another live instance owns the lease.
+    pub fn acquireLease(self: *CrontaskPersistence, name: []const u8, owner: []const u8) bool {
+        const result = self.db.queryParams(
+            "INSERT INTO zim_leases (name, owner, expires_at) VALUES ($1, $2, NOW() + INTERVAL '10 minutes') " ++
+                "ON CONFLICT (name) DO UPDATE SET owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at " ++
+                "WHERE zim_leases.expires_at < NOW() OR zim_leases.owner = EXCLUDED.owner " ++
+                "RETURNING owner",
+            &.{ .{ .string = name }, .{ .string = owner } },
+        ) catch return false;
+        defer {
+            for (result.rows) |row| {
+                for (row) |cell| core.getAllocator().free(cell);
+                core.getAllocator().free(row);
+            }
+            core.getAllocator().free(result.rows);
+        }
+        if (result.rows.len == 0) return false;
+        return std.mem.eql(u8, result.rows[0][0], owner);
+    }
+
+    pub fn cleanupSyncChanges(self: *CrontaskPersistence, retention_days: i32) !usize {
+        const delete_sql = try std.fmt.allocPrint(core.getAllocator(), "DELETE FROM sync_changes WHERE changed_at < NOW() - INTERVAL '{d} days'", .{retention_days});
+        defer core.getAllocator().free(delete_sql);
+        const affected = self.db.exec(delete_sql) catch |err| {
+            core.logJson(.{ .event = "crontask_sync_cleanup_failed", .module = "crontask", .level = "error", .err = @errorName(err) });
+            return err;
+        };
+        // Any client below the oldest retained change must full-refresh.
+        _ = self.db.exec(
+            "UPDATE sync_heads h SET min_version = COALESCE((SELECT MIN(c.version) FROM sync_changes c WHERE c.scope = h.scope AND c.owner_key = h.owner_key), h.version + 1)",
+        ) catch |err| {
+            core.logJson(.{ .event = "crontask_sync_min_version_failed", .module = "crontask", .level = "error", .err = @errorName(err) });
+        };
+        return affected;
+    }
+
     pub fn cleanupOldAuthTokens(self: *CrontaskPersistence) !usize {
         const sql = "DELETE FROM auth_tokens WHERE expire_time < NOW()";
         const affected = self.db.exec(sql) catch |err| {

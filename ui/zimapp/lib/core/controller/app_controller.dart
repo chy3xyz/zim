@@ -1,7 +1,6 @@
-import 'dart:io';
-
 import 'package:audio_session/audio_session.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:app_badge_plus/app_badge_plus.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -23,11 +22,13 @@ class AppController extends GetxController with UpgradeManger {
 
   final flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
 
-  final initializationSettingsAndroid = const AndroidInitializationSettings('@mipmap/ic_launcher');
+  final initializationSettingsAndroid =
+      const AndroidInitializationSettings('@mipmap/ic_launcher');
 
   /// Note: permissions aren't requested here just to demonstrate that can be
   /// done later
-  final DarwinInitializationSettings initializationSettingsDarwin = const DarwinInitializationSettings(
+  final DarwinInitializationSettings initializationSettingsDarwin =
+      const DarwinInitializationSettings(
     requestAlertPermission: false,
     requestBadgePermission: false,
     requestSoundPermission: false,
@@ -40,7 +41,8 @@ class AppController extends GetxController with UpgradeManger {
   bool get shouldMuted =>
       meetingBridge?.hasConnection == true ||
       rtcBridge?.hasConnection == true ||
-      Get.find<IMController>().imSdkStatusSubject.values.last.status != IMSdkStatus.syncEnded;
+      Get.find<IMController>().imSdkStatusSubject.values.last.status !=
+          IMSdkStatus.syncEnded;
 
   final _ring = 'assets/audio/message_ring.wav';
   final _audioPlayer = AudioPlayer();
@@ -97,19 +99,22 @@ class AppController extends GetxController with UpgradeManger {
     });
     // _requestPermissions();
     _initPlayer();
-    final initializationSettings = InitializationSettings(
-      android: initializationSettingsAndroid,
-      iOS: initializationSettingsDarwin,
-    );
-    await flutterLocalNotificationsPlugin.initialize(
-      initializationSettings,
-      onDidReceiveNotificationResponse: (notificationResponse) {},
-    );
+    if (!kIsWeb) {
+      final initializationSettings = InitializationSettings(
+        android: initializationSettingsAndroid,
+        iOS: initializationSettingsDarwin,
+      );
+      await flutterLocalNotificationsPlugin.initialize(
+        initializationSettings,
+        onDidReceiveNotificationResponse: (notificationResponse) {},
+      );
+    }
     // autoCheckVersionUpgrade();
     super.onInit();
   }
 
-  Future<void> showNotification(im.Message message, {bool showNotification = true}) async {
+  Future<void> showNotification(im.Message message,
+      {bool showNotification = true}) async {
     if (_isGlobalNotDisturb() ||
         message.attachedInfoElem?.notSenderNotificationPush == true ||
         message.contentType == im.MessageType.typing ||
@@ -119,7 +124,9 @@ class AppController extends GetxController with UpgradeManger {
     }
 
     // 开启免打扰的不提示
-    var sourceID = message.sessionType == ConversationType.single ? message.sendID : message.groupID;
+    var sourceID = message.sessionType == ConversationType.single
+        ? message.sendID
+        : message.groupID;
     if (sourceID != null && message.sessionType != null) {
       var i = await OpenIM.iMManager.conversationManager.getOneConversation(
         sourceID: sourceID,
@@ -134,26 +141,33 @@ class AppController extends GetxController with UpgradeManger {
   }
 
   Future<void> promptSoundOrNotification(int seq) async {
-    if (Get.find<IMController>().imSdkStatusSubject.values.lastOrNull?.status != IMSdkStatus.syncEnded) {
+    if (Get.find<IMController>().imSdkStatusSubject.values.lastOrNull?.status !=
+        IMSdkStatus.syncEnded) {
       return;
     }
     if (!isRunningBackground) {
       _playMessageSound();
     } else {
-      if (Platform.isAndroid) {
+      if (!kIsWeb && PlatformCaps.isAndroid) {
         final id = seq;
 
-        final androidPlatformChannelSpecifics = AndroidNotificationDetails('chat', StrRes.home,
-            channelDescription: StrRes.home, importance: Importance.max, priority: Priority.high, ticker: 'ticker');
+        final androidPlatformChannelSpecifics = AndroidNotificationDetails(
+            'chat', StrRes.home,
+            channelDescription: StrRes.home,
+            importance: Importance.max,
+            priority: Priority.high,
+            ticker: 'ticker');
         final NotificationDetails platformChannelSpecifics =
             NotificationDetails(android: androidPlatformChannelSpecifics);
-        await flutterLocalNotificationsPlugin
-            .show(id, StrRes.offlineMessage, StrRes.offlineMessage, platformChannelSpecifics, payload: '');
+        await flutterLocalNotificationsPlugin.show(id, StrRes.offlineMessage,
+            StrRes.offlineMessage, platformChannelSpecifics,
+            payload: '');
       }
     }
   }
 
   Future<void> _cancelAllNotifications() async {
+    if (kIsWeb) return;
     await flutterLocalNotificationsPlugin.cancelAll();
   }
 
@@ -164,11 +178,13 @@ class AppController extends GetxController with UpgradeManger {
       removeBadge();
       Get.find<PushController>().resetBadge();
     } else {
-      AppBadgePlus.isSupported().then((value) {
-        if (value) {
-          AppBadgePlus.updateBadge(count);
-        }
-      });
+      if (!kIsWeb) {
+        AppBadgePlus.isSupported().then((value) {
+          if (value) {
+            AppBadgePlus.updateBadge(count);
+          }
+        });
+      }
 
       Get.find<PushController>().setBadge(count);
     }
@@ -176,6 +192,7 @@ class AppController extends GetxController with UpgradeManger {
 
   void removeBadge() {
     Logger.print('removeBadge');
+    if (kIsWeb) return;
     AppBadgePlus.isSupported().then((value) {
       if (value) {
         AppBadgePlus.updateBadge(0);
@@ -226,6 +243,7 @@ class AppController extends GetxController with UpgradeManger {
   }
 
   void _initPlayer() async {
+    if (kIsWeb) return;
     session = await AudioSession.instance;
     await session.configure(configuration);
 
@@ -278,7 +296,8 @@ class AppController extends GetxController with UpgradeManger {
               ringerStatus == RingerModeStatus.unknown)) {
         final now = DateTime.now();
         final shouldVibrate = _lastVibrationTime == null ||
-            now.difference(_lastVibrationTime!).inMilliseconds >= _vibrationDebounceMs;
+            now.difference(_lastVibrationTime!).inMilliseconds >=
+                _vibrationDebounceMs;
 
         if (shouldVibrate) {
           if (await Vibration.hasVibrator()) {
@@ -294,7 +313,8 @@ class AppController extends GetxController with UpgradeManger {
         return;
       }
 
-      if (ringerStatus != RingerModeStatus.normal && ringerStatus != RingerModeStatus.unknown) {
+      if (ringerStatus != RingerModeStatus.normal &&
+          ringerStatus != RingerModeStatus.unknown) {
         _isPlayingSound = false; // Release lock - ringer mode not suitable
         return;
       }
@@ -304,7 +324,8 @@ class AppController extends GetxController with UpgradeManger {
         // Stop any current playback and wait for player to become truly idle
         try {
           await _audioPlayer.stop();
-          await _audioPlayer.setAsset(_ring, package: 'openim_common'); // Preload immediately
+          await _audioPlayer.setAsset(_ring,
+              package: 'openim_common'); // Preload immediately
         } catch (e) {
           // If stop or preload fails, continue
         }
@@ -314,14 +335,16 @@ class AppController extends GetxController with UpgradeManger {
         await _audioPlayer.setLoopMode(LoopMode.off);
         await _audioPlayer.setVolume(1.0);
         await _audioPlayer.play();
-        
+
         // Lock will be released by _stopMessageSound when playback completes
       } catch (e) {
-        Logger.print('Error playing audio: $e', fileName: 'app_controller.dart');
+        Logger.print('Error playing audio: $e',
+            fileName: 'app_controller.dart');
         _isPlayingSound = false; // Release lock on error
       }
     } catch (e) {
-      Logger.print('Unexpected error in _playMessageSound: $e', fileName: 'app_controller.dart');
+      Logger.print('Unexpected error in _playMessageSound: $e',
+          fileName: 'app_controller.dart');
       _isPlayingSound = false; // Release lock on unexpected error
     }
   }

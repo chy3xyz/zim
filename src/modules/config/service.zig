@@ -4,8 +4,62 @@ const zmodu = @import("zmodu");
 const model = @import("model.zig");
 
 // Track heap-allocated config strings so the module can release them on
-// shutdown (SafeAllocator reports them as leaks otherwise).
+// shutdown (SafeAllocator reports them as leaks otherwise). Old generations
+// are retired rather than freed on reload: background workers may still hold
+// slices returned by getConfig() after the lock is released.
 var g_cfg_allocations: ?std.ArrayList([]const u8) = null;
+var g_cfg_retired: ?std.ArrayList([]const u8) = null;
+/// Set by main.zig before the config module starts. Enables `ZIM_CONFIG` and
+/// `${ENV_VAR}` expansion without libc getenv (Zig 0.17 passes env via Init).
+var g_environ: ?*const std.process.Environ.Map = null;
+
+pub fn setEnviron(map: *const std.process.Environ.Map) void {
+    g_environ = map;
+}
+
+/// Expand `${NAME}` (and `${?NAME}` for optional) from the process environment.
+/// An unset required variable is an error — silently substituting a default
+/// would ship a production config with the wrong database password.
+pub fn expandEnv(allocator: std.mem.Allocator, content: []const u8, env: ?*const std.process.Environ.Map) ![]u8 {
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(allocator);
+    var i: usize = 0;
+    while (i < content.len) {
+        if (content[i] == '$' and i + 1 < content.len and content[i + 1] == '{') {
+            const end = std.mem.indexOfScalarPos(u8, content, i + 2, '}') orelse {
+                try out.append(allocator, content[i]);
+                i += 1;
+                continue;
+            };
+            const raw = content[i + 2 .. end];
+            const optional = raw.len > 0 and raw[0] == '?';
+            const name = if (optional) raw[1..] else raw;
+            const value = if (env) |m| m.get(name) else null;
+            if (value) |v| {
+                try out.appendSlice(allocator, v);
+            } else if (!optional) {
+                // The caller logs with config context; keep the error log
+                // count at zero so test runs stay clean.
+                return error.MissingEnvironmentVariable;
+            }
+            i = end + 1;
+            continue;
+        }
+        try out.append(allocator, content[i]);
+        i += 1;
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+pub fn configPathOverridePublic() ?[]const u8 {
+    return configPathOverride();
+}
+
+fn configPathOverride() ?[]const u8 {
+    const env = g_environ orelse return null;
+    const path = env.get("ZIM_CONFIG") orelse return null;
+    return if (path.len == 0) null else path;
+}
 
 pub fn initConfigAllocations(allocator: std.mem.Allocator) void {
     _ = allocator;
@@ -20,6 +74,30 @@ pub fn deinitConfigAllocations(allocator: std.mem.Allocator) void {
         }
         list.deinit(allocator);
     }
+    g_cfg_allocations = null;
+    if (g_cfg_retired) |*list| {
+        for (list.items) |s| {
+            if (s.len > 0) allocator.free(s);
+        }
+        list.deinit(allocator);
+    }
+    g_cfg_retired = null;
+}
+
+/// Move the current generation to the retired list. Safe for readers that
+/// captured slices before a reload; all generations are freed at shutdown.
+pub fn retireConfigAllocations(allocator: std.mem.Allocator) void {
+    const current = g_cfg_allocations orelse return;
+    if (g_cfg_retired == null) g_cfg_retired = std.ArrayList([]const u8).empty;
+    if (g_cfg_retired) |*retired| {
+        retired.appendSlice(allocator, current.items) catch {
+            // On OOM keep the generation in place; reload will fail and retain
+            // the old config rather than freeing live strings.
+            return;
+        };
+    }
+    var old = current;
+    old.deinit(allocator);
     g_cfg_allocations = null;
 }
 
@@ -48,10 +126,21 @@ pub const ConfigService = struct {
                 .http_port = 10000,
                 .ws_port = 10001,
                 .login_policy = 1,
+                .ws_handshake_rate = 30,
+                .instance_id = "",
             },
             .jwt = .{
                 .secret = "zim-secret-change-in-production",
                 .expiry_hours = 7 * 24,
+                // Secure by default: a shipped/blank secret refuses to start.
+                .require_strong_secret = true,
+            },
+            .metrics = .{ .token = "" },
+            .auth = .{
+                .expose_verification_code = false,
+                .code_delivery_url = "",
+                .code_delivery_secret = "",
+                .code_delivery_timeout_ms = 5000,
             },
             .redis = .{
                 .host = "localhost",
@@ -70,6 +159,11 @@ pub const ConfigService = struct {
                 .region = "us-east-1",
                 .use_ssl = false,
             },
+            .push = .{
+                .offline_url = "",
+                .offline_secret = "",
+                .timeout_ms = 5000,
+            },
             .webhook = .{
                 .url = "",
                 .secret = "",
@@ -78,12 +172,16 @@ pub const ConfigService = struct {
                 .denied_types = "",
                 .attention_ids = "",
                 .before_send_url = "",
+                .before_url = "",
+                .before_timeout_ms = 3000,
             },
         };
     }
 
     pub fn loadConfig(allocator: std.mem.Allocator) !model.Config {
-        const paths = &[_][]const u8{ "config/config.yaml", "../config/config.yaml" };
+        const default_paths = &[_][]const u8{ "config/config.yaml", "../config/config.yaml" };
+        const override = configPathOverride();
+        const paths: []const []const u8 = if (override) |p| &.{p} else default_paths;
         var content: ?[]u8 = null;
         const io = core.getIo();
         const dir = std.Io.Dir.cwd();
@@ -102,11 +200,12 @@ pub const ConfigService = struct {
             content = buf;
             break;
         }
-        if (content == null) {
-            std.log.warn("Config file not found, using defaults", .{});
-            return defaultConfig();
-        }
-        const c = content.?;
+        if (content == null) return error.ConfigFileNotFound;
+        const raw = content.?;
+        defer allocator.free(raw);
+
+        // Expand `${ENV}` before parsing: secrets stay out of the file.
+        const c = try expandEnv(allocator, raw, g_environ);
         defer allocator.free(c);
 
         var cfg = defaultConfig();
@@ -138,9 +237,18 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("gateway.http_port")) |v| cfg.gateway.http_port = parseUInt(u16, v, cfg.gateway.http_port);
     if (map.get("gateway.ws_port")) |v| cfg.gateway.ws_port = parseUInt(u16, v, cfg.gateway.ws_port);
     if (map.get("gateway.login_policy")) |v| cfg.gateway.login_policy = parseUInt(u8, v, cfg.gateway.login_policy);
+    if (map.get("gateway.ws_handshake_rate")) |v| cfg.gateway.ws_handshake_rate = parseUInt(u32, v, cfg.gateway.ws_handshake_rate);
+    if (map.get("gateway.instance_id")) |v| cfg.gateway.instance_id = try dupeStr(allocator, v);
 
     if (map.get("jwt.secret")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
     if (map.get("jwt.expiry_hours")) |v| cfg.jwt.expiry_hours = parseUInt(u32, v, cfg.jwt.expiry_hours);
+    if (map.get("jwt.require_strong_secret")) |v| cfg.jwt.require_strong_secret = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n\"'"), "true");
+    if (map.get("metrics.token")) |v| cfg.metrics.token = try dupeStr(allocator, v);
+
+    if (map.get("auth.expose_verification_code")) |v| cfg.auth.expose_verification_code = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n\"'"), "true");
+    if (map.get("auth.code_delivery_url")) |v| cfg.auth.code_delivery_url = try dupeStr(allocator, v);
+    if (map.get("auth.code_delivery_secret")) |v| cfg.auth.code_delivery_secret = try dupeStr(allocator, v);
+    if (map.get("auth.code_delivery_timeout_ms")) |v| cfg.auth.code_delivery_timeout_ms = parseUInt(u32, v, cfg.auth.code_delivery_timeout_ms);
 
     if (map.get("redis.host")) |v| cfg.redis.host = try dupeStr(allocator, v);
     if (map.get("redis.port")) |v| cfg.redis.port = parseUInt(u16, v, cfg.redis.port);
@@ -156,6 +264,10 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("object_storage.region")) |v| cfg.object_storage.region = try dupeStr(allocator, v);
     if (map.get("object_storage.use_ssl")) |v| cfg.object_storage.use_ssl = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n"), "true");
 
+    if (map.get("push.offline_url")) |v| cfg.push.offline_url = try dupeStr(allocator, v);
+    if (map.get("push.offline_secret")) |v| cfg.push.offline_secret = try dupeStr(allocator, v);
+    if (map.get("push.timeout_ms")) |v| cfg.push.timeout_ms = parseUInt(u32, v, cfg.push.timeout_ms);
+
     if (map.get("webhook.url")) |v| cfg.webhook.url = try dupeStr(allocator, v);
     if (map.get("webhook.secret")) |v| cfg.webhook.secret = try dupeStr(allocator, v);
     if (map.get("webhook.enabled")) |v| cfg.webhook.enabled = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n"), "true");
@@ -163,6 +275,8 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("webhook.denied_types")) |v| cfg.webhook.denied_types = try dupeStr(allocator, v);
     if (map.get("webhook.attention_ids")) |v| cfg.webhook.attention_ids = try dupeStr(allocator, v);
     if (map.get("webhook.before_send_url")) |v| cfg.webhook.before_send_url = try dupeStr(allocator, v);
+    if (map.get("webhook.before_url")) |v| cfg.webhook.before_url = try dupeStr(allocator, v);
+    if (map.get("webhook.before_timeout_ms")) |v| cfg.webhook.before_timeout_ms = parseUInt(u32, v, cfg.webhook.before_timeout_ms);
     if (map.get("log.file")) |v| cfg.log.file = try dupeStr(allocator, v);
     if (map.get("log.max_size")) |v| cfg.log.max_size = std.fmt.parseInt(u64, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.log.max_size;
 
@@ -194,6 +308,12 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     }
 
     if (parseString(c, "secret:", "jwt")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
+    if (parseString(c, "expose_verification_code:", "auth")) |v| {
+        cfg.auth.expose_verification_code = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n"), "true");
+    }
+    if (parseString(c, "code_delivery_url:", "auth")) |v| cfg.auth.code_delivery_url = try dupeStr(allocator, v);
+    if (parseString(c, "code_delivery_secret:", "auth")) |v| cfg.auth.code_delivery_secret = try dupeStr(allocator, v);
+    if (parseString(c, "code_delivery_timeout_ms:", "auth")) |v| cfg.auth.code_delivery_timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.auth.code_delivery_timeout_ms;
 
     if (parseString(c, "endpoint:", "object_storage")) |v| cfg.object_storage.endpoint = try dupeStr(allocator, v);
     if (parseString(c, "access_key:", "object_storage")) |v| cfg.object_storage.access_key = try dupeStr(allocator, v);
@@ -205,12 +325,18 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
         cfg.object_storage.use_ssl = std.mem.eql(u8, trimmed, "true");
     }
 
+    if (parseString(c, "offline_url:", "push")) |v| cfg.push.offline_url = try dupeStr(allocator, v);
+    if (parseString(c, "offline_secret:", "push")) |v| cfg.push.offline_secret = try dupeStr(allocator, v);
+    if (parseString(c, "timeout_ms:", "push")) |v| cfg.push.timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.push.timeout_ms;
+
     if (parseString(c, "url:", "webhook")) |v| cfg.webhook.url = try dupeStr(allocator, v);
     if (parseString(c, "secret:", "webhook")) |v| cfg.webhook.secret = try dupeStr(allocator, v);
     if (parseString(c, "allowed_types:", "webhook")) |v| cfg.webhook.allowed_types = try dupeStr(allocator, v);
     if (parseString(c, "denied_types:", "webhook")) |v| cfg.webhook.denied_types = try dupeStr(allocator, v);
     if (parseString(c, "attention_ids:", "webhook")) |v| cfg.webhook.attention_ids = try dupeStr(allocator, v);
     if (parseString(c, "before_send_url:", "webhook")) |v| cfg.webhook.before_send_url = try dupeStr(allocator, v);
+    if (parseString(c, "before_url:", "webhook")) |v| cfg.webhook.before_url = try dupeStr(allocator, v);
+    if (parseString(c, "before_timeout_ms:", "webhook")) |v| cfg.webhook.before_timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.webhook.before_timeout_ms;
     if (parseString(c, "file:", "log")) |v| cfg.log.file = try dupeStr(allocator, v);
     if (parseString(c, "max_size:", "log")) |v| cfg.log.max_size = std.fmt.parseInt(u64, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.log.max_size;
     if (parseString(c, "enabled:", "webhook")) |v| {

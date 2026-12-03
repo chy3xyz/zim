@@ -12,7 +12,8 @@ class ThumbnailViewer extends StatefulWidget {
   final VoidCallback? onLongPress;
 
   const ThumbnailViewer(
-      {super.key, this.thumbnailUrl,
+      {super.key,
+      this.thumbnailUrl,
       this.imageUrl,
       this.thumbnailFile,
       this.imageFile,
@@ -35,7 +36,7 @@ class _ThumbnailViewerState extends State<ThumbnailViewer> {
         child: showThumbnail
             ? (widget.thumbnailFile != null
                 ? ExtendedImage.file(
-                    widget.thumbnailFile!,
+                    widget.thumbnailFile! as dynamic,
                   )
                 : ExtendedImage.network(
                     widget.thumbnailUrl!,
@@ -50,7 +51,7 @@ class _ThumbnailViewerState extends State<ThumbnailViewer> {
                     },
                   ))
             : (widget.imageFile != null
-                ? ExtendedImage.file(widget.imageFile!)
+                ? ExtendedImage.file(widget.imageFile! as dynamic)
                 : ExtendedImage.network(
                     widget.imageUrl!,
                   )),

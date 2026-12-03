@@ -1,0 +1,127 @@
+# Kubernetes reference manifests for zim.
+#
+# - replace image / secrets / storage class
+# - PostgreSQL is external (managed service); zim only needs the DSN
+# - two replicas are safe: cross-replica WS push uses LISTEN/NOTIFY and
+#   scheduled jobs use the `zim_leases` table
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zim-config
+data:
+  config.yaml: |
+    [database]
+    host: postgres.internal
+    port: 5432
+    name: zim
+    user: zim
+    password: "${ZIM_DB_PASSWORD}"
+    max_conns: 20
+    min_conns: 5
+
+    [gateway]
+    host: 0.0.0.0
+    http_port: 10000
+    ws_port: 10001
+    login_policy: 1
+    instance_id: "${?HOSTNAME}"
+
+    [jwt]
+    secret: "${ZIM_JWT_SECRET}"
+    expiry_hours: 24
+    require_strong_secret: true
+
+    [metrics]
+    token: "${ZIM_METRICS_TOKEN}"
+
+    [queue]
+    poll_timeout_ms: 5000
+
+    [object_storage]
+    endpoint: rustfs.internal:9000
+    access_key: zim
+    secret_key: zim-secret
+    bucket: zim-files
+    region: us-east-1
+    use_ssl: false
+
+    [webhook]
+    enabled: false
+
+    [log]
+    file: ""
+    max_size: 67108864
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zim
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: zim }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: { app: zim }
+    spec:
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: zim
+          image: ghcr.io/example/zim:0.4.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ZIM_CONFIG
+              value: /etc/zim/config.yaml
+            - name: ZIM_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zim-secrets, key: db-password } }
+            - name: ZIM_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: zim-secrets, key: jwt-secret } }
+            - name: ZIM_METRICS_TOKEN
+              valueFrom: { secretKeyRef: { name: zim-secrets, key: metrics-token } }
+            - name: HOSTNAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          ports:
+            - { name: http, containerPort: 10000 }
+            - { name: ws, containerPort: 10001 }
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /live, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: { cpu: "250m", memory: "128Mi" }
+            limits: { cpu: "2", memory: "1Gi" }
+          volumeMounts:
+            - { name: config, mountPath: /etc/zim, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: zim-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zim
+spec:
+  selector: { app: zim }
+  ports:
+    - { name: http, port: 10000, targetPort: http }
+    - { name: ws, port: 10001, targetPort: ws }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: zim
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: zim }

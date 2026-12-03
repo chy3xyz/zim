@@ -7,7 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:media_kit_video/media_kit_video_controls/media_kit_video_controls.dart' as media_kit_video_controls;
+import 'package:media_kit_video/media_kit_video_controls/media_kit_video_controls.dart'
+    as media_kit_video_controls;
 import 'package:openim_common/openim_common.dart';
 
 import 'custom_mk_controls.dart';
@@ -20,7 +21,12 @@ class MediaSource {
   final bool isVideo;
   final String? tag;
 
-  MediaSource({required this.thumbnail, this.url, this.file, this.isVideo = false, this.tag});
+  MediaSource(
+      {required this.thumbnail,
+      this.url,
+      this.file,
+      this.isVideo = false,
+      this.tag});
 }
 
 class MediaBrowser extends StatefulWidget {
@@ -43,8 +49,10 @@ class MediaBrowser extends StatefulWidget {
   State<MediaBrowser> createState() => _MediaBrowserState();
 }
 
-class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMixin {
-  GlobalKey<ExtendedImageSlidePageState> slidePagekey = GlobalKey<ExtendedImageSlidePageState>();
+class _MediaBrowserState extends State<MediaBrowser>
+    with TickerProviderStateMixin {
+  GlobalKey<ExtendedImageSlidePageState> slidePagekey =
+      GlobalKey<ExtendedImageSlidePageState>();
 
   final List<int> _cachedIndexes = <int>[];
   int currentIndex = 0;
@@ -57,7 +65,8 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
   @override
   void initState() {
     currentIndex = widget.initialIndex;
-    _doubleClickAnimationController = AnimationController(duration: const Duration(milliseconds: 150), vsync: this);
+    _doubleClickAnimationController = AnimationController(
+        duration: const Duration(milliseconds: 150), vsync: this);
     super.initState();
   }
 
@@ -86,7 +95,9 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
       if (s.file != null && s.file!.existsSync()) {
         imageProvider = FileImage(s.file!);
       } else {
-        final url = s.isVideo ? s.thumbnail : (s.thumbnail.isEmpty ? s.url! : s.thumbnail);
+        final url = s.isVideo
+            ? s.thumbnail
+            : (s.thumbnail.isEmpty ? s.url! : s.thumbnail);
         imageProvider = ExtendedNetworkImageProvider(url, cache: true);
       }
       precacheImage(imageProvider, context);
@@ -140,7 +151,8 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
                         file: s.file,
                         autoPlay: widget.onAutoPlay?.call(index) ?? false,
                         muted: widget.muted,
-                        onDownload: (url, file) => widget.onSave?.call(currentIndex),
+                        onDownload: (url, file) =>
+                            widget.onSave?.call(currentIndex),
                       ),
 
                       ///make hero better when slide out
@@ -153,9 +165,10 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
                               HeroFlightDirection flightDirection,
                               BuildContext fromHeroContext,
                               BuildContext toHeroContext) {
-                            final Hero hero = (flightDirection == HeroFlightDirection.pop
-                                ? fromHeroContext.widget
-                                : toHeroContext.widget) as Hero;
+                            final Hero hero =
+                                (flightDirection == HeroFlightDirection.pop
+                                    ? fromHeroContext.widget
+                                    : toHeroContext.widget) as Hero;
 
                             return hero.child;
                           },
@@ -168,7 +181,7 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
                       slidePagekey: slidePagekey,
                       child: s.file != null && s.file!.existsSync()
                           ? ExtendedImage.file(
-                              s.file!,
+                              s.file! as dynamic,
                               enableSlideOutPage: true,
                               fit: BoxFit.contain,
                               mode: ExtendedImageMode.gesture,
@@ -178,7 +191,8 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
                               enableSlideOutPage: true,
                               fit: BoxFit.contain,
                               mode: ExtendedImageMode.gesture,
-                              initGestureConfigHandler: (ExtendedImageState state) {
+                              initGestureConfigHandler:
+                                  (ExtendedImageState state) {
                                 // you must set inPageView true if you want to use ExtendedImageGesturePageView
                                 return GestureConfig(
                                   minScale: 0.9,
@@ -193,12 +207,15 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
                               onDoubleTap: (state) {
                                 ///you can use define pointerDownPosition as you can,
                                 ///default value is double tap pointer down postion.
-                                final Offset? pointerDownPosition = state.pointerDownPosition;
-                                final double? begin = state.gestureDetails!.totalScale;
+                                final Offset? pointerDownPosition =
+                                    state.pointerDownPosition;
+                                final double? begin =
+                                    state.gestureDetails!.totalScale;
                                 double end;
 
                                 //remove old
-                                _doubleClickAnimation?.removeListener(_doubleClickAnimationListener);
+                                _doubleClickAnimation?.removeListener(
+                                    _doubleClickAnimationListener);
 
                                 //stop pre
                                 _doubleClickAnimationController.stop();
@@ -215,17 +232,21 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
                                 _doubleClickAnimationListener = () {
                                   //print(_animation.value);
                                   state.handleDoubleTap(
-                                      scale: _doubleClickAnimation!.value, doubleTapPosition: pointerDownPosition);
+                                      scale: _doubleClickAnimation!.value,
+                                      doubleTapPosition: pointerDownPosition);
                                 };
                                 _doubleClickAnimation =
-                                    _doubleClickAnimationController.drive(Tween<double>(begin: begin, end: end));
+                                    _doubleClickAnimationController.drive(
+                                        Tween<double>(begin: begin, end: end));
 
-                                _doubleClickAnimation!.addListener(_doubleClickAnimationListener);
+                                _doubleClickAnimation!
+                                    .addListener(_doubleClickAnimationListener);
 
                                 _doubleClickAnimationController.forward();
                               },
                               loadStateChanged: (state) {
-                                if (state.extendedImageLoadState == LoadState.loading) {
+                                if (state.extendedImageLoadState ==
+                                    LoadState.loading) {
                                   return Stack(
                                     alignment: AlignmentDirectional.center,
                                     children: [
@@ -238,7 +259,8 @@ class _MediaBrowserState extends State<MediaBrowser> with TickerProviderStateMix
                                       ),
                                     ],
                                   );
-                                } else if (state.extendedImageLoadState == LoadState.failed) {
+                                } else if (state.extendedImageLoadState ==
+                                    LoadState.failed) {
                                   state.imageProvider.evict();
 
                                   return ImageRes.pictureError.toImage;
@@ -289,7 +311,8 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
   @override
   void initState() {
     super.initState();
-    Logger.print('VideoPlayerView initState:[${widget.file}], [${widget.path}], [${widget.url}]',
+    Logger.print(
+        'VideoPlayerView initState:[${widget.file}], [${widget.path}], [${widget.url}]',
         fileName: 'video_player_view.dart');
     _playingSubscription = player.stream.playing.listen((event) {
       Logger.print('playing: $event', fileName: 'video_player_view.dart');
@@ -307,7 +330,8 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
 
     if (widget.file != null && widget.file!.existsSync()) {
       player.open(Media(widget.file!.path));
-    } else if (widget.path?.isNotEmpty == true && File(widget.path!).existsSync()) {
+    } else if (widget.path?.isNotEmpty == true &&
+        File(widget.path!).existsSync()) {
       player.open(Media(widget.path!));
     } else if (widget.url?.isNotEmpty == true) {
       unawaited(_cacheManager.downloadFile(widget.url!));
@@ -324,7 +348,8 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
     } else if (widget.file != null) {
       player.open(Media(widget.file!.path));
     }
-    media_kit_video_controls.kDefaultMaterialVideoControlsThemeDataFullscreen.copyWith();
+    media_kit_video_controls.kDefaultMaterialVideoControlsThemeDataFullscreen
+        .copyWith();
   }
 
   @override
@@ -340,9 +365,12 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
     return Stack(
       children: [
         MaterialVideoControlsTheme(
-          normal: media_kit_video_controls.kDefaultMaterialVideoControlsThemeData.copyWith(
+          normal: media_kit_video_controls
+              .kDefaultMaterialVideoControlsThemeData
+              .copyWith(
             bottomButtonBarMargin: const EdgeInsets.only(bottom: 70),
-            seekBarMargin: const EdgeInsets.only(bottom: 60, left: 24, right: 24),
+            seekBarMargin:
+                const EdgeInsets.only(bottom: 60, left: 24, right: 24),
             seekBarThumbColor: Colors.white,
             seekBarPositionColor: Colors.white,
             volumeGesture: false,
@@ -361,7 +389,8 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
                   }),
             ],
           ),
-          fullscreen: media_kit_video_controls.kDefaultMaterialVideoControlsThemeDataFullscreen,
+          fullscreen: media_kit_video_controls
+              .kDefaultMaterialVideoControlsThemeDataFullscreen,
           child: Video(
             controller: controller,
             fit: BoxFit.contain,

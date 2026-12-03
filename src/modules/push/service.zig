@@ -1,5 +1,7 @@
 const std = @import("std");
+const zmodu = @import("zmodu");
 const core = @import("core");
+const config_mod = @import("../config.zig");
 const event_bus_mod = @import("../event_bus.zig");
 const user_mod = @import("../user.zig");
 const conversation_mod = @import("../conversation.zig");
@@ -39,7 +41,6 @@ pub const PushService = struct {
             .provider = @tagName(msg.provider),
         }, .{});
         _ = try self.pers.sendToQueue("push_notification", json);
-        core.metricPushSent();
     }
 
     pub fn queueOfflinePush(self: *PushService, user_ids: []const []const u8, title: []const u8, body: []const u8, payload: []const u8) !void {
@@ -57,17 +58,50 @@ pub const PushService = struct {
         }
     }
 
-    pub fn processQueue(self: *PushService) !void {
-        if (try self.pers.readFromQueue("push_notification", 30)) |queue_msg| {
-            defer self.allocator.free(queue_msg.body);
-            std.log.info("[Push] Processing push notification: {s}", .{queue_msg.body});
-            _ = try self.pers.deleteFromQueue("push_notification", queue_msg.msg_id);
+    /// Deliver one queued notification to the configured external push
+    /// gateway. Returns false when the queue is empty, delivery is disabled or
+    /// the request failed. A queue item is deleted ONLY after a 2xx response,
+    /// so crashes/config changes retain pending notifications.
+    fn deliverOne(self: *PushService, queue_name: []const u8) !bool {
+        const cfg = config_mod.getConfig().push;
+        if (cfg.offline_url.len == 0) return false;
+
+        const queue_msg = (try self.pers.readFromQueue(queue_name, 30)) orelse return false;
+        defer self.allocator.free(queue_msg.body);
+
+        var client = zmodu.http.HttpClient.init(self.allocator, core.getIo(), 1, cfg.timeout_ms);
+        defer client.deinit();
+        var req = zmodu.http.HttpClient.HttpRequest.init(self.allocator, "POST", cfg.offline_url);
+        defer req.deinit();
+        try req.setHeader("Content-Type", "application/json");
+        if (cfg.offline_secret.len > 0) try req.setHeader("X-Push-Secret", cfg.offline_secret);
+        try req.setBody(queue_msg.body);
+
+        var resp = client.request(req) catch |err| {
+            core.metricPushFailed();
+            core.logJson(.{ .event = "push_delivery_unreachable", .queue = queue_name, .err = @errorName(err) });
+            return false;
+        };
+        defer resp.deinit();
+        if (!resp.isSuccess()) {
+            core.metricPushFailed();
+            core.logJson(.{ .event = "push_delivery_http_error", .queue = queue_name, .status = resp.status_code });
+            return false;
         }
 
-        if (try self.pers.readFromQueue("offline_push", 30)) |queue_msg| {
-            defer self.allocator.free(queue_msg.body);
-            std.log.info("[Push] Processing offline push: {s}", .{queue_msg.body});
-            _ = try self.pers.deleteFromQueue("offline_push", queue_msg.msg_id);
+        _ = try self.pers.deleteFromQueue(queue_name, queue_msg.msg_id);
+        core.metricPushSent();
+        return true;
+    }
+
+    pub fn processQueue(self: *PushService) !void {
+        if (config_mod.getConfig().push.offline_url.len == 0) return;
+        // Bounded batch per tick so one noisy queue cannot starve the other.
+        for (0..25) |_| {
+            if (!try self.deliverOne("push_notification")) break;
+        }
+        for (0..25) |_| {
+            if (!try self.deliverOne("offline_push")) break;
         }
     }
 };
@@ -97,6 +131,9 @@ pub fn getOfflineRecipients(event_payload: []const u8, allocator: std.mem.Alloca
     defer parsed.deinit();
 
     const root = parsed.value.object;
+    if (root.get("is_offline_push")) |v| {
+        if (v == .bool and !v.bool) return allocator.alloc([]const u8, 0);
+    }
     const sender_id = if (root.get("sender_id")) |v| v.string else "";
     const receiver_id = if (root.get("receiver_id")) |v| v.string else "";
     const group_id = if (root.get("group_id")) |v| v.string else "";

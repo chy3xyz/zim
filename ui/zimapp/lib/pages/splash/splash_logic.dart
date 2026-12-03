@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/conversation/conversation_logic.dart';
@@ -19,16 +20,22 @@ class SplashLogic extends GetxController {
   String? get token => DataSp.imToken;
 
   void _firstLaunchServerConfig() {
-    Get.to(
-      () => ServerConfigPage(),
-      binding: ServerConfigBinding(),
-    );
+    // onInit runs while the splash route is being built. Navigating here
+    // synchronously trips Navigator's `!_debugLocked` assertion, so defer
+    // the push until the first frame has completed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Get.to(
+        () => ServerConfigPage(),
+        binding: ServerConfigBinding(),
+      );
+    });
   }
 
-  late StreamSubscription initializedSub;
+  StreamSubscription? initializedSub;
 
   @override
   void onInit() {
+    super.onInit();
     // First launch (no server config saved): guide to server setup before
     // initializing the SDK so the app targets the right backend.
     final savedServer = DataSp.getServerConfig();
@@ -44,12 +51,11 @@ class SplashLogic extends GetxController {
         AppNavigator.startLogin();
       }
     });
-    super.onInit();
   }
 
   Future<void> _login() async {
     try {
-      Logger.print('---------login---------- userID: $userID, token: $token');
+      Logger.print('---------login---------- userID: $userID');
       await imLogic.login(userID!, token!);
       Logger.print('---------im login success-------');
       pushLogic.login(
@@ -57,7 +63,9 @@ class SplashLogic extends GetxController {
         onTokenRefresh: (token) {
           OpenIM.iMManager.updateFcmToken(
               fcmToken: token,
-              expireTime: DateTime.now().add(Duration(days: 90)).millisecondsSinceEpoch);
+              expireTime: DateTime.now()
+                  .add(Duration(days: 90))
+                  .millisecondsSinceEpoch);
         },
       );
       Logger.print('---------push login success----');
@@ -73,7 +81,7 @@ class SplashLogic extends GetxController {
 
   @override
   void onClose() {
-    initializedSub.cancel();
+    initializedSub?.cancel();
     super.onClose();
   }
 }

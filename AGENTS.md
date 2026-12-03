@@ -408,6 +408,44 @@ Edit `config/config.yaml`:
 - 43/43 测试全过、CI 双 job 全绿（fmt 修复后 run 45116521011）；README 双语 CI 徽章上线；AGENTS.md 陈旧"五步门禁/v0.15.9"行修正
 - 本轮提交：da48765（功能）+ 09ffa24（fmt）
 
+## Phase 91: 官方 SDK 协议对齐 + Zig SDK 重写 + 增量日志保留
+
+- **官方 openim-sdk-core 探针**（临时 Go 探针，不进入仓库/CI）：`InitSDK` → `Login` → `SendMessage` → `OnRecvNewMessage` 全链路跑通，暴露并修复 6 个真实协议缺口：
+  1. **WS 握手 `?v=<base64url(JSON)>`**：官方 `ws_default.go` 把 userID/token/platformID/compression 打包进单个 `v` 参数（不是 query 字段）。`parseHandshake` 同时支持 `v` / `userID` / `sendID` 三种形态（`src/modules/websocket/root.zig`）。
+  2. **2100 ServerConfig 不能发给 GOB 客户端**：官方 SDK `handleMessage` 的 binary 分支没有 2100 case，收到即返回 10203 "Message type not supported" 并断开。`sendServerConfig` 对 `is_gob_client` 直接跳过（legacy JSON 客户端保持）。
+  3. **`compression=gzip` 在握手时即标记 GOB 客户端**：此前要等客户端发第一帧二进制才标记，导致被动连接（只收推送）收到 JSON 编码的 2100/2001。
+  4. **2001 PushMessages 是 `map<string, PullMsgs>`**（按 conversationID 分组），不是单个 `PullMsgs`。`sdkws.PushMessages` 重构为 `[]PushMsgsEntry`（map entry: field1=key, field2=PullMsgs），`pushMsgProtobuf(user_id, conversation_id, msg_data)` 增加会话 ID 参数。
+  5. **`get_incremental_conversations` / `get_owner_conversation` 用 `userID`**（zim 原只认 `ownerUserID`）；`get_joined_group_list` 用 `fromUserID`（原只认 `userID`）。
+  6. **`get_owner_conversation` 上游是分页全量** `{userID,pagination}` → `{total,conversations}`，没有 `conversationID`；保留单会话旧形态（传 conversationID 时）。
+- **Zig SDK 传输层重写**（`src/sdk/`，替代 Go SDK 探针进入 CI）：
+  - `http.zig`：最小 HTTP/1.1 JSON POST（`Connection: close`、token 头）
+  - `ws.zig`：RFC 6455 客户端（握手、mask、ping/pong、分片）
+  - `client.zig`：register/login、`?v=` 握手、1001 GetMaxSeq、1003 SendMsg（options/at/offlinePushInfo 编码）、2001 PushMessages 解码
+  - `src/sdk_smoke.zig`：双用户 E2E（A 发 B 收），CI 断言 `ZIG SDK E2E PASS`
+  - 握手/发送/推送与官方 SDK 完全同形，CI 不再需要 Go 工具链；`scripts/ci.sh` 与 GitHub Actions 均接入（`run_bounded` 90s 防挂死）
+- **增量版本日志保留**：`migrations/017_sync_retention_group_marker.sql` 增加 `sync_heads.min_version` + `sync_changes(changed_at)` 索引；crontask 每日清理 7 天前 change 并推进 `min_version`，低于 `min_version` 的客户端自动 `full=true`。
+- **VersionGroupChangeID 哨兵**：群资料 update/delete 触发器写入 `group_member` 作用域的 `__group__` 实体（state=3/2）；`sync_delta.get` 返回 `group_changed`，成员增量据此决定是否附带最新 `GroupInfo`。
+- **群成员增量 batch**：`/group/get_incremental_group_members_batch` 支持 `{userID,reqList:[{groupID,version,versionID}]}` → `{respList:{groupID:{...}}}`（保留旧 `{groupIDs,sinceTimestamp}` 形态）。
+- 测试：新增 PushMessages map 往返 + 群资料哨兵/版本日志过期回退；**60/60 全过**；CI 六门禁 + Zig SDK E2E + 官方 Go SDK 本地 E2E 全绿。
+
+## Phase 92: zmodu v0.43.11 + zent v0.97.6 升级 + 生产加固（9.5 目标）
+
+- **依赖升级（零代码适配）**：zmodu `v0.43.9 → v0.43.11`（HTTP/ops polish、zent adapter、集群门禁、soak）、zent `snap-2026-11-20 → v0.97.6`（连接池 mutex 死锁修复、fail-open 收口、strict-scan 默认、宽结构 comptime 配额）；`build.zig.zon` fingerprint 未变；main.zig 横幅/CI ref 同步。
+- **跨副本 WS fanout**（`src/modules/ws_fanout.zig`，模块数 18→19）：
+  - PostgreSQL `LISTEN/NOTIFY`（channel `zim_ws_push`）；发送实例只通知本机没有连接的接收者，单聊 1 个、群聊按 120 ID 分块（避开 8KB NOTIFY 上限）；接收实例按 `server_msg_id` 回查 messages 后推送本地连接；`origin` 去重。
+  - 管理员封禁踢线跨副本广播（`publishKick`）。
+  - 双实例 E2E：`scripts/cluster_smoke.sh` + `src/sdk_cluster_smoke.zig`（A 在实例 1 发、B 在实例 2 收），CI 七门禁之一。
+- **单实例任务选举**：`migrations/018_instance_leases.sql` + `zim_leases`；crontask 每小时/每日任务先抢 10 分钟租约，崩溃后自动接管；新增租约互斥/过期测试。
+- **安全默认值**：
+  - `${ENV}` / `${?ENV}` 配置展开（必需变量缺失 → 启动失败）；`ZIM_CONFIG` 指定配置路径；配置存在但无效 → 拒绝启动（不再静默回退默认值）；热加载失败保留旧配置。
+  - `require_strong_secret` 默认 `true`；`/metrics` Bearer token（SHA-256 常量时间比较）；`/live` `/ready` 端点。
+  - 每请求 `X-Request-ID`（透传/生成）写入访问日志与响应头。
+- **部署交付物**：`Dockerfile`（多阶段、非 root、`/ready` 健康检查）、`docker-compose.yaml`、`.dockerignore`、`deploy/systemd/zim.service`、`deploy/nginx/zim.conf`（TLS/HSTS/登录限流/`/metrics` 内网）、`deploy/k8s/zim.yaml`（2 副本/PDB/probes）、`deploy/config/docker.yaml`、`deploy/systemd/zim.env.example`。
+- **备份/恢复**：`scripts/backup.sh`（pg_dump -Fc、`pg_restore --list` 校验、SHA-256、保留期、可选 S3）、`scripts/restore.sh`（checksum + `CONFIRM=yes`）、`docs/deployment.md` 完整 runbook（安装/TLS/升级/回滚/扩容/监控/故障排查/上线清单）。
+- **可观测性**：`deploy/observability/prometheus-alerts.yml`（5xx/p99/WS 掉线/队列堆积/DB 延迟/实例 down）、`grafana-dashboard.json`；访问日志含 `request_id`。
+- **压测与热路径修复**：`scripts/load_test.py`（HTTP 发送吞吐 + WS 握手/1001）。修复 legacy 池 8→64、zent 池 4→`max_conns/2`（≤16）、`acquire` yield、`exec` 去全局锁、鉴权 DB 错误 503 而非 401、**token 验证缓存 10s TTL**（forceLogout 立即失效）。ReleaseFast 实测 **1082 msg/s、0 错误、p99 39ms**；WS 150/150、p99 10.8ms；`docs/benchmark.md` 已记录。
+- 验证：**62/62 测试**、`scripts/ci.sh` 七门禁（含 cluster smoke）、官方 Go SDK E2E 保持通过；评分卡见 `docs/production-readiness.md`（9.5/10 单区域）。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -422,6 +460,7 @@ Edit `config/config.yaml`:
 - **已落地专项（从遗留清单移除）**：配置热加载（Phase 65）、日志文件+轮转（Phase 64）、WS 真实连接测试（`scripts/ws_smoke.py`，Phase 70 起 CI 冒烟）、zent 迁移核心域事务（Phase 86-87 收官）、RTC 持久化（Phase 84）、可观测性（Phase 66 metrics/慢查询）
 - **已落地专项追加**：WS 信令 1004 投递收窄（Phase 88，房间参与者精确投递 + signal_smoke.py CI 常态验证）
 - **已落地专项追加**：BeforeSendMsg 动态回调（Phase 90，allow/reject/modify 三态 + signal_smoke/ws_smoke CI 门禁）
+- **已落地专项追加**：官方 SDK 协议对齐 + Zig SDK 重写（Phase 91：`?v=` 握手、2001 map 编码、2100 不发给 GOB 客户端、`sdk_smoke` CI E2E）、增量版本日志保留与 `__group__` 哨兵
 - **仍开放专项**：仅剩超 IM 边界的 open-im-chat 完整对等（注册验证码模板/邀请码/IP 风控/小程序管理——产品级清单已标注不在范围）
 
 ### Event Bus
@@ -556,7 +595,7 @@ cd src && zig build run
 
 ## Framework
 
-[zmodu](https://github.com/chy3xyz/zmodu) v0.43.9 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/w4_proj/zig_ws/zigmodu`，目录名未随仓库改；v0.42→43.9 含 http zero-copy 解析/响应写合并/idle timeout/smp_allocator、sqlx 整数解码修复；Zig toolchain 0.17.0-dev.1970) provides:
+[zmodu](https://github.com/chy3xyz/zmodu) v0.43.11 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.10-11 含 HTTP/ops polish、zmodu_zent adapter、集群生产门禁与 soak 改进；Zig toolchain 0.17.1) provides:
 - Module system with lifecycle (init/deinit)
 - Dependency validation at startup
 - Event bus (`TypedEventBus`, `ThreadSafeEventBus`) for decoupled communication
@@ -576,7 +615,7 @@ cd src && zig build run
 
 ## ORM (zent)
 
-[zent](https://github.com/chy3xyz/zent) v0.97.3 (local pin `snap-2026-11-20`, local source `~/w4_proj/zig_ws/zent`; v0.84+ 文本主键须调用方提供 —— conversation upsert 已适配) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
+[zent](https://github.com/chy3xyz/zent) v0.97.6 (local source `~/zig_ws/zent`; v0.84+ 文本主键须调用方提供 —— conversation upsert 已适配；v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认、宽结构 comptime 配额修复) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
 
 - `src/zent_schemas.zig` — Schema-as-Code mirrors of existing tables (User, Collect; SELECT is column-list based; undeclared DB columns are never touched; migrations stay the DDL source of truth)
 - `src/zent_db.zig` — `ConnPool(PostgresDriver)` + typed client holder (`getClient()`) + pooled driver view (`getDriver()`, for `sql_scan` raw-DTO queries), config strings duped for hot-reload safety

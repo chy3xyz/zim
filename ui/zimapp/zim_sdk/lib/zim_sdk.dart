@@ -41,3 +41,5 @@ export 'src/models/set_group_member_info.dart';
 export 'src/models/update_req.dart';
 export 'src/openim.dart';
 export 'src/utils.dart';
+export 'src/client/http_client.dart';
+export 'src/client/push_codec.dart';

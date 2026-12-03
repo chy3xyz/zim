@@ -1,4 +1,3 @@
-
 class BookingConfig {
   String name;
   int beginTime;

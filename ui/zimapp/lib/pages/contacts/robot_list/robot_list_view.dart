@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import 'package:get/get.dart';
@@ -29,7 +28,8 @@ class RobotListView extends GetView<RobotListController> {
                 : ListView.builder(
                     physics: const BouncingScrollPhysics(),
                     itemCount: controller.agents.length,
-                    itemBuilder: (_, index) => _buildItemView(controller.agents[index]),
+                    itemBuilder: (_, index) =>
+                        _buildItemView(controller.agents[index]),
                   ),
           )),
     );

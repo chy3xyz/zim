@@ -196,7 +196,9 @@ class OAuthServiceConfig {
 
   /// Validate if configuration is valid
   bool isValid() {
-    return clientId.isNotEmpty && redirectUri.isNotEmpty && authorizationEndpoint.isNotEmpty;
+    return clientId.isNotEmpty &&
+        redirectUri.isNotEmpty &&
+        authorizationEndpoint.isNotEmpty;
   }
 
   /// Get complete authorization URL
@@ -300,7 +302,8 @@ class OAuthServiceConfig {
       clientSecret: clientSecret ?? this.clientSecret,
       redirectUri: redirectUri ?? this.redirectUri,
       scopes: scopes ?? this.scopes,
-      authorizationEndpoint: authorizationEndpoint ?? this.authorizationEndpoint,
+      authorizationEndpoint:
+          authorizationEndpoint ?? this.authorizationEndpoint,
       tokenEndpoint: tokenEndpoint ?? this.tokenEndpoint,
       userInfoEndpoint: userInfoEndpoint ?? this.userInfoEndpoint,
       revocationEndpoint: revocationEndpoint ?? this.revocationEndpoint,
@@ -326,6 +329,9 @@ class OAuthServiceConfig {
 
   @override
   int get hashCode {
-    return providerName.hashCode ^ clientId.hashCode ^ redirectUri.hashCode ^ scopes.toString().hashCode;
+    return providerName.hashCode ^
+        clientId.hashCode ^
+        redirectUri.hashCode ^
+        scopes.toString().hashCode;
   }
 }

@@ -8,14 +8,19 @@ import 'package:openim_common/openim_common.dart';
 import 'package:sprintf/sprintf.dart';
 
 class Apis {
-  static Options get imTokenOptions => Options(headers: {'token': DataSp.imToken});
+  static Options get imTokenOptions =>
+      Options(headers: {'token': DataSp.imToken});
 
-  static Options get chatTokenOptions => Options(headers: {'token': DataSp.chatToken});
+  static Options get chatTokenOptions =>
+      Options(headers: {'token': DataSp.chatToken});
 
   static StreamController kickoffController = StreamController<int>.broadcast();
 
   static void _kickoff(int? errCode) {
-    if (errCode == 1501 || errCode == 1503 || errCode == 1504 || errCode == 1505) {
+    if (errCode == 1501 ||
+        errCode == 1503 ||
+        errCode == 1504 ||
+        errCode == 1505) {
       kickoffController.sink.add(errCode);
     }
   }
@@ -35,7 +40,7 @@ class Apis {
         'account': account,
         'phoneNumber': phoneNumber,
         'email': email,
-        'password': null != password ? IMUtils.generateMD5(password) : null,
+        'password': password,
         'platform': IMUtils.getPlatform(),
         'verifyCode': verificationCode,
       });
@@ -61,7 +66,8 @@ class Apis {
       if (provider == 'google') {
         url = Urls.thirdPartyAutoLogin;
       } else {
-        url = isRegister != true ? Urls.thirdPartyRegister : Urls.thirdPartyLogin;
+        url =
+            isRegister != true ? Urls.thirdPartyRegister : Urls.thirdPartyLogin;
       }
 
       var data = await HttpUtil.post(url, data: {
@@ -111,7 +117,7 @@ class Apis {
           "areaCode": areaCode,
           'phoneNumber': phoneNumber,
           'account': account,
-          'password': IMUtils.generateMD5(password),
+          'password': password,
         },
       });
 
@@ -155,7 +161,7 @@ class Apis {
           "areaCode": areaCode,
           'phoneNumber': phoneNumber,
           'email': email,
-          'password': IMUtils.generateMD5(password),
+          'password': password,
           'verifyCode': verificationCode,
           'platform': IMUtils.getPlatform(),
           // 'operationID': operationID,
@@ -178,8 +184,8 @@ class Apis {
         Urls.changePwd,
         data: {
           "userID": userID,
-          'currentPassword': IMUtils.generateMD5(currentPassword),
-          'newPassword': IMUtils.generateMD5(newPassword),
+          'currentPassword': currentPassword,
+          'newPassword': newPassword,
           'platform': IMUtils.getPlatform(),
           // 'operationID': operationID,
         },
@@ -201,7 +207,7 @@ class Apis {
       await HttpUtil.post(
         Urls.resetPwd,
         data: {
-          'password': IMUtils.generateMD5(newPassword),
+          'password': newPassword,
           'platform': IMUtils.getPlatform(),
         },
         options: chatTokenOptions,
@@ -281,7 +287,9 @@ class Apis {
         showErrorToast: showErrorToast,
       );
       if (data['users'] is List) {
-        return (data['users'] as List).map((e) => FriendInfo.fromJson(e)).toList();
+        return (data['users'] as List)
+            .map((e) => FriendInfo.fromJson(e))
+            .toList();
       }
       return [];
     } catch (e, s) {
@@ -308,7 +316,9 @@ class Apis {
         options: chatTokenOptions,
       );
       if (data['users'] is List) {
-        return (data['users'] as List).map((e) => UserFullInfo.fromJson(e)).toList();
+        return (data['users'] as List)
+            .map((e) => UserFullInfo.fromJson(e))
+            .toList();
       }
       return null;
     } catch (e, s) {
@@ -334,7 +344,9 @@ class Apis {
         options: chatTokenOptions,
       );
       if (data['users'] is List) {
-        return (data['users'] as List).map((e) => UserFullInfo.fromJson(e)).toList();
+        return (data['users'] as List)
+            .map((e) => UserFullInfo.fromJson(e))
+            .toList();
       }
       return null;
     } catch (e, s) {
@@ -429,7 +441,10 @@ class Apis {
   /// needInvitationCodeRegister
   /// robots
   static Future<Map<String, dynamic>> getClientConfig() async {
-    return {'discoverPageURL': Config.discoverPageUrl, 'allowSendMsgNotFriend': Config.allowSendMsgNotFriend};
+    return {
+      'discoverPageURL': Config.discoverPageUrl,
+      'allowSendMsgNotFriend': Config.allowSendMsgNotFriend
+    };
   }
 
   /// 查询tag组
@@ -588,8 +603,11 @@ class Apis {
     }
   }
 
-  static Future _showHud<T>(Future<T> Function() asyncFunction, {bool show = true}) {
-    return show ? LoadingView.singleton.wrap(asyncFunction: asyncFunction) : asyncFunction();
+  static Future _showHud<T>(Future<T> Function() asyncFunction,
+      {bool show = true}) {
+    return show
+        ? LoadingView.singleton.wrap(asyncFunction: asyncFunction)
+        : asyncFunction();
   }
 
   static Future meetingLogout() async {
@@ -852,7 +870,8 @@ class Apis {
     }
   }
 
-  static Future addFavoriteMessage({required String uuid, required String content}) {
+  static Future addFavoriteMessage(
+      {required String uuid, required String content}) {
     try {
       return HttpUtil.post(
         Urls.addFavoriteMessage,
@@ -889,7 +908,10 @@ class Apis {
     }
   }
 
-  static Future getFavoriteMessages({List<String> collectTypes = const [], int pageNumber = 1, int showNumber = 50}) {
+  static Future getFavoriteMessages(
+      {List<String> collectTypes = const [],
+      int pageNumber = 1,
+      int showNumber = 50}) {
     try {
       return HttpUtil.post(
         Urls.getFavoriteMessages,
@@ -936,7 +958,8 @@ class Apis {
     }
   }
 
-  static void _catchErrorHelper(Object e, StackTrace s, {String? Function(int code)? msgCallback}) {
+  static void _catchErrorHelper(Object e, StackTrace s,
+      {String? Function(int code)? msgCallback}) {
     if (e is (int, String?)) {
       final errCode = e.$1;
       final errMsg = e.$2;
@@ -948,7 +971,8 @@ class Apis {
     }
   }
 
-  static void _catchError(Object e, StackTrace s, {bool forceBack = true, String? Function(int code)? msgCallback}) {
+  static void _catchError(Object e, StackTrace s,
+      {bool forceBack = true, String? Function(int code)? msgCallback}) {
     if (e is ApiException) {
       final code = e.code;
       final message = e.message;
@@ -974,7 +998,8 @@ class Apis {
         if (isAvailable) {
           IMViews.showToast(e.toString());
         } else {
-          IMViews.showToast('${StrRes.networkNotStable}，${StrRes.operateAgain}');
+          IMViews.showToast(
+              '${StrRes.networkNotStable}，${StrRes.operateAgain}');
         }
       });
     }

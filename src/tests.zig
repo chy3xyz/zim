@@ -1,7 +1,6 @@
 const std = @import("std");
 // zim integration + contract tests (Phase 44: friend/black/apply contract alignment)
 // NOTE: keep tests independent of HTTP server state; they use direct module calls + Testkit.
-// test runner note: first-run-after-compile flake is a zig 0.17-dev runner issue; binary passes 8/8.
 const core = @import("core");
 const zmodu = @import("zmodu");
 const gateway = @import("modules/gateway.zig");
@@ -52,6 +51,27 @@ test "core event bus sync dispatch + targeting" {
     try std.testing.expect(eb.getPublishedCount() == 2);
 }
 
+test "core event bus sync emit releases owned payload" {
+    const allocator = std.testing.allocator;
+    try core.init(allocator, std.testing.io);
+    defer core.deinit();
+
+    const eb = core.getEventBus();
+    var got = std.atomic.Value(bool).init(false);
+    const Handler = struct {
+        var flag: *std.atomic.Value(bool) = undefined;
+        fn onEvent(ev: core.Event) void {
+            _ = ev;
+            flag.store(true, .release);
+        }
+    };
+    Handler.flag = &got;
+    try eb.subscribe(.user_created, Handler.onEvent, "test-sync-own");
+    // No async subscribers: emit() must release its global payload copy.
+    eb.emit(.user_created, "test", "{\"payload\":\"sync\"}");
+    try std.testing.expect(got.load(.acquire));
+}
+
 // ============================================================
 // Core event bus — async dispatch on the WorkerPool
 // ============================================================
@@ -84,6 +104,31 @@ test "core event bus async dispatch frees payload" {
 // ============================================================
 // Auth login brute-force limiter
 // ============================================================
+test "security: weak JWT secret predicate" {
+    const config_mod = @import("modules/config.zig");
+    try std.testing.expect(config_mod.isWeakJwtSecret(""));
+    try std.testing.expect(config_mod.isWeakJwtSecret("short"));
+    try std.testing.expect(config_mod.isWeakJwtSecret("change-me-in-production"));
+    try std.testing.expect(!config_mod.isWeakJwtSecret("a-strong-random-production-secret"));
+}
+
+test "auth: password change upgrades storage and invalidates old password" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const user_mod = @import("modules/user.zig");
+    const uid = try ctx.register("pwd_upgrade");
+
+    try std.testing.expect(try auth_mod.changePassword(uid, "test1234", "newpass99"));
+    const user = (try user_mod.getUser(uid)).?;
+    // PBKDF2 encoded hashes are much longer than a 32-char MD5 digest.
+    try std.testing.expect(user.password_hash.len > 32);
+    try std.testing.expectError(error.InvalidPassword, auth_mod.loginWithPassword(uid, "test1234", 1));
+    _ = try auth_mod.loginWithPassword(uid, "newpass99", 1);
+}
+
 test "auth login limiter blocks after max attempts per user" {
     const allocator = std.testing.allocator;
     try core.init(allocator, std.testing.io);
@@ -119,20 +164,16 @@ test "WS protobuf MsgData round-trip" {
         .seq = 42,
         .send_time = 1234567890,
         .sender_nickname = "Alice",
+        .options = &.{ .{ .key = "isHistory", .value = false }, .{ .key = "isUnreadCount", .value = true } },
+        .at_user_id_list = &.{"userB"},
+        .attached_info = "attached",
+        .ex = "ext",
     };
     const bytes = try msg.encode(allocator);
     defer allocator.free(bytes);
 
     const d = try sdkws.MsgData.decode(bytes, allocator);
-    defer {
-        allocator.free(d.send_id);
-        allocator.free(d.recv_id);
-        allocator.free(d.client_msg_id);
-        allocator.free(d.server_msg_id);
-        allocator.free(d.content);
-        allocator.free(d.sender_nickname);
-        allocator.free(d.at_user_id_list);
-    }
+    defer d.freeDecoded(allocator);
 
     try std.testing.expectEqualStrings("userA", d.send_id);
     try std.testing.expectEqualStrings("userB", d.recv_id);
@@ -141,6 +182,51 @@ test "WS protobuf MsgData round-trip" {
     try std.testing.expectEqual(@as(i64, 1234567890), d.send_time);
     try std.testing.expectEqual(@as(i32, 101), d.content_type);
     try std.testing.expectEqualStrings("Alice", d.sender_nickname);
+    try std.testing.expectEqual(@as(usize, 2), d.options.len);
+    try std.testing.expectEqualStrings("isHistory", d.options[0].key);
+    try std.testing.expectEqual(@as(usize, 1), d.at_user_id_list.len);
+    try std.testing.expectEqualStrings("userB", d.at_user_id_list[0]);
+    try std.testing.expectEqualStrings("attached", d.attached_info);
+    try std.testing.expectEqualStrings("ext", d.ex);
+}
+
+test "WS protobuf: PushMessages round-trip (2001 payload)" {
+    const allocator = std.testing.allocator;
+    const sdkws = @import("sdkws");
+
+    const entries = [_]sdkws.PushMsgsEntry{.{
+        .conversation_id = "si_userA_userB",
+        .pull = .{
+            .msgs = &.{.{
+                .send_id = "userA",
+                .recv_id = "userB",
+                .server_msg_id = "server-1",
+                .content = "{\"content\":\"hi\"}",
+                .content_type = 101,
+                .session_type = 1,
+                .seq = 7,
+            }},
+            .is_end = true,
+            .end_seq = 7,
+        },
+    }};
+    const push = sdkws.PushMessages{ .msgs = &entries };
+    const bytes = try push.encode(allocator);
+    defer allocator.free(bytes);
+
+    const decoded = try sdkws.PushMessages.decode(bytes, allocator);
+    defer {
+        for (decoded.msgs) |e| e.deinit(allocator);
+        allocator.free(decoded.msgs);
+        allocator.free(decoded.notification_msgs);
+    }
+    try std.testing.expectEqual(@as(usize, 1), decoded.msgs.len);
+    try std.testing.expectEqualStrings("si_userA_userB", decoded.msgs[0].conversation_id);
+    try std.testing.expectEqual(@as(usize, 1), decoded.msgs[0].pull.msgs.len);
+    try std.testing.expectEqual(@as(i64, 7), decoded.msgs[0].pull.end_seq);
+    try std.testing.expectEqualStrings("server-1", decoded.msgs[0].pull.msgs[0].server_msg_id);
+    try std.testing.expectEqualStrings("userB", decoded.msgs[0].pull.msgs[0].recv_id);
+    try std.testing.expectEqualStrings("{\"content\":\"hi\"}", decoded.msgs[0].pull.msgs[0].content);
 }
 
 // ============================================================
@@ -200,10 +286,120 @@ test "WS protobuf: protocol req/resp round-trips" {
     const usr = try usr_req.encode(allocator);
     defer allocator.free(usr);
     try std.testing.expect(usr.len > 0);
-    const gres_req = sdkws.GetMaxSeqResp{ .max_seqs = 42, .min_seqs = 7 };
+    const gmax = [_]sdkws.SeqMapEntry{.{ .conversation_id = "si_a_b", .seq = 42 }};
+    const gmin = [_]sdkws.SeqMapEntry{.{ .conversation_id = "si_a_b", .seq = 7 }};
+    const gres_req = sdkws.GetMaxSeqResp{ .max_seqs = &gmax, .min_seqs = &gmin };
     const gres = try gres_req.encode(allocator);
     defer allocator.free(gres);
     try std.testing.expect(gres.len > 0);
+}
+
+test "WS 1007 last-message response encodes multiple map entries" {
+    const allocator = std.testing.allocator;
+    const sdkws = @import("sdkws");
+    const pb = sdkws.pb;
+
+    const entries = [_]sdkws.LastMessageEntry{
+        .{ .conversation_id = "si_a_b", .msg = .{ .send_id = "a", .recv_id = "b", .content = "one" } },
+        .{ .conversation_id = "sg_g", .msg = .{ .send_id = "b", .group_id = "g", .content = "two" } },
+    };
+    const encoded = try (sdkws.GetLastMessageResp{ .msgs = &entries }).encode(allocator);
+    defer allocator.free(encoded);
+
+    var dec = pb.Decoder.init(encoded);
+    var map_entries: usize = 0;
+    while (!dec.eof()) {
+        const tag = try dec.decodeTag();
+        try std.testing.expectEqual(@as(u32, 1), tag.field_number);
+        const entry_bytes = try dec.decodeBytesSlice();
+        var ed = pb.Decoder.init(entry_bytes);
+        var key: []const u8 = "";
+        while (!ed.eof()) {
+            const etag = try ed.decodeTag();
+            if (etag.field_number == 1) key = try ed.decodeBytesSlice() else try ed.skipField(etag.wire_type);
+        }
+        try std.testing.expect(key.len > 0);
+        map_entries += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), map_entries);
+}
+
+test "WS gzip per-message round-trip" {
+    const allocator = std.testing.allocator;
+    const gz = @import("modules/websocket/gzip.zig");
+    const input = "{\"reqIdentifier\":1001,\"payload\":\"compressed websocket message with repeated text repeated text\"}";
+    const compressed = try gz.compress(allocator, input);
+    defer allocator.free(compressed);
+    try std.testing.expect(compressed.len > 2);
+    try std.testing.expectEqual(@as(u8, 0x1f), compressed[0]);
+    try std.testing.expectEqual(@as(u8, 0x8b), compressed[1]);
+    const decompressed = try gz.decompress(allocator, compressed);
+    defer allocator.free(decompressed);
+    try std.testing.expectEqualStrings(input, decompressed);
+    try std.testing.expectError(error.InvalidGzip, gz.decompress(allocator, "not-gzip"));
+}
+
+test "WS 1001/1002 map responses encode upstream wire shape" {
+    const allocator = std.testing.allocator;
+    const sdkws = @import("sdkws");
+    const pb = sdkws.pb;
+
+    const max_entries = [_]sdkws.SeqMapEntry{
+        .{ .conversation_id = "si_a_b", .seq = 9 },
+        .{ .conversation_id = "sg_g", .seq = 4 },
+    };
+    const min_entries = [_]sdkws.SeqMapEntry{.{ .conversation_id = "si_a_b", .seq = 1 }};
+    const seq_bytes = try (sdkws.GetMaxSeqResp{ .max_seqs = &max_entries, .min_seqs = &min_entries }).encode(allocator);
+    defer allocator.free(seq_bytes);
+    var seq_dec = pb.Decoder.init(seq_bytes);
+    var max_count: usize = 0;
+    var min_count: usize = 0;
+    while (!seq_dec.eof()) {
+        const tag = try seq_dec.decodeTag();
+        _ = try seq_dec.decodeBytesSlice();
+        if (tag.field_number == 1) max_count += 1;
+        if (tag.field_number == 2) min_count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), max_count);
+    try std.testing.expectEqual(@as(usize, 1), min_count);
+
+    const grouped = [_]sdkws.PullMsgsEntry{
+        .{ .conversation_id = "si_a_b", .msgs = .{ .msgs = &.{.{ .content = "x" }}, .is_end = true } },
+        .{ .conversation_id = "sg_g", .msgs = .{ .msgs = &.{.{ .content = "y" }}, .is_end = true } },
+    };
+    const pull_bytes = try (sdkws.PullMessageBySeqsResp{ .msgs = &grouped }).encode(allocator);
+    defer allocator.free(pull_bytes);
+    var pull_dec = pb.Decoder.init(pull_bytes);
+    var pull_count: usize = 0;
+    while (!pull_dec.eof()) {
+        const tag = try pull_dec.decodeTag();
+        try std.testing.expectEqual(@as(u32, 1), tag.field_number);
+        _ = try pull_dec.decodeBytesSlice();
+        pull_count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), pull_count);
+}
+
+test "GOB request decode + ownership contract" {
+    const allocator = std.testing.allocator;
+    const gob = @import("modules/gob.zig");
+    const encoded = try gob.encodeReq(.{
+        .req_identifier = 1001,
+        .token = "token-value",
+        .send_id = "sender-value",
+        .operation_id = "operation-value",
+        .msg_incr = "incr-value",
+        .data = "payload",
+    }, allocator);
+    defer allocator.free(encoded);
+
+    const decoded = try gob.decodeReq(encoded, allocator);
+    try std.testing.expectEqual(@as(i32, 1001), decoded.req_identifier);
+    try std.testing.expectEqualStrings("token-value", decoded.token);
+    try std.testing.expectEqualStrings("sender-value", decoded.send_id);
+    try std.testing.expectEqualStrings("payload", decoded.data);
+    // String fields borrow `encoded`; freeReq releases only owned `data`.
+    gob.freeReq(decoded, allocator);
 }
 
 // ============================================================
@@ -337,6 +533,7 @@ test "integration: auth→friend→group→message pipeline (PostgreSQL)" {
     defer config_mod.deinit();
     db_mod.init() catch {
         std.log.warn("[integration] PostgreSQL unavailable — skipping", .{});
+        db_mod.deinit();
         return;
     };
     defer db_mod.deinit();
@@ -493,6 +690,12 @@ test "gateway HTTP contract: health/metrics/public" {
     try std.testing.expectEqual(@as(u16, 200), resp.status_code);
     try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"status\"") != null);
 
+    // /live — liveness only (does not touch PostgreSQL)
+    var live = try zmodu.http.Testkit.dispatch(&holder.server, .GET, "/live", null);
+    defer live.deinit(allocator);
+    try std.testing.expectEqual(@as(u16, 200), live.status_code);
+    try std.testing.expect(std.mem.indexOf(u8, live.body, "\"status\":\"ok\"") != null);
+
     // /metrics — Prometheus text
     var mresp = try zmodu.http.Testkit.dispatch(&holder.server, .GET, "/metrics", null);
     defer mresp.deinit(allocator);
@@ -563,6 +766,8 @@ const IntegrationCtx = struct {
         config_mod.init() catch return null;
         db_mod.init() catch {
             std.log.warn("[integration] PostgreSQL unavailable — skipping", .{});
+            db_mod.deinit();
+            config_mod.deinit();
             core.deinit();
             return null;
         };
@@ -1047,7 +1252,7 @@ test "group dismiss removes members and blocks further messages" {
     try std.testing.expect(ok.seq > 0);
 
     // Dismiss: members gone, group gone
-    try std.testing.expect(group_mod.dismissGroup(grp.group_id));
+    try std.testing.expect(try group_mod.dismissGroup(grp.group_id));
     try std.testing.expectEqual(@as(usize, 0), (try group_mod.getGroupMembers(grp.group_id)).len);
     try std.testing.expect(!group_mod.isMember(grp.group_id, b));
 
@@ -1105,6 +1310,123 @@ test "message modify sets is_edit, recall sets is_revoke, sender-only" {
 // ============================================================
 // A2-T4: conversation seq monotonicity + maxSeq
 // ============================================================
+test "message options: persistent/history/unread semantics" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const message_mod = @import("modules/message.zig");
+    const conversation_mod = @import("modules/conversation.zig");
+    const a = try ctx.register("opt_a");
+    const b = try ctx.register("opt_b");
+    try ctx.makeFriends(a, b);
+
+    // isPersistent=false: no DB row, no conversation seq advance.
+    const transient = try message_mod.sendMessage(.{
+        .send_id = a,
+        .recv_id = b,
+        .session_type = .single,
+        .content_type = .text,
+        .content = "ephemeral",
+        .options = .{ .is_persistent = false, .is_history = false, .is_unread_count = false },
+    });
+    try std.testing.expectEqual(@as(i64, 0), transient.seq);
+    try std.testing.expectEqual(@as(usize, 0), (try message_mod.getMessages(transient.conversation_id, 0, 10)).len);
+
+    // isHistory=false: stored and seq-addressable, but hidden from history.
+    const hidden = try message_mod.sendMessage(.{
+        .send_id = a,
+        .recv_id = b,
+        .session_type = .single,
+        .content_type = .text,
+        .content = "no-history",
+        .options = .{ .is_history = false },
+    });
+    try std.testing.expect((try message_mod.getMessages(hidden.conversation_id, 0, 10)).len == 0);
+    const by_seq = try message_mod.getMessagesBySeqList(hidden.conversation_id, &.{hidden.seq});
+    try std.testing.expectEqual(@as(usize, 1), by_seq.len);
+
+    // isUnreadCount=false: recipient conversation is already read to that seq.
+    const no_unread = try message_mod.sendMessage(.{
+        .send_id = a,
+        .recv_id = b,
+        .session_type = .single,
+        .content_type = .text,
+        .content = "do-not-count",
+        .options = .{ .is_unread_count = false },
+    });
+    const conv = (try conversation_mod.getConversation(b, no_unread.conversation_id)).?;
+    try std.testing.expectEqual(no_unread.seq, conv.has_read_seq);
+}
+
+test "message content is JSON-escaped in conversation preview" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const message_mod = @import("modules/message.zig");
+    const conversation_mod = @import("modules/conversation.zig");
+    const a = try ctx.register("json_a");
+    const b = try ctx.register("json_b");
+    try ctx.makeFriends(a, b);
+    const content = "quote \" backslash \\ newline\n tab\t";
+    const msg = try message_mod.sendMessage(.{
+        .send_id = a,
+        .recv_id = b,
+        .session_type = .single,
+        .content_type = .text,
+        .content = content,
+    });
+    const conv = (try conversation_mod.getConversation(b, msg.conversation_id)).?;
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, conv.latest_msg, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings(content, parsed.value.object.get("content").?.string);
+}
+
+test "message destructive operations are scoped to caller and requested IDs" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const message_mod = @import("modules/message.zig");
+    const a = try ctx.register("safe_a");
+    const b = try ctx.register("safe_b");
+    const c = try ctx.register("safe_c");
+    try ctx.makeFriends(a, b);
+    try ctx.makeFriends(b, c);
+
+    const ab = try message_mod.getConversationID(a, b, "", .single, false);
+    const bc = try message_mod.getConversationID(b, c, "", .single, false);
+    const id_keep = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "keep-{d}", .{ctx.suffix});
+    const id_delete = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "delete-{d}", .{ctx.suffix});
+    const id_other = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "other-{d}", .{ctx.suffix});
+
+    _ = try message_mod.sendMessage(.{ .send_id = a, .client_msg_id = id_keep, .recv_id = b, .session_type = .single, .content_type = .text, .content = "keep" });
+    _ = try message_mod.sendMessage(.{ .send_id = a, .client_msg_id = id_delete, .recv_id = b, .session_type = .single, .content_type = .text, .content = "delete" });
+    _ = try message_mod.sendMessage(.{ .send_id = b, .client_msg_id = id_other, .recv_id = a, .session_type = .single, .content_type = .text, .content = "other" });
+    _ = try message_mod.sendMessage(.{ .send_id = b, .recv_id = c, .session_type = .single, .content_type = .text, .content = "survivor" });
+
+    const wrong_caller = [_][]const u8{id_delete};
+    try std.testing.expectEqual(@as(usize, 0), try message_mod.deleteMsgPhysical(ab, &wrong_caller, b));
+    try std.testing.expectEqual(@as(usize, 1), try message_mod.deleteMsgPhysical(ab, &wrong_caller, a));
+
+    const after_delete = try message_mod.getMessages(ab, 0, 10);
+    try std.testing.expectEqual(@as(usize, 2), after_delete.len);
+    var keep_seq: ?i64 = null;
+    for (after_delete) |msg| {
+        if (std.mem.eql(u8, msg.client_msg_id, id_keep)) keep_seq = msg.seq;
+    }
+    const seq = keep_seq.?;
+    try std.testing.expect(!try message_mod.recallMessage(ab, seq, b));
+    try std.testing.expect(try message_mod.recallMessage(ab, seq, a));
+
+    try message_mod.clearAllMessages(a);
+    const after_clear = try message_mod.getMessages(ab, 0, 10);
+    const unrelated = try message_mod.getMessages(bc, 0, 10);
+    try std.testing.expectEqual(@as(usize, 0), after_clear.len);
+    try std.testing.expectEqual(@as(usize, 1), unrelated.len);
+}
+
 test "conversation seq increments monotonically and maxSeq tracks head" {
     const allocator = std.testing.allocator;
     var ctx = IntegrationCtx.init(allocator) orelse return;
@@ -1146,6 +1468,277 @@ test "conversation seq increments monotonically and maxSeq tracks head" {
     try std.testing.expectEqual(@as(usize, 3), by_list.len);
     try std.testing.expectEqual(@as(i64, 1), by_list[0].seq);
     try std.testing.expectEqual(@as(i64, 3), by_list[2].seq);
+}
+
+test "security: token identity is bound across sensitive HTTP handlers" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const a = try ctx.register("sec_a");
+    const b = try ctx.register("sec_b");
+    const tok_a = try auth_mod.loginWithPassword(a, "test1234", 1);
+    const header_a: zmodu.http.Testkit.HeaderPair = .{ "token", tok_a.token };
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    var no_token = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/auth/get_user_token", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"platformID\":1}}", .{b}),
+    });
+    defer no_token.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, no_token.body, "\"errCode\":401") != null);
+
+    var cross_token = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/auth/get_user_token", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"platformID\":1}}", .{b}),
+        .headers = &.{header_a},
+    });
+    defer cross_token.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, cross_token.body, "\"errCode\":10005") != null);
+
+    var reset = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/password/reset", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"currentPassword\":\"test1234\",\"newPassword\":\"newpass123\"}}", .{b}),
+        .headers = &.{header_a},
+    });
+    defer reset.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, reset.body, "\"errCode\":10005") != null);
+
+    var send = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/send_msg", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"sendID\":\"{s}\",\"recvID\":\"{s}\",\"sessionType\":1,\"contentType\":101,\"content\":\"forbidden\"}}", .{ b, a }),
+        .headers = &.{header_a},
+    });
+    defer send.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, send.body, "\"errCode\":10005") != null);
+
+    var clear = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/user_clear_all_msg", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\"}}", .{b}),
+        .headers = &.{header_a},
+    });
+    defer clear.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, clear.body, "\"errCode\":10005") != null);
+
+    var friend_list = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/friend/get_friend_list", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\"}}", .{b}),
+        .headers = &.{header_a},
+    });
+    defer friend_list.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, friend_list.body, "\"errCode\":10005") != null);
+
+    var conv_list = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/conversation/get_all_conversations", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"ownerUserID\":\"{s}\"}}", .{b}),
+        .headers = &.{header_a},
+    });
+    defer conv_list.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, conv_list.body, "\"errCode\":10005") != null);
+
+    // Without a delivery gateway or dev exposure, code sending fails and the
+    // response never contains the code.
+    var code_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/code/send", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"email\":\"code-{d}@example.test\"}}", .{ctx.suffix}),
+    });
+    defer code_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, code_resp.body, "\"errCode\":0") == null);
+    try std.testing.expect(std.mem.indexOf(u8, code_resp.body, "\"code\"") == null);
+
+    // Phone registration requires a valid, one-time verification code.
+    const phone = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "1555{d}", .{ctx.suffix});
+    const phone_code = try auth_mod.sendVerificationCode(phone, null, "1");
+    var phone_reg = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/register", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"platform\":1,\"verifyCode\":\"{s}\",\"user\":{{\"nickname\":\"phone\",\"phoneNumber\":\"{s}\",\"areaCode\":\"1\",\"password\":\"test1234\"}}}}", .{ phone_code, phone }),
+    });
+    defer phone_reg.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, phone_reg.body, "\"errCode\":0") != null);
+
+    // Bulk user registration is an admin-only API.
+    const create_user_body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"users\":[{{\"userID\":\"bulk_{d}\",\"nickname\":\"bulk\"}}]}}", .{ctx.suffix});
+    var bulk_no_token = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/user_register", .{
+        .body = create_user_body,
+    });
+    defer bulk_no_token.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, bulk_no_token.body, "\"errCode\":401") != null);
+
+    var bulk_regular = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/user_register", .{
+        .body = create_user_body,
+        .headers = &.{header_a},
+    });
+    defer bulk_regular.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, bulk_regular.body, "\"errCode\":10005") != null);
+}
+
+test "security: group mutations require owner/admin role" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const group_mod = @import("modules/group.zig");
+    const owner = try ctx.register("gsec_owner");
+    const member = try ctx.register("gsec_member");
+    const outsider = try ctx.register("gsec_outsider");
+    const invited = try ctx.register("gsec_invited");
+    const gid = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "gsec_{d}", .{ctx.suffix});
+    _ = try group_mod.createGroup(.{
+        .group_id = gid,
+        .group_name = "security group",
+        .creator_user_id = owner,
+        .member_user_ids = &.{member},
+    });
+    const tok_owner = try auth_mod.loginWithPassword(owner, "test1234", 1);
+    const tok_member = try auth_mod.loginWithPassword(member, "test1234", 1);
+    const tok_outsider = try auth_mod.loginWithPassword(outsider, "test1234", 1);
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    const body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\",\"invitedUserIDs\":[\"{s}\"]}}", .{ gid, invited });
+    for ([_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", tok_member.token },
+        .{ "token", tok_outsider.token },
+    }) |header| {
+        var resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/invite_user_to_group", .{
+            .body = body,
+            .headers = &.{header},
+        });
+        defer resp.deinit(kit_arena.allocator());
+        try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"errCode\":10005") != null);
+    }
+    try std.testing.expect(group_mod.getMember(gid, invited) == null);
+
+    var member_list = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/get_group_member_list", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\"}}", .{gid}),
+        .headers = &.{.{ "token", tok_outsider.token }},
+    });
+    defer member_list.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, member_list.body, "\"errCode\":10005") != null);
+
+    var batch = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/get_incremental_group_members_batch", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"reqList\":[{{\"groupID\":\"{s}\",\"version\":0,\"versionID\":\"\"}}]}}", .{ owner, gid }),
+        .headers = &.{.{ "token", tok_owner.token }},
+    });
+    defer batch.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, batch.body, "\"respList\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, batch.body, "\"versionID\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, batch.body, "\"group\"") != null);
+
+    var dismiss = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/dismiss_group", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\"}}", .{gid}),
+        .headers = &.{.{ "token", tok_outsider.token }},
+    });
+    defer dismiss.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, dismiss.body, "\"errCode\":10005") != null);
+    try std.testing.expect(group_mod.getGroup(gid) != null);
+
+    var owner_dismiss = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/dismiss_group", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\"}}", .{gid}),
+        .headers = &.{.{ "token", tok_owner.token }},
+    });
+    defer owner_dismiss.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, owner_dismiss.body, "\"errCode\":0") != null);
+}
+
+test "incremental sync: version log reports friend insert and delete" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const friend_mod = @import("modules/friend.zig");
+    const a = try ctx.register("inc_a");
+    const b = try ctx.register("inc_b");
+    const c = try ctx.register("inc_c");
+    try ctx.makeFriends(a, b);
+    const tok = try auth_mod.loginWithPassword(a, "test1234", 1);
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const header: zmodu.http.Testkit.HeaderPair = .{ "token", tok.token };
+
+    var first = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/friend/get_incremental_friends", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"version\":0,\"versionID\":\"\"}}", .{a}),
+        .headers = &.{header},
+    });
+    defer first.deinit(kit_arena.allocator());
+    const first_parsed = try std.json.parseFromSlice(std.json.Value, ctx.arena_ptr.allocator(), first.body, .{});
+    defer first_parsed.deinit();
+    const first_data = first_parsed.value.object.get("data").?.object;
+    try std.testing.expect(first_data.get("full").?.bool);
+    const v1: u64 = @intCast(first_data.get("version").?.integer);
+    const vid = first_data.get("versionID").?.string;
+
+    try ctx.makeFriends(a, c);
+    const body2 = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"version\":{d},\"versionID\":\"{s}\"}}", .{ a, v1, vid });
+    var second = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/friend/get_incremental_friends", .{
+        .body = body2,
+        .headers = &.{header},
+    });
+    defer second.deinit(kit_arena.allocator());
+    const second_parsed = try std.json.parseFromSlice(std.json.Value, ctx.arena_ptr.allocator(), second.body, .{});
+    defer second_parsed.deinit();
+    const second_data = second_parsed.value.object.get("data").?.object;
+    try std.testing.expect(!second_data.get("full").?.bool);
+    try std.testing.expect(std.mem.indexOf(u8, second.body, "\"friendUserID\":\"") != null);
+    const v2: u64 = @intCast(second_data.get("version").?.integer);
+
+    _ = try friend_mod.deleteFriend(a, b);
+    const body3 = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"version\":{d},\"versionID\":\"{s}\"}}", .{ a, v2, vid });
+    var third = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/friend/get_incremental_friends", .{
+        .body = body3,
+        .headers = &.{header},
+    });
+    defer third.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, third.body, "\"full\":false") != null);
+    try std.testing.expect(std.mem.indexOf(u8, third.body, "\"delete\":[\"") != null);
+}
+
+test "incremental sync: group marker and version-log retention" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const group_mod = @import("modules/group.zig");
+    const sync_delta = @import("modules/gateway/sync_delta.zig");
+    const crontask_pers = @import("modules/crontask/persistence.zig");
+    const db_mod = @import("modules/db_postgres.zig");
+    const owner = try ctx.register("gmark_owner");
+    const member = try ctx.register("gmark_member");
+    const gid = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "gmark_{d}", .{ctx.suffix});
+    _ = try group_mod.createGroup(.{
+        .group_id = gid,
+        .group_name = "marker",
+        .creator_user_id = owner,
+        .member_user_ids = &.{member},
+    });
+
+    const base = try sync_delta.get("group_member", gid, 0, "");
+    try std.testing.expect(base.full);
+    _ = try group_mod.setGroupInfo(gid, "marker renamed", null, null, null);
+    const marked = try sync_delta.get("group_member", gid, base.version, base.version_id);
+    try std.testing.expect(!marked.full);
+    try std.testing.expect(marked.group_changed);
+    try std.testing.expectEqual(@as(usize, 0), marked.changes.len);
+
+    _ = try db_mod.getClient().execParams("UPDATE sync_changes SET changed_at = NOW() - INTERVAL '30 days' WHERE scope = 'group_member' AND owner_key = $1", &.{.{ .string = gid }});
+    var cp = crontask_pers.CrontaskPersistence.init(db_mod.getClient());
+    const removed = try cp.cleanupSyncChanges(7);
+    try std.testing.expect(removed > 0);
+    const expired = try sync_delta.get("group_member", gid, base.version, base.version_id);
+    try std.testing.expect(expired.full);
 }
 
 // ============================================================
@@ -1201,6 +1794,16 @@ test "camelCase contract: user/friend/black/message/conversation JSON" {
     try std.testing.expect(std.mem.indexOf(u8, f.body, "\"friendUser\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, f.body, "\"isPinned\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, f.body, "\"total\"") != null);
+
+    // Incremental sync exposes the upstream version/versionID envelope.
+    var inc = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/friend/get_incremental_friends", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"version\":0,\"versionID\":\"\"}}", .{a}),
+        .headers = &.{token_header},
+    });
+    defer inc.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, inc.body, "\"versionID\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, inc.body, "\"full\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, inc.body, "\"insert\"") != null);
 
     // /msg/send_msg — Go SendMsgResp contract (serverMsgID/clientMsgID/sendTime/modify)
     // NOTE: must run while A and B are still friends (before addBlack below).
@@ -1308,6 +1911,11 @@ test "push: offline recipient decision (online/offline/DND)" {
     _ = try conversation_mod.updateConversation(b, conv_id, .{ .recv_msg_opt = 0 });
     recips = try push_svc.getOfflineRecipients(try mkPayload(ctx.arena_ptr.allocator(), a, b, conv_id), ctx.arena_ptr.allocator());
     try std.testing.expectEqual(@as(usize, 1), recips.len);
+
+    // isOfflinePush=false must suppress the offline notification.
+    const no_offline = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"sender_id\":\"{s}\",\"receiver_id\":\"{s}\",\"group_id\":\"\",\"conversation_id\":\"{s}\",\"session_type\":1,\"is_offline_push\":false}}", .{ a, b, conv_id });
+    recips = try push_svc.getOfflineRecipients(no_offline, ctx.arena_ptr.allocator());
+    try std.testing.expectEqual(@as(usize, 0), recips.len);
 }
 
 // ============================================================
@@ -1514,13 +2122,13 @@ test "group: member list respects look_member_info" {
         }
     }.header;
 
-    // Non-member → 403
+    // Non-member is rejected before visibility policy is evaluated.
     var denied = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/get_group_member_list", .{
         .body = body,
         .headers = &.{mk(outsider_tok.token)},
     });
     defer denied.deinit(kit_arena.allocator());
-    try std.testing.expect(std.mem.indexOf(u8, denied.body, "\"errCode\":403") != null);
+    try std.testing.expect(std.mem.indexOf(u8, denied.body, "\"errCode\":10005") != null);
 
     // Member → 200 with the roster
     var allowed = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/get_group_member_list", .{
@@ -1677,11 +2285,33 @@ test "config: reload is safe" {
     defer ctx.deinit();
 
     const config_mod = @import("modules/config.zig");
+    const auth_mod = @import("modules/auth.zig");
+    const third_mod = @import("modules/third.zig");
+    const db_mod = @import("modules/db_postgres.zig");
+    const auth = auth_mod.getAuth();
+    const secret_before = auth.secret;
+    const cfg_before = config_mod.getConfig();
+    const third_cfg = third_mod.ObjectStorageConfig{
+        .endpoint = cfg_before.object_storage.endpoint,
+        .access_key = cfg_before.object_storage.access_key,
+        .secret_key = cfg_before.object_storage.secret_key,
+        .bucket = cfg_before.object_storage.bucket,
+        .region = cfg_before.object_storage.region,
+        .use_ssl = cfg_before.object_storage.use_ssl,
+    };
+    try third_mod.initStorage(third_cfg, db_mod.getClient(), allocator);
+    const endpoint_before = third_mod.getConfig().endpoint;
     // Reload reads the same file — must not crash or leak.
     config_mod.reload();
     const cfg = config_mod.getConfig();
     try std.testing.expect(cfg.database.name.len > 0);
     try std.testing.expect(cfg.webhook.allowed_types.len == 0);
+    // AuthService and ThirdService own their strings; reload must not leave
+    // either service pointing at freed config allocations.
+    try std.testing.expectEqualStrings(cfg.jwt.secret, secret_before);
+    try std.testing.expect(auth.secret.ptr != cfg.jwt.secret.ptr);
+    try std.testing.expectEqualStrings(cfg.object_storage.endpoint, endpoint_before);
+    try std.testing.expect(endpoint_before.ptr != cfg.object_storage.endpoint.ptr);
 }
 
 // ============================================================
@@ -1794,7 +2424,7 @@ test "handler contract: statistics/office/rtc/organization/third" {
         .region = cfg.object_storage.region,
         .use_ssl = cfg.object_storage.use_ssl,
     };
-    @import("modules/third.zig").initStorage(third_cfg, db_client, allocator);
+    try @import("modules/third.zig").initStorage(third_cfg, db_client, allocator);
     const fcm_body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"fcmToken\":\"fcm-xc-1\",\"platformID\":2}}", .{a});
     var fcm = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/third/fcm_update_token", .{
         .body = fcm_body,
@@ -1926,7 +2556,7 @@ test "zent: conversation upsert monotonic + read/update/delete" {
 
     // 1) upsert inserts with the given seq + latest message
     const t1 = core_mod.unixNowSeconds();
-    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v1", t1, other, 1, 5, 0);
+    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v1", t1, other, 1, 5, 0, 0);
     var got = (try conversation_mod.getConversation(owner, conv_id)).?;
     try std.testing.expectEqual(@as(i64, 5), got.max_seq);
     try std.testing.expectEqualStrings("msg v1", got.latest_msg);
@@ -1935,18 +2565,18 @@ test "zent: conversation upsert monotonic + read/update/delete" {
 
     // 2) monotonic upsert: lower seq must not regress max_seq, but the
     //    latest-message fields advance (GREATEST upsert expressions)
-    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v2", t1 + 5, other, 1, 3, 0);
+    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v2", t1 + 5, other, 1, 3, 0, 0);
     got = (try conversation_mod.getConversation(owner, conv_id)).?;
     try std.testing.expectEqual(@as(i64, 5), got.max_seq);
     try std.testing.expectEqualStrings("msg v2", got.latest_msg);
     try std.testing.expect(got.update_time >= got.create_time);
 
     // 3) group_at_type monotonicity: 3 then 2 → stays 3
-    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v3", t1 + 6, other, 1, 6, 3);
+    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v3", t1 + 6, other, 1, 6, 3, 0);
     got = (try conversation_mod.getConversation(owner, conv_id)).?;
     try std.testing.expectEqual(@as(i64, 6), got.max_seq);
     try std.testing.expectEqual(@as(i16, 3), got.group_at_type);
-    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v4", t1 + 7, other, 1, 7, 2);
+    try pers.upsertWithLatest(db_mod.getClient(), owner, conv_id, 1, other, "", "msg v4", t1 + 7, other, 1, 7, 2, 0);
     got = (try conversation_mod.getConversation(owner, conv_id)).?;
     try std.testing.expectEqual(@as(i16, 3), got.group_at_type);
 
@@ -2217,13 +2847,30 @@ test "admin: allow_register toggle + user blocks + secret gate" {
     try std.testing.expect(!admin_mod.isBlocked(banned));
     // login works again (validates the block check is the only gate)
     _ = try auth_mod.loginWithPassword(banned, "test1234", 1);
-    _ = secret;
+
+    // Weak secret must never mint an admin token. With a strong secret, a
+    // regular user still cannot receive an admin token.
+    if (config_mod.isWeakJwtSecret(secret)) {
+        try std.testing.expectError(error.InvalidSecret, auth_mod.getAuth().getAdminToken(secret, banned));
+    } else {
+        try std.testing.expectError(error.AdminUserRequired, auth_mod.getAuth().getAdminToken(secret, banned));
+    }
 }
 
 // ============================================================
 // Phase 90: BeforeSendMsg webhook callback — response contract
 // parser (allow / reject / modify) + send-path integration
 // ============================================================
+test "webhook: generic After callback matrix names" {
+    const wh = @import("modules/third/webhook.zig");
+    const single = wh.afterEventName(.{ .type = .message_sent, .source_module = "test", .target_module = null, .payload = "{\"session_type\":1}", .timestamp = 0 });
+    const group = wh.afterEventName(.{ .type = .message_sent, .source_module = "test", .target_module = null, .payload = "{\"session_type\":2}", .timestamp = 0 });
+    try std.testing.expectEqualStrings("after_send_single_msg", single);
+    try std.testing.expectEqualStrings("after_send_group_msg", group);
+    try std.testing.expectEqualStrings("after_add_friend", wh.afterEventName(.{ .type = .friend_accepted, .source_module = "test", .target_module = null, .payload = "{}", .timestamp = 0 }));
+    try std.testing.expectEqualStrings("after_dismiss_group", wh.afterEventName(.{ .type = .group_deleted, .source_module = "test", .target_module = null, .payload = "{}", .timestamp = 0 }));
+}
+
 test "webhook: parseWebhookResponse contract" {
     const allocator = std.testing.allocator;
     const service_mod = @import("modules/message/service.zig");
@@ -2248,4 +2895,52 @@ test "webhook: parseWebhookResponse contract" {
 
     // malformed body → InvalidJson (caller treats as allow)
     try std.testing.expectError(error.InvalidJson, service_mod.parseWebhookResponse(allocator, "not json"));
+}
+
+test "config: ${ENV} expansion is strict for required variables" {
+    const allocator = std.testing.allocator;
+    const config_service = @import("modules/config/service.zig");
+
+    var env = std.process.Environ.Map.init(allocator);
+    defer env.deinit();
+    try env.put("ZIM_TEST_DB_PASS", "s3cret");
+
+    const expanded = try config_service.expandEnv(
+        allocator,
+        "password: ${ZIM_TEST_DB_PASS}\noptional: ${?ZIM_TEST_MISSING}\n",
+        &env,
+    );
+    defer allocator.free(expanded);
+    try std.testing.expectEqualStrings("password: s3cret\noptional: \n", expanded);
+
+    // A required variable that is unset must fail startup instead of silently
+    // shipping a default secret.
+    try std.testing.expectError(
+        error.MissingEnvironmentVariable,
+        config_service.expandEnv(allocator, "password: ${ZIM_TEST_MISSING}\n", &env),
+    );
+}
+
+test "crontask: instance lease is exclusive and recoverable" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const db_mod = @import("modules/db_postgres.zig");
+    const crontask_pers = @import("modules/crontask/persistence.zig");
+    var pers = crontask_pers.CrontaskPersistence.init(db_mod.getClient());
+    const name = "test-instance-lease";
+
+    try std.testing.expect(pers.acquireLease(name, "owner-a"));
+    // A live lease cannot be stolen.
+    try std.testing.expect(!pers.acquireLease(name, "owner-b"));
+
+    // A crashed owner stops renewing; after expiry another instance takes over.
+    _ = try db_mod.getClient().execParams(
+        "UPDATE zim_leases SET expires_at = NOW() - INTERVAL '1 minute' WHERE name = $1",
+        &.{.{ .string = name }},
+    );
+    try std.testing.expect(pers.acquireLease(name, "owner-b"));
+
+    _ = try db_mod.getClient().execParams("DELETE FROM zim_leases WHERE name = $1", &.{.{ .string = name }});
 }

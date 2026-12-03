@@ -60,7 +60,8 @@ class _ChatQuoteContentView extends StatelessWidget {
       } else if (message.isAtTextType) {
         content = message.atTextElem?.text;
         message.atTextElem?.atUsersInfo?.forEach((element) {
-          content = content?.replaceFirst(element.atUserID ?? "", element.groupNickname ?? "");
+          content = content?.replaceFirst(
+              element.atUserID ?? "", element.groupNickname ?? "");
         });
       } else if (message.isPictureType) {
         final picture = message.pictureElem;

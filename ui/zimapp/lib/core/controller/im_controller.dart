@@ -34,7 +34,7 @@ class IMController extends GetxController with IMCallback {
     WidgetsBinding.instance.addPostFrameCallback((_) => initOpenIM());
   }
 
-  void initOpenIM({bool resetStatus = false}) async {
+  Future<void> initOpenIM({bool resetStatus = false}) async {
     if (resetStatus) {
       _isInitializing = false;
       _isInitialized = false;
@@ -73,7 +73,8 @@ class IMController extends GetxController with IMCallback {
       );
       // Set listener
       OpenIM.iMManager
-        ..setUploadLogsListener(OnUploadLogsListener(onUploadProgress: uploadLogsProgress))
+        ..setUploadLogsListener(
+            OnUploadLogsListener(onUploadProgress: uploadLogsProgress))
         //
         ..userManager.setUserListener(OnUserListener(
             onSelfInfoUpdated: (u) {
@@ -128,7 +129,8 @@ class IMController extends GetxController with IMCallback {
             onTotalUnreadMessageCountChanged: totalUnreadMsgCountChanged,
             onInputStatusChanged: inputStateChanged,
             onSyncServerFailed: (reInstall) {
-              imSdkStatus(IMSdkStatus.syncFailed, reInstall: reInstall ?? false);
+              imSdkStatus(IMSdkStatus.syncFailed,
+                  reInstall: reInstall ?? false);
             },
             onSyncServerFinish: (reInstall) {
               imSdkStatus(IMSdkStatus.syncEnded, reInstall: reInstall ?? false);

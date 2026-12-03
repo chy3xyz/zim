@@ -34,7 +34,8 @@ class FriendRequestsPage extends StatelessWidget {
                 extentRatio: .3,
                 children: [
                   CustomSlidableAction(
-                    onPressed: (_) => logic.deleteFriendApplication(logic.applicationList[index]),
+                    onPressed: (_) => logic
+                        .deleteFriendApplication(logic.applicationList[index]),
                     backgroundColor: Styles.c_FF381F,
                     child: StrRes.delete.toText..style = Styles.ts_FFFFFF_16sp,
                   ),
@@ -73,7 +74,8 @@ class FriendRequestsPage extends StatelessWidget {
             text: name,
             onTap: () {
               if (info.isAgreed) {
-                logic.toChat(isISendRequest ? info.toUserID! : info.fromUserID!);
+                logic
+                    .toChat(isISendRequest ? info.toUserID! : info.fromUserID!);
               }
             },
           ),
@@ -110,8 +112,10 @@ class FriendRequestsPage extends StatelessWidget {
             ),
           if (info.isWaitingHandle && isISendRequest)
             StrRes.waitingForVerification.toText..style = Styles.ts_8E9AB0_14sp,
-          if (info.isRejected) StrRes.rejected.toText..style = Styles.ts_8E9AB0_14sp,
-          if (info.isAgreed) StrRes.approved.toText..style = Styles.ts_8E9AB0_14sp,
+          if (info.isRejected)
+            StrRes.rejected.toText..style = Styles.ts_8E9AB0_14sp,
+          if (info.isAgreed)
+            StrRes.approved.toText..style = Styles.ts_8E9AB0_14sp,
         ],
       ),
     );

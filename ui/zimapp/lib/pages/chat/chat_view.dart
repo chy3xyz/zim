@@ -66,6 +66,9 @@ class ChatPage extends StatelessWidget {
           logic.multiSelMsg(message, checked);
         },
         onTapCopyMenu: () => logic.copy(message),
+        onTapEditMessageMenu: logic.showEditMenu(message)
+            ? () => logic.editMessage(message)
+            : null,
         onTapDelMenu: () => logic.deleteMsg(message),
         onTapForwardMenu: () => logic.forward(message),
         onTapReplyMenu: () => logic.setQuoteMsg(message),
@@ -121,13 +124,23 @@ class ChatPage extends StatelessWidget {
         onTapUserProfile: handleUserProfileTap,
       );
 
-  void handleUserProfileTap(({String userID, String name, String? faceURL, String? groupID}) userProfile) {
-    final userInfo = UserInfo(userID: userProfile.userID, nickname: userProfile.name, faceURL: userProfile.faceURL);
+  void handleUserProfileTap(
+      ({
+        String userID,
+        String name,
+        String? faceURL,
+        String? groupID
+      }) userProfile) {
+    final userInfo = UserInfo(
+        userID: userProfile.userID,
+        nickname: userProfile.name,
+        faceURL: userProfile.faceURL);
     logic.viewUserInfo(userInfo);
   }
 
   Widget? _buildMediaItem(BuildContext context, Message message) {
-    if (message.contentType != MessageType.picture && message.contentType != MessageType.video) {
+    if (message.contentType != MessageType.picture &&
+        message.contentType != MessageType.video) {
       return null;
     }
     Logger.print('message clientMsgID: ${message.clientMsgID}');
@@ -136,13 +149,15 @@ class ChatPage extends StatelessWidget {
         try {
           logic.stopVoice();
           final mediaMessages = await logic.searchMediaMessage();
-          final temp = mediaMessages.firstWhereOrNull((e) => e.clientMsgID == message.clientMsgID);
+          final temp = mediaMessages
+              .firstWhereOrNull((e) => e.clientMsgID == message.clientMsgID);
 
           if (temp == null) {
             mediaMessages.add(message);
           }
 
-          final cellIndex = mediaMessages.indexWhere((e) => e.clientMsgID == message.clientMsgID);
+          final cellIndex = mediaMessages
+              .indexWhere((e) => e.clientMsgID == message.clientMsgID);
 
           if (cellIndex == -1 || !context.mounted) {
             return;
@@ -154,7 +169,8 @@ class ChatPage extends StatelessWidget {
               mediaMessages: mediaMessages,
               onAutoPlay: (index) {
                 final msg = mediaMessages[index];
-                return msg.clientMsgID == message.clientMsgID && !logic.playOnce;
+                return msg.clientMsgID == message.clientMsgID &&
+                    !logic.playOnce;
               },
               onPageChanged: (index) {
                 logic.playOnce = true;
@@ -173,7 +189,8 @@ class ChatPage extends StatelessWidget {
       child: Hero(
         tag: message.clientMsgID!,
         child: _buildMediaContent(message),
-        placeholderBuilder: (BuildContext context, Size heroSize, Widget child) => child,
+        placeholderBuilder:
+            (BuildContext context, Size heroSize, Widget child) => child,
       ),
     );
   }
@@ -206,7 +223,8 @@ class ChatPage extends StatelessWidget {
         final content = data['content'];
         final view = ChatCallItemView(type: type, content: content);
         return CustomTypeInfo(view);
-      } else if (viewType == CustomMessageType.deletedByFriend || viewType == CustomMessageType.blockedByFriend) {
+      } else if (viewType == CustomMessageType.deletedByFriend ||
+          viewType == CustomMessageType.blockedByFriend) {
         final view = ChatFriendRelationshipAbnormalHintView(
           name: logic.nickname.value,
           onTap: logic.sendFriendVerification,
@@ -277,7 +295,8 @@ class ChatPage extends StatelessWidget {
           messages: [],
           onRemove: logic.isAdminOrOwner ? (msg) {} : null,
           onTap: (msg) {
-            if (msg.contentType == MessageType.groupInfoSetAnnouncementNotification) {
+            if (msg.contentType ==
+                MessageType.groupInfoSetAnnouncementNotification) {
               logic.previewGroupAnnouncement();
             }
           },
@@ -432,7 +451,10 @@ class ChatPage extends StatelessWidget {
       padding: const EdgeInsets.only(left: 10, right: 10, top: 15, bottom: 15),
       shrinkWrap: logic.chatObserver.isShrinkWrap,
       reverse: true,
-      cacheExtent: logic.cacheExtentWhenLocateQuoteMsg,
+      // Message rows own no disposable widget state; keeping them alive while
+      // off-screen only grows the element/render tree for long histories.
+      addAutomaticKeepAlives: false,
+      cacheExtent: logic.cacheExtentWhenLocateQuoteMsg ?? 800,
       controller: logic.scrollController,
       itemBuilder: ((context, index) {
         return _buildItemView(context, messageList[index]);

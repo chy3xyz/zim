@@ -11,7 +11,7 @@ class ChatPicturePreview extends StatelessWidget {
     this.heroTag,
     this.onTap,
     this.onLongPress,
-  })  : controller = images.length > 1
+  }) : controller = images.length > 1
             ? ExtendedPageController(initialPage: currentIndex, pageSpacing: 50)
             : null;
   final int currentIndex;

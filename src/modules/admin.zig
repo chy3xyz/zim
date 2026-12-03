@@ -12,22 +12,29 @@ pub const info = zmodu.api.Module{
 };
 
 pub fn init() !void {
-    ensureAdminSeed() catch |err| {
-        std.log.warn("[Admin] admin account seed failed: {s}", .{@errorName(err)});
-    };
+    // Seeding needs the zent pool, which is initialized after app.start().
+    // main.zig calls ensureAdminSeed() explicitly at that point.
     std.log.info("AdminModule initialized", .{});
 }
 
 /// Seed/promote the built-in admin account (user_id `admin`, password =
 /// [jwt] secret — the operator already holds it, and rotating the secret
 /// rotates the admin password on next restart).
-fn ensureAdminSeed() !void {
+///
+/// Refuses to create a known-credential administrator when the deployment
+/// still uses a weak/default JWT secret.
+pub fn ensureAdminSeed() !void {
     const cfg = config_mod.getConfig();
     if (cfg.jwt.secret.len == 0) return;
+    if (config_mod.isWeakJwtSecret(cfg.jwt.secret)) {
+        core.logWarn("[Admin] weak JWT secret — admin account seeding disabled", .{});
+        return;
+    }
     var enc = zmodu.security.PasswordEncoder.init(core.getGlobalAllocator(), core.getIo());
     const hash = enc.encode(cfg.jwt.secret) catch return;
     defer core.getGlobalAllocator().free(hash);
     try persistence.ensureAdminUser("admin", hash);
+    core.logInfo("[Admin] admin account seeded/updated", .{});
 }
 
 pub fn deinit() void {

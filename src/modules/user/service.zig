@@ -2,6 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
 const event_bus_mod = @import("../../modules/event_bus.zig");
+const webhook = @import("../third/webhook.zig");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
 
@@ -16,6 +17,14 @@ pub const UserService = struct {
     // ── CRUD ──────────────────────────────────────────────────────
 
     pub fn create(self: *UserService, input: model.UserCreateInput) !model.User {
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .userID = input.user_id orelse "",
+            .nickname = input.nickname,
+            .phoneNumber = input.telephone,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_user_register", wh_payload);
+
         var password_hash: []const u8 = "";
         if (input.password) |pwd| {
             // zmodu.security.PasswordEncoder — PBKDF2-HMAC-SHA256, 100k iterations
@@ -41,6 +50,10 @@ pub const UserService = struct {
     }
 
     pub fn update(self: *UserService, user_id: []const u8, input: model.UserUpdateInput) !?model.User {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"userID\":\"{s}\"}}", .{user_id});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_update_user_info", wh_payload);
+
         const result = try self.pers.update(user_id, input);
         if (result != null) {
             const eb = event_bus_mod.getEventBus();

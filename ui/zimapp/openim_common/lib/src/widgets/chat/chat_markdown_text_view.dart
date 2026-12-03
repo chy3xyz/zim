@@ -20,7 +20,8 @@ class ChatMarkdownTextView extends StatefulWidget {
   ChatMarkdownTextViewState createState() => ChatMarkdownTextViewState();
 }
 
-class ChatMarkdownTextViewState extends State<ChatMarkdownTextView> with AutomaticKeepAliveClientMixin {
+class ChatMarkdownTextViewState extends State<ChatMarkdownTextView>
+    with AutomaticKeepAliveClientMixin {
   late Future<String> _dataFuture;
   String? _lastText;
   String? _cachedText; // Cache the last text content
@@ -73,7 +74,8 @@ class ChatMarkdownTextViewState extends State<ChatMarkdownTextView> with Automat
           return _buildMarkdownBody(snapshot.data ?? '');
         }
 
-        if (snapshot.connectionState == ConnectionState.waiting && snapshot.hasData) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            snapshot.hasData) {
           return _buildMarkdownBody(snapshot.data ?? '');
         }
         // If no cache exists and the Future is not complete, display the loading indicator

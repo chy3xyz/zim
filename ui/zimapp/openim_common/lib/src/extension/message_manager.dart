@@ -91,7 +91,8 @@ extension MessageManagerExt on MessageManager {
           description: '');
 
   /// 失败提示消息
-  Future<Message> createFailedHintMessage({required int type}) => createCustomMessage(
+  Future<Message> createFailedHintMessage({required int type}) =>
+      createCustomMessage(
         data: json.encode({
           "customType": type,
           "data": {},
@@ -115,7 +116,8 @@ extension MessageExt on Message {
 
   /// 群公告消息
   bool get isNoticeType {
-    final isGroupNtf = contentType! == MessageType.groupInfoSetAnnouncementNotification;
+    final isGroupNtf =
+        contentType! == MessageType.groupInfoSetAnnouncementNotification;
     if (isGroupNtf) {
       try {
         final map = json.decode(notificationElem!.detail!);
@@ -130,7 +132,8 @@ extension MessageExt on Message {
 
   /// 群公告内容
   String? get noticeContent {
-    final isGroupNtf = contentType! == MessageType.groupInfoSetAnnouncementNotification;
+    final isGroupNtf =
+        contentType! == MessageType.groupInfoSetAnnouncementNotification;
     if (isGroupNtf) {
       try {
         final map = json.decode(notificationElem!.detail!);
@@ -317,6 +320,7 @@ extension PublicUserInfoExt on PublicUserInfo {
 
 extension FriendInfoExt on FriendInfo {
   UserInfo get simpleUserInfo {
-    return UserInfo(userID: userID, nickname: nickname, faceURL: faceURL, remark: remark);
+    return UserInfo(
+        userID: userID, nickname: nickname, faceURL: faceURL, remark: remark);
   }
 }

@@ -165,7 +165,10 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
                                   color: CupertinoColors.systemGrey3,
                                   borderRadius: BorderRadius.circular(12.w),
                                 ),
-                                child: (unreadMsgCount > 99 ? '99+' : unreadMsgCount.toString()).toText
+                                child: (unreadMsgCount > 99
+                                        ? '99+'
+                                        : unreadMsgCount.toString())
+                                    .toText
                                   ..style = Styles.ts_0C1C33_12sp_medium,
                               ),
                             ],
@@ -291,7 +294,9 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
                 size: 24.w,
                 color: backIconColor ?? Styles.c_0C1C33,
               ),
-              if (null != leftTitle) leftTitle.toText..style = (leftTitleStyle ?? Styles.ts_0C1C33_17sp_semibold),
+              if (null != leftTitle)
+                leftTitle.toText
+                  ..style = (leftTitleStyle ?? Styles.ts_0C1C33_17sp_semibold),
             ],
           ),
         );

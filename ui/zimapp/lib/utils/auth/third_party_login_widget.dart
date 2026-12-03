@@ -128,14 +128,17 @@ class ThirdPartyLoginConfig {
 
     // Register GitHub service with custom config
     if (config.githubConfig != null) {
-      final githubService = GitHubOAuth2ClientService(config: config.githubConfig!);
+      final githubService =
+          GitHubOAuth2ClientService(config: config.githubConfig!);
       factory.registerCustomService(OAuthProvider.github, githubService);
     }
 
     // Register GitHub Secure service with custom config
     if (config.githubSecureConfig != null) {
-      final githubSecureService = secure_github.GitHubAuthService(config: config.githubSecureConfig!);
-      factory.registerCustomService(OAuthProvider.githubSecure, githubSecureService);
+      final githubSecureService =
+          secure_github.GitHubAuthService(config: config.githubSecureConfig!);
+      factory.registerCustomService(
+          OAuthProvider.githubSecure, githubSecureService);
     }
 
     // Register other custom services
@@ -145,7 +148,8 @@ class ThirdPartyLoginConfig {
         final serviceConfig = entry.value;
 
         // Create service with custom config using factory method
-        final service = factory.createServiceWithConfig(provider, serviceConfig);
+        final service =
+            factory.createServiceWithConfig(provider, serviceConfig);
         factory.registerCustomService(provider, service);
       }
     }
@@ -268,7 +272,8 @@ class ThirdPartyLoginConfig {
         serverTokenEndpoint: serverTokenEndpoint,
         customScheme: customScheme,
         scopes: scopes ?? const ['user:email', 'read:user'],
-        authorizationEndpoint: authorizationEndpoint ?? 'https://github.com/login/oauth/authorize',
+        authorizationEndpoint:
+            authorizationEndpoint ?? 'https://github.com/login/oauth/authorize',
         userInfoEndpoint: userInfoEndpoint ?? 'https://api.github.com/user',
         usePkce: usePkce,
       ),
@@ -397,7 +402,10 @@ class ThirdPartyLoginWidget extends StatefulWidget {
     this.showButtonText = false,
     this.buttonHeight,
     this.buttonWidth,
-    this.enabledProviders = const [OAuthProvider.google, OAuthProvider.githubSecure],
+    this.enabledProviders = const [
+      OAuthProvider.google,
+      OAuthProvider.githubSecure
+    ],
     this.config,
   });
 
@@ -428,20 +436,24 @@ class _ThirdPartyLoginWidgetState extends State<ThirdPartyLoginWidget> {
 
     // Register Google service with custom config
     if (widget.config!.googleConfig != null) {
-      final googleService = GoogleAuthService(config: widget.config!.googleConfig!);
+      final googleService =
+          GoogleAuthService(config: widget.config!.googleConfig!);
       factory.registerCustomService(OAuthProvider.google, googleService);
     }
 
     // Register GitHub service with custom config
     if (widget.config!.githubConfig != null) {
-      final githubService = GitHubOAuth2ClientService(config: widget.config!.githubConfig!);
+      final githubService =
+          GitHubOAuth2ClientService(config: widget.config!.githubConfig!);
       factory.registerCustomService(OAuthProvider.github, githubService);
     }
 
     // Register GitHub Secure service with custom config
     if (widget.config!.githubSecureConfig != null) {
-      final githubSecureService = secure_github.GitHubAuthService(config: widget.config!.githubSecureConfig!);
-      factory.registerCustomService(OAuthProvider.githubSecure, githubSecureService);
+      final githubSecureService = secure_github.GitHubAuthService(
+          config: widget.config!.githubSecureConfig!);
+      factory.registerCustomService(
+          OAuthProvider.githubSecure, githubSecureService);
     }
 
     // Register other custom services
@@ -539,7 +551,8 @@ class _ThirdPartyLoginWidgetState extends State<ThirdPartyLoginWidget> {
     String? iconPath,
     IconData? icon,
   }) {
-    assert(iconPath != null || icon != null, 'Either iconPath or icon must be provided');
+    assert(iconPath != null || icon != null,
+        'Either iconPath or icon must be provided');
 
     final isLoading = _loadingStates[provider] ?? false;
 
@@ -569,7 +582,8 @@ class _ThirdPartyLoginWidgetState extends State<ThirdPartyLoginWidget> {
                           width: 20.w,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(textColor ?? Colors.black),
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                                textColor ?? Colors.black),
                           ),
                         ),
                       )
@@ -647,10 +661,14 @@ class _ThirdPartyLoginWidgetState extends State<ThirdPartyLoginWidget> {
   @override
   Widget build(BuildContext context) {
     final buttons = [
-      if (widget.enabledProviders.contains(OAuthProvider.email)) _buildEmailButton(),
-      if (widget.enabledProviders.contains(OAuthProvider.google)) _buildGoogleButton(),
-      if (widget.enabledProviders.contains(OAuthProvider.github)) _buildGitHubButton(),
-      if (widget.enabledProviders.contains(OAuthProvider.githubSecure)) _buildGitHubSecureButton(),
+      if (widget.enabledProviders.contains(OAuthProvider.email))
+        _buildEmailButton(),
+      if (widget.enabledProviders.contains(OAuthProvider.google))
+        _buildGoogleButton(),
+      if (widget.enabledProviders.contains(OAuthProvider.github))
+        _buildGitHubButton(),
+      if (widget.enabledProviders.contains(OAuthProvider.githubSecure))
+        _buildGitHubSecureButton(),
     ];
 
     return Container(
@@ -740,14 +758,17 @@ class ThirdPartyLoginController extends GetxController {
 
     // Register GitHub service with custom config
     if (config.githubConfig != null) {
-      final githubService = GitHubOAuth2ClientService(config: config.githubConfig!);
+      final githubService =
+          GitHubOAuth2ClientService(config: config.githubConfig!);
       factory.registerCustomService(OAuthProvider.github, githubService);
     }
 
     // Register GitHub Secure service with custom config
     if (config.githubSecureConfig != null) {
-      final githubSecureService = secure_github.GitHubAuthService(config: config.githubSecureConfig!);
-      factory.registerCustomService(OAuthProvider.githubSecure, githubSecureService);
+      final githubSecureService =
+          secure_github.GitHubAuthService(config: config.githubSecureConfig!);
+      factory.registerCustomService(
+          OAuthProvider.githubSecure, githubSecureService);
     }
 
     // Register other custom services

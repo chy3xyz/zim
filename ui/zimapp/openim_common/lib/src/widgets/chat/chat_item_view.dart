@@ -9,7 +9,6 @@ import 'package:focus_detector_v2/focus_detector_v2.dart';
 import 'package:openim_common/openim_common.dart';
 import 'package:rxdart/rxdart.dart';
 
-
 double maxWidth = 247.w;
 double pictureWidth = 120.w;
 double videoWidth = 120.w;
@@ -208,7 +207,9 @@ class ChatItemView extends StatefulWidget {
   final Function(Message message)? onTapLocateQuoteMessage;
   final Function(bool checked)? onMultiSelChanged;
   final Function()? onClickItemView;
-  final ValueChanged<({String userID, String name, String? faceURL, String? groupID})> onTapUserProfile;
+  final ValueChanged<
+          ({String userID, String name, String? faceURL, String? groupID})>
+      onTapUserProfile;
 
   /// 阅后即焚回调
   final Function()? onDestroyMessage;
@@ -293,7 +294,8 @@ class _ChatItemViewState extends State<ChatItemView> {
     );
   }
 
-  Widget get _child => widget.itemViewBuilder?.call(context, _message) ?? _buildChildView();
+  Widget get _child =>
+      widget.itemViewBuilder?.call(context, _message) ?? _buildChildView();
 
   Widget _buildChildView() {
     Widget? child;
@@ -403,7 +405,8 @@ class _ChatItemViewState extends State<ChatItemView> {
         canReEdit: widget.canReEdit,
       );
     } else if (_message.isNotificationType) {
-      if (_message.contentType == MessageType.groupInfoSetAnnouncementNotification) {
+      if (_message.contentType ==
+          MessageType.groupInfoSetAnnouncementNotification) {
         final map = json.decode(_message.notificationElem!.detail!);
         final ntf = GroupNotification.fromJson(map);
         final noticeContent = ntf.group?.notification;
@@ -448,7 +451,9 @@ class _ChatItemViewState extends State<ChatItemView> {
       timelineStr: widget.timelineStr,
       timeStr: IMUtils.getChatTimeline(_message.sendTime!, 'HH:mm:ss'),
       hasRead: _message.isRead!,
-      isSending: _message.isVideoType ? false : _message.status == MessageStatus.sending,
+      isSending: _message.isVideoType
+          ? false
+          : _message.status == MessageStatus.sending,
       isSendFailed: _message.status == MessageStatus.failed,
       isMultiSelModel: widget.isMultiSelMode,
       isChecked: _isChecked,
@@ -491,11 +496,15 @@ class _ChatItemViewState extends State<ChatItemView> {
         : null;
   }
 
-  Widget? get _readStatusView => widget.enabledReadStatus && _isISend && _message.status == MessageStatus.succeeded
-      ? ChatReadTagView(message: _message, onTap: widget.onViewMessageReadStatus)
+  Widget? get _readStatusView => widget.enabledReadStatus &&
+          _isISend &&
+          _message.status == MessageStatus.succeeded
+      ? ChatReadTagView(
+          message: _message, onTap: widget.onViewMessageReadStatus)
       : null;
 
-  Widget? get _voiceReadStatusView => _message.isVoiceType && !IMUtils.isVoiceMessageClicked(_message.clientMsgID!)
+  Widget? get _voiceReadStatusView => _message.isVoiceType &&
+          !IMUtils.isVoiceMessageClicked(_message.clientMsgID!)
       ? const ChatVoiceReadStatusView()
       : null;
 
@@ -562,7 +571,9 @@ class _ChatItemViewState extends State<ChatItemView> {
           ),
         if (widget.onTapPinedMenu != null && widget.isPinedMenu != null)
           MenuInfo(
-            icon: widget.isPinedMenu!.call() ? ImageRes.menuUnpined : ImageRes.menuPined,
+            icon: widget.isPinedMenu!.call()
+                ? ImageRes.menuUnpined
+                : ImageRes.menuPined,
             text: widget.isPinedMenu!.call() ? StrRes.cancel : StrRes.top,
             enabled: true,
             onTap: widget.onTapPinedMenu,

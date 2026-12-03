@@ -35,12 +35,14 @@ class MinePage extends StatelessWidget {
               onTap: logic.viewMyInfo,
               isTopRadius: true,
             ),
-            // _buildItemView(
-            //myFavoriteMessages
-            //   icon: ImageRes.workingCircle,
-            //   label: StrRes.workingCircle,
-            //   onTap: logic.workMoments,
-            // ),
+            Obx(
+              () => _buildItemView(
+                icon: ImageRes.workingCircle,
+                label: StrRes.workingCircle,
+                count: logic.homeLogic.unreadMomentsCount.value,
+                onTap: logic.workMoments,
+              ),
+            ),
             _buildItemView(
               icon: ImageRes.accountSetup,
               label: StrRes.accountSetup,
@@ -128,6 +130,7 @@ class MinePage extends StatelessWidget {
   Widget _buildItemView({
     required String icon,
     required String label,
+    int count = 0,
     bool isTopRadius = false,
     bool isBottomRadius = false,
     Function()? onTap,
@@ -157,6 +160,10 @@ class MinePage extends StatelessWidget {
                   11.horizontalSpace,
                   label.toText..style = Styles.ts_0C1C33_17sp,
                   const Spacer(),
+                  if (count > 0) ...[
+                    UnreadCountView(count: count),
+                    6.horizontalSpace,
+                  ],
                   ImageRes.rightArrow.toImage
                     ..width = 24.w
                     ..height = 24.h,

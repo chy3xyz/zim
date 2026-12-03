@@ -189,6 +189,7 @@ pub fn handleProcessUserCommandAdd(ctx: *http.Context, _: *GatewayRoutes.State) 
     const req = ctx.bindJson(CmdReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     user_mod.addUserCommand(req.userID, req.commandID, req.commandValue) catch |err| {
         return sendFail(ctx, core.ErrorCode.process_user_command_add, @errorName(err));
     };
@@ -203,6 +204,7 @@ pub fn handleProcessUserCommandDelete(ctx: *http.Context, _: *GatewayRoutes.Stat
     const req = ctx.bindJson(CmdReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     user_mod.deleteUserCommand(req.userID, req.commandID) catch |err| {
         return sendFail(ctx, core.ErrorCode.process_user_command_delete, @errorName(err));
     };
@@ -217,6 +219,7 @@ pub fn handleProcessUserCommandGet(ctx: *http.Context, _: *GatewayRoutes.State) 
     const req = ctx.bindJson(CmdReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const cmd = user_mod.getUserCommand(req.userID, req.commandID, core.getAllocator()) catch |err| {
         return sendFail(ctx, core.ErrorCode.process_user_command_get, @errorName(err));
     };
@@ -231,6 +234,7 @@ pub fn handleProcessUserCommandGetAll(ctx: *http.Context, _: *GatewayRoutes.Stat
     const req = ctx.bindJson(CmdReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const cmds = user_mod.getAllUserCommands(req.userID, core.getAllocator()) catch |err| {
         return sendFail(ctx, core.ErrorCode.process_user_command_get_all, @errorName(err));
     };
@@ -251,6 +255,7 @@ pub fn handleProcessUserCommandUpdate(ctx: *http.Context, _: *GatewayRoutes.Stat
     const req = ctx.bindJson(CmdReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     user_mod.deleteUserCommand(req.userID, req.commandID) catch {};
     user_mod.addUserCommand(req.userID, req.commandID, req.commandValue) catch |err| {
         return sendFail(ctx, core.ErrorCode.process_user_command_update, @errorName(err));
@@ -285,6 +290,7 @@ pub fn handleSetGlobalRecvMsgOpt(ctx: *http.Context, _: *GatewayRoutes.State) an
     const req = ctx.bindJson(OptReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     _ = user_mod.updateUser(req.userID, .{ .global_recv_msg_opt = req.globalRecvMsgOpt }) catch |err| {
         return sendFail(ctx, core.ErrorCode.set_global_recv_msg_opt, @errorName(err));
     };
@@ -315,6 +321,7 @@ pub fn handleUnregisterUser(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     const req = ctx.bindJson(UnregisterReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     _ = user_mod.deleteUser(req.userID);
     return sendOk(ctx, null);
 }
@@ -334,6 +341,7 @@ pub fn handleUpdateUserInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     const req = ctx.bindJson(UpdateUserReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const user = user_mod.updateUser(req.userID, .{
         .nickname = req.nickname,
         .face_url = req.faceURL,
@@ -371,6 +379,7 @@ pub fn handleUpdateUserInfoEx(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const req = ctx.bindJson(UpdateUserExReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const user = user_mod.updateUser(req.userID, .{
         .nickname = req.nickname,
         .face_url = req.faceURL,
@@ -410,6 +419,7 @@ pub fn handleUserRegister(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const req = ctx.bindJson(UserRegisterReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    _ = try helpers.ensureAppManager(ctx);
     for (req.users) |u| {
         const user_id = u.userID orelse u.account orelse u.phoneNumber orelse u.email orelse return sendFail(ctx, 400, "Missing user identifier");
         _ = user_mod.createUser(.{

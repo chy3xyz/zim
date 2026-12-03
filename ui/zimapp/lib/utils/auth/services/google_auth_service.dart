@@ -21,10 +21,13 @@ class GoogleOAuthConfig extends OAuthServiceConfig {
   }) : super(
           providerName: 'google',
           scopes: scopes ?? const ['openid', 'profile', 'email'],
-          authorizationEndpoint: authorizationEndpoint ?? 'https://accounts.google.com/o/oauth2/v2/auth',
+          authorizationEndpoint: authorizationEndpoint ??
+              'https://accounts.google.com/o/oauth2/v2/auth',
           tokenEndpoint: tokenEndpoint ?? 'https://oauth2.googleapis.com/token',
-          userInfoEndpoint: userInfoEndpoint ?? 'https://www.googleapis.com/oauth2/v2/userinfo',
-          revocationEndpoint: revocationEndpoint ?? 'https://oauth2.googleapis.com/revoke',
+          userInfoEndpoint: userInfoEndpoint ??
+              'https://www.googleapis.com/oauth2/v2/userinfo',
+          revocationEndpoint:
+              revocationEndpoint ?? 'https://oauth2.googleapis.com/revoke',
           usePkce: usePkce ?? true,
           additionalParameters: additionalParameters ??
               const {
@@ -250,7 +253,8 @@ class GoogleAuthService implements OAuthService {
       final prefs = await SharedPreferences.getInstance();
       final accessToken = prefs.getString(_accessTokenKey);
 
-      if (accessToken == null || _config.revocationEndpoint == null) return false;
+      if (accessToken == null || _config.revocationEndpoint == null)
+        return false;
 
       final response = await http.post(
         Uri.parse('${_config.revocationEndpoint}?token=$accessToken'),
@@ -320,7 +324,8 @@ class GoogleAuthService implements OAuthService {
       final currentScopes = await getGrantedScopes();
       final allScopes = {...currentScopes, ...scopes}.toList();
 
-      final AuthorizationTokenResponse result = await _appAuth.authorizeAndExchangeCode(
+      final AuthorizationTokenResponse result =
+          await _appAuth.authorizeAndExchangeCode(
         AuthorizationTokenRequest(
           _config.clientId,
           _config.redirectUri,
@@ -382,7 +387,8 @@ class GoogleAuthService implements OAuthService {
   }
 
   /// Cache authentication result
-  Future<void> _cacheAuthResult(AuthorizationTokenResponse result, Map<String, dynamic>? userInfo) async {
+  Future<void> _cacheAuthResult(
+      AuthorizationTokenResponse result, Map<String, dynamic>? userInfo) async {
     final prefs = await SharedPreferences.getInstance();
 
     if (result.accessToken != null) {
@@ -398,7 +404,8 @@ class GoogleAuthService implements OAuthService {
     }
 
     if (result.accessTokenExpirationDateTime != null) {
-      await prefs.setString(_expiresAtKey, result.accessTokenExpirationDateTime!.toIso8601String());
+      await prefs.setString(_expiresAtKey,
+          result.accessTokenExpirationDateTime!.toIso8601String());
     }
 
     if (userInfo != null) {
@@ -410,7 +417,8 @@ class GoogleAuthService implements OAuthService {
   }
 
   /// Cache token response
-  Future<void> _cacheTokenResponse(TokenResponse result, Map<String, dynamic>? userInfo) async {
+  Future<void> _cacheTokenResponse(
+      TokenResponse result, Map<String, dynamic>? userInfo) async {
     final prefs = await SharedPreferences.getInstance();
 
     if (result.accessToken != null) {
@@ -426,7 +434,8 @@ class GoogleAuthService implements OAuthService {
     }
 
     if (result.accessTokenExpirationDateTime != null) {
-      await prefs.setString(_expiresAtKey, result.accessTokenExpirationDateTime!.toIso8601String());
+      await prefs.setString(_expiresAtKey,
+          result.accessTokenExpirationDateTime!.toIso8601String());
     }
 
     if (userInfo != null) {

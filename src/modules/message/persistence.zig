@@ -175,6 +175,49 @@ pub const MessagePersistence = struct {
         });
     }
 
+    /// Build a transient (isPersistent=false) message without touching the DB.
+    /// It can still be pushed to online clients, but has no seq/history.
+    pub fn makeTransient(self: *MessagePersistence, input: model.MessageSendInput) !model.Message {
+        const allocator = self.allocator;
+        const msg_id = try generateMsgID(allocator);
+        const server_msg_id = try generateMsgID(allocator);
+        const client_msg_id = if (input.client_msg_id) |id| try allocator.dupe(u8, id) else try generateMsgID(allocator);
+        const conversation_id = try model.getConversationID(input.send_id, input.recv_id, input.group_id, input.session_type, input.options.is_not_notification);
+        const options = try optionsToJson(allocator, input.options);
+        const now = getSendTime();
+        return model.Message{
+            .msg_id = msg_id,
+            .conversation_id = conversation_id,
+            .sender_id = try allocator.dupe(u8, input.send_id),
+            .receiver_id = try allocator.dupe(u8, input.recv_id),
+            .group_id = try allocator.dupe(u8, input.group_id),
+            .client_msg_id = client_msg_id,
+            .server_msg_id = server_msg_id,
+            .sender_platform_id = input.sender_platform_id,
+            .sender_nickname = try allocator.dupe(u8, input.sender_nickname),
+            .sender_face_url = try allocator.dupe(u8, input.sender_face_url),
+            .session_type = input.session_type,
+            .msg_from = input.msg_from,
+            .content_type = input.content_type,
+            .content = try allocator.dupe(u8, input.content),
+            .seq = 0,
+            .send_time = now,
+            .create_time = now,
+            .status = 0,
+            .is_read = false,
+            .options = options,
+            .offline_push = try allocator.dupe(u8, input.offline_push orelse "{}"),
+            .at_user_id_list = try allocator.dupe(u8, input.at_user_id_list orelse "[]"),
+            .attached_info = try allocator.dupe(u8, ""),
+            .ex = try allocator.dupe(u8, input.ex orelse ""),
+            .key_version = 0,
+            .is_revoke = false,
+            .revoke_content = try allocator.dupe(u8, ""),
+            .is_edit = false,
+            .edit_time = 0,
+        };
+    }
+
     pub fn send(self: *MessagePersistence, input: model.MessageSendInput) !model.Message {
         return self.sendOn(self.db, input);
     }
@@ -186,7 +229,8 @@ pub const MessagePersistence = struct {
     }
 
     pub fn sendOn(self: *MessagePersistence, exec: anytype, input: model.MessageSendInput) !model.Message {
-        const client_msg_id = try generateMsgID(self.allocator);
+        const client_msg_id = if (input.client_msg_id) |id| id else try generateMsgID(self.allocator);
+        defer if (input.client_msg_id == null) self.allocator.free(client_msg_id);
         const server_msg_id = try generateMsgID(self.allocator);
         const is_notification = input.options.is_not_notification;
         const conversation_id = try model.getConversationID(input.send_id, input.recv_id, input.group_id, input.session_type, is_notification);
@@ -295,9 +339,26 @@ pub const MessagePersistence = struct {
         return 1;
     }
 
+    /// Latest persisted message for a conversation, including messages excluded
+    /// from history (isHistory=false) — used by WS 1007 conversation previews.
+    pub fn getLatest(self: *MessagePersistence, conversation_id: []const u8) !?model.Message {
+        const sql = "SELECT msg_id, conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, EXTRACT(EPOCH FROM create_time)::bigint, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, COALESCE(EXTRACT(EPOCH FROM edit_time)::bigint, 0) FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1";
+        const params = &[_]db_mod.QueryParam{.{ .string = conversation_id }};
+        const result = try self.db.queryParams(sql, params);
+        defer {
+            for (result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(result.rows);
+        }
+        if (result.row_count == 0) return null;
+        return try self.parseMessageRow(result.rows[0]);
+    }
+
     pub fn getByConversation(self: *MessagePersistence, allocator: std.mem.Allocator, conversation_id: []const u8, offset: i64, limit: i64) ![]model.Message {
         _ = allocator;
-        const sql = "SELECT msg_id, conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, EXTRACT(EPOCH FROM create_time)::bigint, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, COALESCE(EXTRACT(EPOCH FROM edit_time)::bigint, 0) FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT $2 OFFSET $3";
+        const sql = "SELECT msg_id, conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, EXTRACT(EPOCH FROM create_time)::bigint, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, COALESCE(EXTRACT(EPOCH FROM edit_time)::bigint, 0) FROM messages WHERE conversation_id = $1 AND COALESCE((options->>'isHistory')::boolean, TRUE) = TRUE ORDER BY seq DESC LIMIT $2 OFFSET $3";
         const params = &[_]db_mod.QueryParam{
             .{ .string = conversation_id },
             .{ .bigint = limit },
@@ -398,14 +459,15 @@ pub const MessagePersistence = struct {
         const revoke_json = try std.fmt.allocPrint(self.allocator, "{{\"user_id\":\"{s}\",\"time\":0}}", .{self.escapeString(user_id)});
         defer self.allocator.free(revoke_json);
 
-        const sql = "UPDATE messages SET is_revoke = TRUE, revoke_content = $1 WHERE conversation_id = $2 AND seq = $3";
+        const sql = "UPDATE messages SET is_revoke = TRUE, revoke_content = $1 WHERE conversation_id = $2 AND seq = $3 AND sender_id = $4";
         const params = &[_]db_mod.QueryParam{
             .{ .string = revoke_json },
             .{ .string = conversation_id },
             .{ .bigint = seq },
+            .{ .string = user_id },
         };
-        _ = try self.db.execParams(sql, params);
-        return true;
+        const affected = try self.db.execParams(sql, params);
+        return affected > 0;
     }
 
     pub fn modifyMessage(self: *MessagePersistence, conversation_id: []const u8, seq: i64, user_id: []const u8, new_content: []const u8) !bool {
@@ -421,16 +483,31 @@ pub const MessagePersistence = struct {
     }
 
     pub fn delete(self: *MessagePersistence, conversation_id: []const u8, seqs: []const i64, user_id: []const u8) !usize {
-        _ = user_id;
         var deleted: usize = 0;
         for (seqs) |seq| {
-            const sql = "DELETE FROM messages WHERE conversation_id = $1 AND seq = $2";
+            const sql = "DELETE FROM messages WHERE conversation_id = $1 AND seq = $2 AND sender_id = $3";
             const params = &[_]db_mod.QueryParam{
                 .{ .string = conversation_id },
                 .{ .bigint = seq },
+                .{ .string = user_id },
             };
-            _ = try self.db.execParams(sql, params);
-            deleted += 1;
+            deleted += try self.db.execParams(sql, params);
+        }
+        return deleted;
+    }
+
+    /// Delete only the requested client message IDs, and only messages sent by
+    /// the caller. Never widen this into a conversation-level DELETE.
+    pub fn deletePhysicalByIds(self: *MessagePersistence, conversation_id: []const u8, msg_ids: []const []const u8, user_id: []const u8) !usize {
+        var deleted: usize = 0;
+        for (msg_ids) |msg_id| {
+            const sql = "DELETE FROM messages WHERE conversation_id = $1 AND client_msg_id = $2 AND sender_id = $3";
+            const params = &[_]db_mod.QueryParam{
+                .{ .string = conversation_id },
+                .{ .string = msg_id },
+                .{ .string = user_id },
+            };
+            deleted += try self.db.execParams(sql, params);
         }
         return deleted;
     }
@@ -484,9 +561,11 @@ pub const MessagePersistence = struct {
     }
 
     pub fn clearAll(self: *MessagePersistence, user_id: []const u8) !void {
-        _ = user_id;
-        const sql = "DELETE FROM messages";
-        _ = try self.db.exec(sql);
+        // A user may clear direct messages involving their account, but must
+        // never delete other users' or group-wide history from the shared table.
+        const sql = "DELETE FROM messages WHERE group_id = '' AND (sender_id = $1 OR receiver_id = $1)";
+        const params = &[_]db_mod.QueryParam{.{ .string = user_id }};
+        _ = try self.db.execParams(sql, params);
     }
 
     pub fn search(self: *MessagePersistence, allocator: std.mem.Allocator, conversation_id: []const u8, keyword: []const u8, limit: i64) ![]model.Message {

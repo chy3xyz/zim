@@ -5,6 +5,7 @@ const db_mod = @import("../db_postgres.zig");
 const event_bus_mod = @import("../event_bus.zig");
 const conversation_mod = @import("../conversation.zig");
 const config_mod = @import("../config.zig");
+const webhook = @import("../third/webhook.zig");
 const friend_mod = @import("../friend.zig");
 const group_mod = @import("../group.zig");
 const model = @import("model.zig");
@@ -101,7 +102,7 @@ fn validateMessage(input: model.MessageSendInput) !void {
             // Sender must not be muted
             const member = group_mod.getMember(input.group_id, input.send_id);
             if (member) |m| {
-                const now = core.unixNowMillis();
+                const now = core.unixNowSeconds();
                 if (m.mute_end_time > now) {
                     return error.SenderMuted;
                 }
@@ -149,20 +150,25 @@ pub const MessageService = struct {
         const msg = try self.sendInTx(modified_input);
 
         const eb = event_bus_mod.getEventBus();
-        const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"msg_id\":\"{s}\",\"conversation_id\":\"{s}\",\"sender_id\":\"{s}\",\"receiver_id\":\"{s}\",\"group_id\":\"{s}\",\"seq\":{d},\"content_type\":{d},\"session_type\":{d},\"content\":\"{s}\",\"server_msg_id\":\"{s}\",\"client_msg_id\":\"{s}\",\"send_time\":{d}}}", .{
-            msg.msg_id,
-            msg.conversation_id,
-            msg.sender_id,
-            msg.receiver_id,
-            msg.group_id,
-            msg.seq,
-            @backingInt(msg.content_type),
-            @backingInt(msg.session_type),
-            msg.content,
-            msg.server_msg_id,
-            msg.client_msg_id,
-            msg.send_time,
-        });
+        const payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .msg_id = msg.msg_id,
+            .conversation_id = msg.conversation_id,
+            .sender_id = msg.sender_id,
+            .receiver_id = msg.receiver_id,
+            .group_id = msg.group_id,
+            .seq = msg.seq,
+            .content_type = @backingInt(msg.content_type),
+            .session_type = @backingInt(msg.session_type),
+            .content = msg.content,
+            .server_msg_id = msg.server_msg_id,
+            .client_msg_id = msg.client_msg_id,
+            .send_time = msg.send_time,
+            .is_history = modified_input.options.is_history,
+            .is_persistent = modified_input.options.is_persistent,
+            .is_sender_sync = modified_input.options.is_sender_sync,
+            .is_offline_push = modified_input.options.is_offline_push,
+            .is_unread_count = modified_input.options.is_unread_count,
+        }, .{});
         defer core.getAllocator().free(payload);
         eb.emit(.message_sent, "message", payload);
 
@@ -172,6 +178,10 @@ pub const MessageService = struct {
     /// Insert the message and sync its conversations atomically: a failed sync
     /// rolls the message back (no orphan messages with a stale conversation).
     fn sendInTx(self: *MessageService, input: model.MessageSendInput) !model.Message {
+        // Transient messages are pushed to online clients but never stored and
+        // never advance conversation seq/unread.
+        if (!input.options.is_persistent) return self.pers.makeTransient(input);
+
         // @所有人 / @具体用户 detection (Go: "AtAllTag" marker + at_user_id_list)
         // — pure parsing, done before either transaction opens.
         const allocator = core.getAllocator();
@@ -210,7 +220,7 @@ pub const MessageService = struct {
             errdefer ztx.rollback() catch {};
             const adapter = zent_db.LegacyExecAdapter{ .drv = ztx.tx, .alloc = self.pers.allocator };
             const msg = try self.pers.sendOn(&adapter, input);
-            try syncConversationZent(&ztx, msg, at_all, at_users.items);
+            try syncConversationZent(&ztx, msg, at_all, at_users.items, input.options);
             try ztx.commit();
             return msg;
         }
@@ -220,7 +230,7 @@ pub const MessageService = struct {
         var tx = try self.pers.db.begin();
         errdefer tx.rollback();
         const msg = try self.pers.sendTx(&tx, input);
-        try syncConversationTx(&tx, msg, at_all, at_users.items);
+        try syncConversationTx(&tx, msg, at_all, at_users.items, input.options);
         try tx.commit();
         return msg;
     }
@@ -238,6 +248,10 @@ pub const MessageService = struct {
     }
 
     pub fn recallMessage(self: *MessageService, conversation_id: []const u8, seq: i64, user_id: []const u8) !bool {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"conversationID\":\"{s}\",\"seq\":{d},\"userID\":\"{s}\"}}", .{ conversation_id, seq, user_id });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_revoke_msg", wh_payload);
+
         const result = try self.pers.recall(conversation_id, seq, user_id);
         if (result) {
             const eb = event_bus_mod.getEventBus();
@@ -249,6 +263,15 @@ pub const MessageService = struct {
     }
 
     pub fn modifyMessage(self: *MessageService, conversation_id: []const u8, seq: i64, user_id: []const u8, new_content: []const u8) !bool {
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .conversationID = conversation_id,
+            .seq = seq,
+            .userID = user_id,
+            .content = new_content,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_modify_msg", wh_payload);
+
         const result = try self.pers.modifyMessage(conversation_id, seq, user_id, new_content);
         if (result) {
             const eb = event_bus_mod.getEventBus();
@@ -260,6 +283,14 @@ pub const MessageService = struct {
     }
 
     pub fn deleteMessages(self: *MessageService, conversation_id: []const u8, seqs: []const i64, user_id: []const u8) !usize {
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .conversationID = conversation_id,
+            .seqs = seqs,
+            .userID = user_id,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_delete_msg", wh_payload);
+
         const count = try self.pers.delete(conversation_id, seqs, user_id);
         if (count > 0) {
             const eb = event_bus_mod.getEventBus();
@@ -328,10 +359,8 @@ pub const MessageService = struct {
         return notif;
     }
 
-    pub fn deleteMsgPhysical(self: *MessageService, conversation_id: []const u8, msg_ids: []const []const u8) !usize {
-        _ = msg_ids;
-        try self.pers.clearConversation(conversation_id);
-        return 0;
+    pub fn deleteMsgPhysical(self: *MessageService, conversation_id: []const u8, msg_ids: []const []const u8, user_id: []const u8) !usize {
+        return self.pers.deletePhysicalByIds(conversation_id, msg_ids, user_id);
     }
 
     pub fn checkMsgSendSuccess(self: *MessageService, client_msg_id: []const u8) bool {
@@ -446,20 +475,20 @@ pub fn parseWebhookResponse(allocator: std.mem.Allocator, body: []const u8) !Web
     return .allow;
 }
 
-fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users: []const []const u8) !void {
+fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users: []const []const u8, options: model.MessageOptions) !void {
     const allocator = core.getAllocator();
 
-    const latest_msg_json = try std.fmt.allocPrint(allocator, "{{\"clientMsgID\":\"{s}\",\"serverMsgID\":\"{s}\",\"sendID\":\"{s}\",\"recvID\":\"{s}\",\"groupID\":\"{s}\",\"content\":\"{s}\",\"seq\":{d},\"sendTime\":{d},\"contentType\":{d}}}", .{
-        msg.client_msg_id,
-        msg.server_msg_id,
-        msg.sender_id,
-        msg.receiver_id,
-        msg.group_id,
-        msg.content,
-        msg.seq,
-        msg.send_time,
-        @backingInt(msg.content_type),
-    });
+    const latest_msg_json = try std.json.Stringify.valueAlloc(allocator, .{
+        .clientMsgID = msg.client_msg_id,
+        .serverMsgID = msg.server_msg_id,
+        .sendID = msg.sender_id,
+        .recvID = msg.receiver_id,
+        .groupID = msg.group_id,
+        .content = msg.content,
+        .seq = msg.seq,
+        .sendTime = msg.send_time,
+        .contentType = @backingInt(msg.content_type),
+    }, .{});
     defer allocator.free(latest_msg_json);
 
     const conv_pers = conversation_mod.getStorage();
@@ -471,7 +500,8 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
                 const other_id = if (std.mem.eql(u8, uid, msg.sender_id)) msg.receiver_id else msg.sender_id;
                 const conv_id = try model.getConversationID(msg.sender_id, msg.receiver_id, "", .single, false);
                 defer allocator.free(conv_id);
-                try conv_pers.upsertWithLatest(tx, uid, conv_id, 1, other_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0);
+                const read_seq: i64 = if (std.mem.eql(u8, uid, msg.sender_id) or !options.is_unread_count) msg.seq else 0;
+                try conv_pers.upsertWithLatest(tx, uid, conv_id, 1, other_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, read_seq);
             }
         },
         .group => {
@@ -509,6 +539,7 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
                     .latest_content_type = ct,
                     .max_seq = msg.seq,
                     .group_at_type = entry.value_ptr.*,
+                    .has_read_seq = if (std.mem.eql(u8, entry.key_ptr.*, msg.sender_id) or !options.is_unread_count) msg.seq else 0,
                 });
             }
             try conv_pers.upsertWithLatestBatch(tx, batch.items);
@@ -519,7 +550,7 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
             // preview (Go sends them via NotificationWithSessionType, clients
             // hide them). Skip the conversation upsert entirely.
             if (msg.content_type == .read_receipt) return;
-            try conv_pers.upsertWithLatest(tx, msg.receiver_id, msg.conversation_id, 3, msg.sender_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0);
+            try conv_pers.upsertWithLatest(tx, msg.receiver_id, msg.conversation_id, 3, msg.sender_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, if (options.is_unread_count) 0 else msg.seq);
         },
     }
 }
@@ -528,20 +559,20 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
 /// through the TxClient — single/notification upserts via the typed builders
 /// on the transaction connection (activates conversation's zent upsert
 /// branch), group fan-out via the batch zent variant on the tx driver.
-fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: bool, at_users: []const []const u8) !void {
+fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: bool, at_users: []const []const u8, options: model.MessageOptions) !void {
     const allocator = core.getAllocator();
 
-    const latest_msg_json = try std.fmt.allocPrint(allocator, "{{\"clientMsgID\":\"{s}\",\"serverMsgID\":\"{s}\",\"sendID\":\"{s}\",\"recvID\":\"{s}\",\"groupID\":\"{s}\",\"content\":\"{s}\",\"seq\":{d},\"sendTime\":{d},\"contentType\":{d}}}", .{
-        msg.client_msg_id,
-        msg.server_msg_id,
-        msg.sender_id,
-        msg.receiver_id,
-        msg.group_id,
-        msg.content,
-        msg.seq,
-        msg.send_time,
-        @backingInt(msg.content_type),
-    });
+    const latest_msg_json = try std.json.Stringify.valueAlloc(allocator, .{
+        .clientMsgID = msg.client_msg_id,
+        .serverMsgID = msg.server_msg_id,
+        .sendID = msg.sender_id,
+        .recvID = msg.receiver_id,
+        .groupID = msg.group_id,
+        .content = msg.content,
+        .seq = msg.seq,
+        .sendTime = msg.send_time,
+        .contentType = @backingInt(msg.content_type),
+    }, .{});
     defer allocator.free(latest_msg_json);
 
     const conv_pers = conversation_mod.getStorage();
@@ -553,7 +584,8 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
                 const other_id = if (std.mem.eql(u8, uid, msg.sender_id)) msg.receiver_id else msg.sender_id;
                 const conv_id = try model.getConversationID(msg.sender_id, msg.receiver_id, "", .single, false);
                 defer allocator.free(conv_id);
-                try conv_pers.upsertWithLatest(tx.client, uid, conv_id, 1, other_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0);
+                const read_seq: i64 = if (std.mem.eql(u8, uid, msg.sender_id) or !options.is_unread_count) msg.seq else 0;
+                try conv_pers.upsertWithLatest(tx.client, uid, conv_id, 1, other_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, read_seq);
             }
         },
         .group => {
@@ -587,13 +619,14 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
                     .latest_content_type = ct,
                     .max_seq = msg.seq,
                     .group_at_type = entry.value_ptr.*,
+                    .has_read_seq = if (std.mem.eql(u8, entry.key_ptr.*, msg.sender_id) or !options.is_unread_count) msg.seq else 0,
                 });
             }
             try conv_pers.upsertWithLatestBatchZent(tx.tx, upserts.items);
         },
         .notification => {
             if (msg.content_type == .read_receipt) return;
-            try conv_pers.upsertWithLatest(tx.client, msg.receiver_id, msg.conversation_id, 3, msg.sender_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0);
+            try conv_pers.upsertWithLatest(tx.client, msg.receiver_id, msg.conversation_id, 3, msg.sender_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, if (options.is_unread_count) 0 else msg.seq);
         },
     }
 }

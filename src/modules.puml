@@ -2,9 +2,10 @@
 !theme plain
 
 component [push] {
-  Push notification worker - online filter, DND filter, FCM/APNs offline push queue
+  Push notification worker - online filter, DND filter, offline push queue delivery
 }
 
+push --> config
 push --> queue
 push --> user
 push --> conversation
@@ -44,6 +45,13 @@ component [office] {
 
 office --> user
 office --> db_postgres
+component [ws_fanout] {
+  Cross-replica WebSocket push via PostgreSQL LISTEN/NOTIFY
+}
+
+ws_fanout --> db_postgres
+ws_fanout --> websocket
+ws_fanout --> config
 component [user] {
   User management - registration, profile, online status
 }

@@ -62,7 +62,8 @@ class ChatInputBox extends StatefulWidget {
   State<ChatInputBox> createState() => _ChatInputBoxState();
 }
 
-class _ChatInputBoxState extends State<ChatInputBox> /*with TickerProviderStateMixin */ {
+class _ChatInputBoxState
+    extends State<ChatInputBox> /*with TickerProviderStateMixin */ {
   bool _toolsVisible = false;
   bool _emojiVisible = false;
   bool _leftKeyboardButton = false;
@@ -71,7 +72,9 @@ class _ChatInputBoxState extends State<ChatInputBox> /*with TickerProviderStateM
 
   // late AnimationController _controller;
   // late Animation<double> _animation;
-  bool get _showQuoteView => widget.quoteContentChild != null || IMUtils.isNotNullEmptyStr(widget.quoteContent);
+  bool get _showQuoteView =>
+      widget.quoteContentChild != null ||
+      IMUtils.isNotNullEmptyStr(widget.quoteContent);
 
   /// 不可使用时的透明度，如禁言开启
   double get _opacity => (widget.enabled ? 1 : .4);
@@ -139,7 +142,8 @@ class _ChatInputBoxState extends State<ChatInputBox> /*with TickerProviderStateM
                       children: [
                         12.horizontalSpace,
                         (_leftKeyboardButton
-                            ? (ImageRes.openKeyboard.toImage..onTap = onTapLeftKeyboard)
+                            ? (ImageRes.openKeyboard.toImage
+                              ..onTap = onTapLeftKeyboard)
                             : (ImageRes.openVoice.toImage..onTap = onTapSpeak))
                           ..width = 32.w
                           ..height = 32.h
@@ -162,19 +166,25 @@ class _ChatInputBoxState extends State<ChatInputBox> /*with TickerProviderStateM
                         ),
                         12.horizontalSpace,
                         (_rightKeyboardButton
-                            ? (ImageRes.openKeyboard.toImage..onTap = onTapRightKeyboard)
+                            ? (ImageRes.openKeyboard.toImage
+                              ..onTap = onTapRightKeyboard)
                             : (ImageRes.openEmoji.toImage..onTap = onTapEmoji))
                           ..width = 32.w
                           ..height = 32.h
                           ..opacity = _opacity
                           ..color = Get.isDarkMode ? Colors.white : null,
                         12.horizontalSpace,
-                        (_sendButtonVisible ? ImageRes.sendMessage : ImageRes.openToolbox).toImage
+                        (_sendButtonVisible
+                                ? ImageRes.sendMessage
+                                : ImageRes.openToolbox)
+                            .toImage
                           ..width = 32.w
                           ..height = 32.h
                           ..opacity = _opacity
                           ..onTap = _sendButtonVisible ? send : toggleToolbox
-                          ..color = Get.isDarkMode && !_sendButtonVisible ? Colors.white : null,
+                          ..color = Get.isDarkMode && !_sendButtonVisible
+                              ? Colors.white
+                              : null,
                         12.horizontalSpace,
                         // Visibility(
                         //   visible: !_leftKeyboardButton || !_rightKeyboardButton,
@@ -235,7 +245,8 @@ class _ChatInputBoxState extends State<ChatInputBox> /*with TickerProviderStateM
           focusNode: widget.focusNode,
           style: widget.style ?? Styles.ts_0C1C33_17sp,
           atStyle: widget.atStyle ?? Styles.ts_0089FF_17sp,
-          inputFormatters: widget.inputFormatters ?? [AtTextInputFormatter(widget.openAtList)],
+          inputFormatters: widget.inputFormatters ??
+              [AtTextInputFormatter(widget.openAtList)],
           enabled: widget.enabled,
           hintText: widget.hintText,
           textAlign: widget.enabled ? TextAlign.start : TextAlign.center,
@@ -375,7 +386,8 @@ class _SubView extends StatelessWidget {
     this.title,
     this.content,
     this.textSpan,
-  }) : assert(content != null || textSpan != null, 'Either content or textSpan must be provided.');
+  }) : assert(content != null || textSpan != null,
+            'Either content or textSpan must be provided.');
   final VoidCallback? onClose;
   final String? title;
   final String? content;

@@ -23,11 +23,14 @@ class ProcessGroupRequestsLogic extends GetxController {
 
   String get groupName => groupRequestsLogic.getGroupName(applicationInfo);
 
-  String get inviterNickname => groupRequestsLogic.getInviterNickname(applicationInfo);
+  String get inviterNickname =>
+      groupRequestsLogic.getInviterNickname(applicationInfo);
 
-  GroupMembersInfo? getMemberInfo(inviterUserID) => groupRequestsLogic.getMemberInfo(inviterUserID);
+  GroupMembersInfo? getMemberInfo(inviterUserID) =>
+      groupRequestsLogic.getMemberInfo(inviterUserID);
 
-  UserInfo? getUserInfo(inviterUserID) => groupRequestsLogic.getUserInfo(inviterUserID);
+  UserInfo? getUserInfo(inviterUserID) =>
+      groupRequestsLogic.getUserInfo(inviterUserID);
 
   /// 2：通过邀请  3：通过搜索  4：通过二维码
   String get sourceFrom {
@@ -42,40 +45,45 @@ class ProcessGroupRequestsLogic extends GetxController {
   void approve() {
     LoadingView.singleton
         .wrap(
-            asyncFunction: () => OpenIM.iMManager.groupManager.acceptGroupApplication(
+            asyncFunction: () =>
+                OpenIM.iMManager.groupManager.acceptGroupApplication(
                   groupID: applicationInfo.groupID!,
                   userID: applicationInfo.userID!,
                   handleMsg: "reason",
                 ))
         .then((value) async {
-          // Refresh cache after successful approval
-          await cache.refreshData();
-          // Update list from cache
-          groupRequestsLogic.getApplicationList();
-          Get.back(result: 1);
-        })
-        .catchError((e) { _parse(e); return null; });
+      // Refresh cache after successful approval
+      await cache.refreshData();
+      // Update list from cache
+      groupRequestsLogic.getApplicationList();
+      Get.back(result: 1);
+    }).catchError((e) {
+      _parse(e);
+      return null;
+    });
   }
 
   void reject() {
     LoadingView.singleton
         .wrap(
-            asyncFunction: () => OpenIM.iMManager.groupManager.refuseGroupApplication(
+            asyncFunction: () =>
+                OpenIM.iMManager.groupManager.refuseGroupApplication(
                   groupID: applicationInfo.groupID!,
                   userID: applicationInfo.userID!,
                   handleMsg: "reason",
                 ))
         .then((value) async {
-          // Refresh cache after successful rejection
-          await cache.refreshData();
-          // Update list from cache
-          groupRequestsLogic.getApplicationList();
-          Get.back(result: -1);
-        })
-        .catchError((e) { _parse(e); return null; })
-        .catchError((_) {
-          IMViews.showToast(StrRes.rejectFailed);
-        });
+      // Refresh cache after successful rejection
+      await cache.refreshData();
+      // Update list from cache
+      groupRequestsLogic.getApplicationList();
+      Get.back(result: -1);
+    }).catchError((e) {
+      _parse(e);
+      return null;
+    }).catchError((_) {
+      IMViews.showToast(StrRes.rejectFailed);
+    });
   }
 
   void _parse(e) {

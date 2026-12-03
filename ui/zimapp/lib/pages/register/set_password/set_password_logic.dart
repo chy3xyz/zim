@@ -111,7 +111,7 @@ class SetPasswordLogic extends GetxController {
       await DataSp.putLoginAccount(account);
       DataSp.putLoginType(email != null ? 1 : 0);
       await imLogic.login(data.userID, data.imToken);
-      Logger.print('---------im login success-------'); 
+      Logger.print('---------im login success-------');
       pushController.login(
         data.userID,
         onTokenRefresh: (token) {

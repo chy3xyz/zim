@@ -16,7 +16,7 @@ export default {
   'layout.user.link.privacy': 'Privacy',
   'layout.user.link.terms': 'Terms',
 
-  'app.copyright.produced': 'OpenIM-Admin',
+  'app.copyright.produced': 'ZIM',
   ...globalHeader,
   ...menu,
   ...settingDrawer,

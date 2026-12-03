@@ -1,6 +1,7 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
 const core = @import("core");
+const config_mod = @import("../config.zig");
 const user_mod = @import("../../modules/user.zig");
 const admin_pers = @import("../admin/persistence.zig");
 const model = @import("model.zig");
@@ -30,6 +31,118 @@ pub fn initLoginLimiter(allocator: std.mem.Allocator) void {
     if (g_login_limiter_init) return;
     g_login_attempts = std.StringHashMap(LoginAttempt).init(allocator);
     g_login_limiter_init = true;
+}
+
+// ── Token verification cache ────────────────────────────────────────
+// Every authenticated request used to hit PostgreSQL. A 10s TTL collapses a
+// burst of requests on the same token into one lookup and keeps the zent pool
+// out of the hot path. `forceLogout` clears the cache immediately, so the
+// worst-case revocation delay is the TTL.
+const TOKEN_CACHE_TTL_S: i64 = 10;
+const TOKEN_CACHE_MAX: usize = 4096;
+const TokenCacheEntry = struct {
+    user_id: []u8,
+    platform_id: i32,
+    expire_time: i64,
+    cached_at: i64,
+};
+
+var g_token_cache: std.StringHashMap(TokenCacheEntry) = undefined;
+var g_token_cache_init = false;
+var g_token_mutex: std.atomic.Mutex = .unlocked;
+
+pub fn initTokenCache(allocator: std.mem.Allocator) void {
+    if (g_token_cache_init) return;
+    g_token_cache = std.StringHashMap(TokenCacheEntry).init(allocator);
+    g_token_cache_init = true;
+}
+
+fn lockTokenCache() void {
+    while (!g_token_mutex.tryLock()) std.Thread.yield() catch {};
+}
+
+pub fn deinitTokenCache() void {
+    if (!g_token_cache_init) return;
+    lockTokenCache();
+    defer g_token_mutex.unlock();
+    var it = g_token_cache.iterator();
+    while (it.next()) |entry| {
+        core.getGlobalAllocator().free(entry.key_ptr.*);
+        core.getGlobalAllocator().free(entry.value_ptr.user_id);
+    }
+    g_token_cache.deinit();
+    g_token_cache_init = false;
+}
+
+pub fn invalidateTokenCache() void {
+    if (!g_token_cache_init) return;
+    lockTokenCache();
+    defer g_token_mutex.unlock();
+    var it = g_token_cache.iterator();
+    while (it.next()) |entry| {
+        core.getGlobalAllocator().free(entry.key_ptr.*);
+        core.getGlobalAllocator().free(entry.value_ptr.user_id);
+    }
+    g_token_cache.clearRetainingCapacity();
+}
+
+fn tokenCacheGet(token: []const u8) ?model.TokenInfo {
+    if (!g_token_cache_init) return null;
+    // Returned strings belong to the caller's context: request arena in HTTP,
+    // global allocator for WS handshakes. Callers free them with
+    // `core.getAllocator()`, so the dupe must come from the same allocator.
+    const allocator = core.getAllocator();
+    lockTokenCache();
+    defer g_token_mutex.unlock();
+    const entry = g_token_cache.getPtr(token) orelse return null;
+    const now = core.unixNowSeconds();
+    if (entry.expire_time <= now or now - entry.cached_at > TOKEN_CACHE_TTL_S) {
+        allocator.free(entry.user_id);
+        const key = g_token_cache.fetchRemove(token).?.key;
+        allocator.free(key);
+        return null;
+    }
+    return .{
+        .token = allocator.dupe(u8, token) catch return null,
+        .user_id = allocator.dupe(u8, entry.user_id) catch return null,
+        .expire_time = entry.expire_time,
+        .platform_id = entry.platform_id,
+    };
+}
+
+fn tokenCachePut(token: []const u8, info: model.TokenInfo) void {
+    if (!g_token_cache_init) return;
+    const allocator = core.getGlobalAllocator();
+    lockTokenCache();
+    defer g_token_mutex.unlock();
+    if (g_token_cache.count() >= TOKEN_CACHE_MAX) {
+        var it = g_token_cache.iterator();
+        while (it.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+            allocator.free(entry.value_ptr.user_id);
+        }
+        g_token_cache.clearRetainingCapacity();
+    }
+    const key = allocator.dupe(u8, token) catch return;
+    const user = allocator.dupe(u8, info.user_id) catch {
+        allocator.free(key);
+        return;
+    };
+    const gop = g_token_cache.getOrPut(key) catch {
+        allocator.free(key);
+        allocator.free(user);
+        return;
+    };
+    if (gop.found_existing) {
+        allocator.free(key);
+        allocator.free(gop.value_ptr.user_id);
+    }
+    gop.value_ptr.* = .{
+        .user_id = user,
+        .platform_id = info.platform_id,
+        .expire_time = info.expire_time,
+        .cached_at = core.unixNowSeconds(),
+    };
 }
 
 pub fn deinitLoginLimiter() void {
@@ -87,13 +200,21 @@ pub const AuthService = struct {
     expiry_hours: u32,
     pers: persistence.AuthPersistence,
 
-    pub fn init(allocator: std.mem.Allocator, secret: []const u8, expiry_hours: u32, db: anytype) AuthService {
+    pub fn init(allocator: std.mem.Allocator, secret: []const u8, expiry_hours: u32, db: anytype) !AuthService {
+        // Config hot-reload frees the old config strings. Keep an owned copy so
+        // token validation never reads reclaimed memory.
+        const owned_secret = try core.getGlobalAllocator().dupe(u8, secret);
         return .{
             .allocator = allocator,
-            .secret = secret,
+            .secret = owned_secret,
             .expiry_hours = expiry_hours,
             .pers = persistence.AuthPersistence.init(allocator, db),
         };
+    }
+
+    pub fn deinit(self: *AuthService) void {
+        if (self.secret.len > 0) core.getGlobalAllocator().free(self.secret);
+        self.secret = &.{};
     }
 
     pub fn register(self: *AuthService, input: model.RegisterInput) !model.TokenInfo {
@@ -124,12 +245,15 @@ pub const AuthService = struct {
     }
 
     pub fn parseToken(self: *AuthService, token: []const u8) !model.TokenInfo {
+        if (tokenCacheGet(token)) |info| return info;
         const info = try self.pers.parseToken(token);
+        tokenCachePut(token, info);
         return info;
     }
 
     pub fn forceLogout(self: *AuthService, user_id: []const u8) void {
         self.pers.deleteByUser(user_id);
+        invalidateTokenCache();
         user_mod.setOnline(user_id, false);
     }
 
@@ -205,14 +329,20 @@ pub const AuthService = struct {
 
         if (!hash_matches) return error.InvalidPassword;
 
-        const new_hash = try md5Hex(self.allocator, new_password);
+        // Never downgrade to MD5. Login still accepts legacy 32-char MD5 hashes,
+        // but every password change upgrades the stored hash to PBKDF2.
+        var encoder = zmodu.security.PasswordEncoder.init(self.allocator, core.getIo());
+        const new_hash = try encoder.encode(new_password);
         defer self.allocator.free(new_hash);
 
         return user_mod.updatePassword(user_id, new_hash);
     }
 
     pub fn getAdminToken(self: *AuthService, secret: []const u8, user_id: []const u8) !model.TokenInfo {
+        if (config_mod.isWeakJwtSecret(self.secret)) return error.InvalidSecret;
         if (!std.mem.eql(u8, secret, self.secret)) return error.InvalidSecret;
+        const user = user_mod.getUser(user_id) catch null;
+        if (user == null or user.?.app_manager_level <= 0) return error.AdminUserRequired;
         const info = try self.generateToken(user_id, 1);
         // Persist — parseToken validates against auth_tokens, so an
         // unpersisted token is unusable (pre-existing bug: every admin-token
@@ -227,6 +357,30 @@ pub const AuthService = struct {
     pub fn sendVerificationCode(self: *AuthService, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8) ![]const u8 {
         const code = try self.pers.createVerificationCode(phone_number, email, area_code);
         return code;
+    }
+
+    pub fn deliverVerificationCode(self: *AuthService, code: []const u8, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8) !void {
+        const cfg = config_mod.getConfig().auth;
+        if (cfg.code_delivery_url.len == 0) return error.CodeDeliveryNotConfigured;
+
+        const payload = try std.json.Stringify.valueAlloc(self.allocator, .{
+            .phoneNumber = phone_number orelse "",
+            .email = email orelse "",
+            .areaCode = area_code orelse "",
+            .code = code,
+        }, .{});
+        defer self.allocator.free(payload);
+
+        var client = zmodu.http.HttpClient.init(self.allocator, core.getIo(), 1, cfg.code_delivery_timeout_ms);
+        defer client.deinit();
+        var req = zmodu.http.HttpClient.HttpRequest.init(self.allocator, "POST", cfg.code_delivery_url);
+        defer req.deinit();
+        try req.setHeader("Content-Type", "application/json");
+        if (cfg.code_delivery_secret.len > 0) try req.setHeader("X-Code-Secret", cfg.code_delivery_secret);
+        try req.setBody(payload);
+        var resp = try client.request(req);
+        defer resp.deinit();
+        if (!resp.isSuccess()) return error.CodeDeliveryFailed;
     }
 
     pub fn verifyCode(self: *AuthService, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8, code: []const u8) bool {

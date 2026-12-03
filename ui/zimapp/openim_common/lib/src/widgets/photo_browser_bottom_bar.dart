@@ -73,7 +73,8 @@ class PhotoBrowserBottomBar extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 onPressed: () {
                   Navigator.of(context).pop();
-                }, minimumSize: Size(40.h, 40.h),
+                },
+                minimumSize: Size(40.h, 40.h),
                 child: Text(StrRes.cancel, style: Styles.ts_0C1C33_12sp)),
           )
         ],

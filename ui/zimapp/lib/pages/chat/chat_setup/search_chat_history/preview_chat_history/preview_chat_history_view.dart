@@ -12,12 +12,18 @@ class PreviewChatHistoryPage extends StatelessWidget {
   PreviewChatHistoryPage({super.key});
 
   void handleUserProfileTap(
-      ({String userID, String name, String? faceURL, String? groupID}) userProfile) {}
+      ({
+        String userID,
+        String name,
+        String? faceURL,
+        String? groupID
+      }) userProfile) {}
 
   Widget _buildItemView(Message message) => ChatItemView(
         // isBubbleMsg: logic.showBubbleBg(message),
         message: message,
-        highlightColor: message == logic.searchMessage ? Styles.c_8E9AB0_opacity13 : null,
+        highlightColor:
+            message == logic.searchMessage ? Styles.c_8E9AB0_opacity13 : null,
         timelineStr: logic.getShowTime(message),
         enabledReadStatus: false,
         rightNickname: OpenIM.iMManager.userInfo.nickname,

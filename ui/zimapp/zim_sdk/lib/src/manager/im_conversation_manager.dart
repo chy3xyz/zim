@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:developer';
 
-
 import 'package:zim_sdk/zim_sdk.dart';
 
 class ConversationManager {
@@ -13,17 +12,22 @@ class ConversationManager {
   /// 会话监听
   Future setConversationListener(OnConversationListener listener) {
     this.listener = listener;
-    return _channel.invokeMethod('setConversationListener', _buildParam({}));
+    return _channel.invokeMethod(
+        'setConversationListener', _buildParam({'listener': listener}));
   }
 
   /// 获取所有会话
-  Future<List<ConversationInfo>> getAllConversationList({String? operationID}) => _channel
-      .invokeMethod(
-          'getAllConversationList',
-          _buildParam({
-            "operationID": Utils.checkOperationID(operationID),
-          }))
-      .then((value) => Utils.toList(value, (map) => ConversationInfo.fromJson(map)));
+  Future<List<ConversationInfo>> getAllConversationList({
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getAllConversationList',
+      _buildParam({
+        "operationID": Utils.checkOperationID(operationID),
+      }),
+    );
+    return Utils.toList(value, (map) => ConversationInfo.fromJson(map));
+  }
 
   /// 分页获取会话
   /// [offset] 开始下标
@@ -32,16 +36,17 @@ class ConversationManager {
     int offset = 0,
     int count = 20,
     String? operationID,
-  }) =>
-      _channel
-          .invokeMethod(
-              'getConversationListSplit',
-              _buildParam({
-                'offset': offset,
-                'count': count,
-                "operationID": Utils.checkOperationID(operationID),
-              }))
-          .then((value) => Utils.toList(value, (map) => ConversationInfo.fromJson(map)));
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getConversationListSplit',
+      _buildParam({
+        'offset': offset,
+        'count': count,
+        "operationID": Utils.checkOperationID(operationID),
+      }),
+    );
+    return Utils.toList(value, (map) => ConversationInfo.fromJson(map));
+  }
 
   /// 查询会话，如果会话不存在会自动生成一个
   /// [sourceID] 如果是单聊会话传userID，如果是群聊会话传GroupID
@@ -50,31 +55,38 @@ class ConversationManager {
     required String sourceID,
     required int sessionType,
     String? operationID,
-  }) =>
-      _channel
-          .invokeMethod(
-              'getOneConversation',
-              _buildParam({
-                "sourceID": sourceID,
-                "sessionType": sessionType,
-                "operationID": Utils.checkOperationID(operationID),
-              }))
-          .then((value) => value is ConversationInfo ? value as ConversationInfo : Utils.toObj<ConversationInfo>(value, (map) => ConversationInfo.fromJson(map)));
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getOneConversation',
+      _buildParam({
+        "sourceID": sourceID,
+        "sessionType": sessionType,
+        "operationID": Utils.checkOperationID(operationID),
+      }),
+    );
+    return value is ConversationInfo
+        ? value
+        : Utils.toObj<ConversationInfo>(
+            value,
+            (map) => ConversationInfo.fromJson(map),
+          );
+  }
 
   /// 根据会话id获取多个会话
   /// [conversationIDList] 会话id列表
   Future<List<ConversationInfo>> getMultipleConversation({
     required List<String> conversationIDList,
     String? operationID,
-  }) =>
-      _channel
-          .invokeMethod(
-              'getMultipleConversation',
-              _buildParam({
-                "conversationIDList": conversationIDList,
-                "operationID": Utils.checkOperationID(operationID),
-              }))
-          .then((value) => Utils.toList(value, (map) => ConversationInfo.fromJson(map)));
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getMultipleConversation',
+      _buildParam({
+        "conversationIDList": conversationIDList,
+        "operationID": Utils.checkOperationID(operationID),
+      }),
+    );
+    return Utils.toList(value, (map) => ConversationInfo.fromJson(map));
+  }
 
   /// 设置会话草稿
   /// [conversationID] 会话id
@@ -130,15 +142,17 @@ class ConversationManager {
           }));
 
   /// 获取未读消息总数
-  /// int.tryParse(count) ?? 0;
-  Future<dynamic> getTotalUnreadMsgCount({
+  Future<int> getTotalUnreadMsgCount({
     String? operationID,
-  }) =>
-      _channel.invokeMethod(
-          'getTotalUnreadMsgCount',
-          _buildParam({
-            "operationID": Utils.checkOperationID(operationID),
-          }));
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getTotalUnreadMsgCount',
+      _buildParam({
+        "operationID": Utils.checkOperationID(operationID),
+      }),
+    );
+    return value is int ? value : int.tryParse('$value') ?? 0;
+  }
 
   /// 消息免打扰设置
   /// [conversationID] 会话id
@@ -296,7 +310,8 @@ class ConversationManager {
               'name': name,
               "operationID": Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toList(value, (map) => ConversationInfo.fromJson(map)));
+        .then((value) =>
+            Utils.toList(value, (map) => ConversationInfo.fromJson(map)));
   }
 
   @Deprecated('use [setConversation] instead')
@@ -313,9 +328,14 @@ class ConversationManager {
   /// 会话列表自定义排序规则。
   List<ConversationInfo> simpleSort(List<ConversationInfo> list) => list
     ..sort((a, b) {
-      if ((a.isPinned == true && b.isPinned == true) || (a.isPinned != true && b.isPinned != true)) {
-        int aCompare = a.draftTextTime! > a.latestMsgSendTime! ? a.draftTextTime! : a.latestMsgSendTime!;
-        int bCompare = b.draftTextTime! > b.latestMsgSendTime! ? b.draftTextTime! : b.latestMsgSendTime!;
+      if ((a.isPinned == true && b.isPinned == true) ||
+          (a.isPinned != true && b.isPinned != true)) {
+        int aCompare = a.draftTextTime! > a.latestMsgSendTime!
+            ? a.draftTextTime!
+            : a.latestMsgSendTime!;
+        int bCompare = b.draftTextTime! > b.latestMsgSendTime!
+            ? b.draftTextTime!
+            : b.latestMsgSendTime!;
         if (aCompare > bCompare) {
           return -1;
         } else if (aCompare < bCompare) {

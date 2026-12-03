@@ -22,7 +22,8 @@ class PinnedMessageWidget extends StatefulWidget {
   State<PinnedMessageWidget> createState() => _PinnedMessageWidgetState();
 }
 
-class _PinnedMessageWidgetState extends State<PinnedMessageWidget> with SingleTickerProviderStateMixin {
+class _PinnedMessageWidgetState extends State<PinnedMessageWidget>
+    with SingleTickerProviderStateMixin {
   bool _isExpanded = false;
   late final AnimationController _controller;
   late final Animation<double> _sizeAnimation;
@@ -91,7 +92,9 @@ class _PinnedMessageWidgetState extends State<PinnedMessageWidget> with SingleTi
     if (widget.messages.isEmpty) return const SizedBox.shrink();
 
     return Container(
-      padding: _isExpanded ? const EdgeInsets.symmetric(horizontal: 8) : EdgeInsets.fromLTRB(8.w, 0, 8.w, 8.w),
+      padding: _isExpanded
+          ? const EdgeInsets.symmetric(horizontal: 8)
+          : EdgeInsets.fromLTRB(8.w, 0, 8.w, 8.w),
       decoration: BoxDecoration(
         color: Styles.c_FFFFFF,
         borderRadius: BorderRadius.circular(5),
@@ -145,7 +148,8 @@ class _PinnedMessageWidgetState extends State<PinnedMessageWidget> with SingleTi
   String _getMessageText(Message message) {
     final nickname = message.senderNickname ?? 'Unknown User';
 
-    if (message.contentType == MessageType.groupInfoSetAnnouncementNotification) {
+    if (message.contentType ==
+        MessageType.groupInfoSetAnnouncementNotification) {
       final elem = message.notificationElem!;
       final map = jsonDecode(elem.detail!);
       final notification = GroupNotification.fromJson(map);
@@ -169,7 +173,8 @@ class _PinnedMessageWidgetState extends State<PinnedMessageWidget> with SingleTi
   }
 
   Widget _buildRemoveButton(Message message) {
-    if (message.contentType == MessageType.groupInfoSetAnnouncementNotification) {
+    if (message.contentType ==
+        MessageType.groupInfoSetAnnouncementNotification) {
       return IconButton(
         color: _isExpanded ? Colors.grey.shade400 : Colors.transparent,
         icon: const Icon(Icons.keyboard_arrow_right, size: 20),
@@ -222,7 +227,8 @@ class _PinnedMessageWidgetState extends State<PinnedMessageWidget> with SingleTi
             child: Row(
               children: [
                 8.horizontalSpace,
-                message.contentType == MessageType.groupInfoSetAnnouncementNotification
+                message.contentType ==
+                        MessageType.groupInfoSetAnnouncementNotification
                     ? (ImageRes.notice.toImage..height = 20.h)
                     : (ImageRes.msgPinedHead.toImage..height = 20.h),
                 const SizedBox(width: 8),

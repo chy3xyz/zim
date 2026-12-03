@@ -18,10 +18,22 @@ fn lockConfig() void {
     while (!g_config_mutex.tryLock()) std.atomic.spinLoopHint();
 }
 
+pub fn setEnviron(map: *const std.process.Environ.Map) void {
+    service.setEnviron(map);
+}
+
 pub fn init() !void {
     service.initConfigAllocations(core.getGlobalAllocator());
-    // zmodu YamlParser-backed loader (fallback: defaults)
-    global_config = service.ConfigService.loadConfig(core.getGlobalAllocator()) catch service.ConfigService.defaultConfig();
+    // Fail fast on an existing-but-invalid config (bad env var, malformed
+    // file). Defaults are only for a genuinely absent file — silently running
+    // production on defaults is how a wrong database password ships.
+    global_config = service.ConfigService.loadConfig(core.getGlobalAllocator()) catch |err| switch (err) {
+        error.ConfigFileNotFound => service.ConfigService.defaultConfig(),
+        else => {
+            core.logJson(.{ .event = "config_load_failed", .module = "config", .level = "error", .err = @errorName(err) });
+            return err;
+        },
+    };
     config_loaded = true;
     std.log.info("ConfigModule initialized (config.yaml via zmodu YamlParser)", .{});
 }
@@ -42,15 +54,30 @@ pub fn getConfig() model.Config {
     return global_config;
 }
 
+/// Shared production-secret guard. Keep this predicate in one place so startup
+/// checks, admin seeding and admin-token issuance cannot drift apart.
+pub fn isWeakJwtSecret(secret: []const u8) bool {
+    if (secret.len < 16) return true;
+    return std.mem.eql(u8, secret, "change-me-in-production") or
+        std.mem.eql(u8, secret, "zim-secret-change-in-production") or
+        std.mem.eql(u8, secret, "zim-secret");
+}
+
 /// Hot-reload config.yaml. Values read dynamically at call time (webhook
 /// filters, log path, etc.) take effect immediately; connection pools and
 /// ports still require a restart. Parse failure falls back to defaults.
 pub fn reload() void {
     lockConfig();
     defer g_config_mutex.unlock();
-    service.deinitConfigAllocations(core.getGlobalAllocator());
+    const next = service.ConfigService.loadConfig(core.getGlobalAllocator()) catch |err| {
+        // Keep the current generation: a half-written file must not swap the
+        // process onto defaults.
+        core.logJson(.{ .event = "config_reload_failed", .module = "config", .level = "warn", .err = @errorName(err) });
+        return;
+    };
+    service.retireConfigAllocations(core.getGlobalAllocator());
     service.initConfigAllocations(core.getGlobalAllocator());
-    global_config = service.ConfigService.loadConfig(core.getGlobalAllocator()) catch service.ConfigService.defaultConfig();
+    global_config = next;
     config_loaded = true;
     core.logInfo("ConfigModule reloaded", .{});
 }
@@ -60,6 +87,10 @@ const config_paths = [_][]const u8{ "config/config.yaml", "../config/config.yaml
 /// mtime of the config file (null if unreadable) — for change detection.
 pub fn configFileMtime(io: std.Io) ?i128 {
     const dir = std.Io.Dir.cwd();
+    if (service.configPathOverridePublic()) |path| {
+        const st = dir.statFile(io, path, .{}) catch return null;
+        return st.mtime.nanoseconds;
+    }
     for (config_paths) |path| {
         const st = dir.statFile(io, path, .{}) catch continue;
         return st.mtime.nanoseconds;

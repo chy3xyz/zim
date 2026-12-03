@@ -14,8 +14,13 @@ class MultiThreadDownloader {
   final String fileName;
   final int? length;
 
-  MultiThreadDownloader({required this.url, this.threads = 4, required this.fileName, this.length}) {
-    _lastReceived = List<int>.filled(threads, 0); // Initialize list for tracking progress
+  MultiThreadDownloader(
+      {required this.url,
+      this.threads = 4,
+      required this.fileName,
+      this.length}) {
+    _lastReceived =
+        List<int>.filled(threads, 0); // Initialize list for tracking progress
   }
 
   double _downloadedBytes = 0; // Total bytes downloaded
@@ -86,7 +91,8 @@ class MultiThreadDownloader {
   }
 
   // Download a chunk of the file
-  Future<File> _downloadChunk(int start, int end, int threadIndex, String filePath) async {
+  Future<File> _downloadChunk(
+      int start, int end, int threadIndex, String filePath) async {
     // Create a temporary file to store the chunk
     String tempFilePath = '$filePath.part$threadIndex';
 
@@ -110,7 +116,8 @@ class MultiThreadDownloader {
           _updateProgress(received, threadIndex);
         },
       );
-      Logger.print('Thread $threadIndex download completed: ${response.statusCode}');
+      Logger.print(
+          'Thread $threadIndex download completed: ${response.statusCode}');
       return File(tempFilePath);
     } catch (e) {
       Logger.print('Thread $threadIndex download failed: $e');

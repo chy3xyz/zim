@@ -1,0 +1,11 @@
+# Keep the build context small and deterministic.
+.git
+.github
+_ref
+ui
+docs
+**/.zig-cache
+**/zig-out
+**/node_modules
+*.log
+*.jsonl

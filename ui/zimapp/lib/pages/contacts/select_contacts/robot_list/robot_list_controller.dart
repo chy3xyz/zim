@@ -28,7 +28,7 @@ class SelectContactsFromRobotController extends GetxController {
     agents.assignAll(result);
 
     isRefreshEnd = true;
-    
+
     if (result.length < pageSize) {
       refreshController.loadNoData();
     }

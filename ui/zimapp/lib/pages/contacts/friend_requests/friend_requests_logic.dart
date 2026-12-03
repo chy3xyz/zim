@@ -58,10 +58,12 @@ class FriendRequestsLogic extends GetxController {
   Future<void> _getFriendRequestsList() async {
     final list = await Future.wait([
       OpenIM.iMManager.friendshipManager.getFriendApplicationListAsRecipient(
-        req: GetFriendApplicationListAsRecipientReq(offset: recipientOffset, count: count),
+        req: GetFriendApplicationListAsRecipientReq(
+            offset: recipientOffset, count: count),
       ),
       OpenIM.iMManager.friendshipManager.getFriendApplicationListAsApplicant(
-        req: GetFriendApplicationListAsApplicantReq(offset: applicantOffset, count: count),
+        req: GetFriendApplicationListAsApplicantReq(
+            offset: applicantOffset, count: count),
       ),
     ]);
 
@@ -117,10 +119,12 @@ class FriendRequestsLogic extends GetxController {
     applicationList.assignAll(cache.applicationList);
   }
 
-  bool isISendRequest(FriendApplicationInfo info) => info.fromUserID == OpenIM.iMManager.userID;
+  bool isISendRequest(FriendApplicationInfo info) =>
+      info.fromUserID == OpenIM.iMManager.userID;
 
   /// 接受好友申请
-  void acceptFriendApplication(FriendApplicationInfo info) => AppNavigator.startProcessFriendRequests(
+  void acceptFriendApplication(FriendApplicationInfo info) =>
+      AppNavigator.startProcessFriendRequests(
         applicationInfo: info,
       );
 
@@ -129,7 +133,8 @@ class FriendRequestsLogic extends GetxController {
 
   void toChat(String userID) {
     OpenIM.iMManager.conversationManager
-        .getOneConversation(sourceID: userID, sessionType: ConversationType.single)
+        .getOneConversation(
+            sourceID: userID, sessionType: ConversationType.single)
         .then((value) {
       AppNavigator.startChat(
         offUntilHome: false,
@@ -141,8 +146,12 @@ class FriendRequestsLogic extends GetxController {
   void deleteFriendApplication(FriendApplicationInfo info) async {
     try {
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.friendshipManager.deleteFriendRequests(
-          friendRequests: [DeleteFriendRequest(fromUserID: info.fromUserID!, toUserID: info.toUserID!)],
+        asyncFunction: () =>
+            OpenIM.iMManager.friendshipManager.deleteFriendRequests(
+          friendRequests: [
+            DeleteFriendRequest(
+                fromUserID: info.fromUserID!, toUserID: info.toUserID!)
+          ],
         ),
       );
 

@@ -15,7 +15,7 @@ const Settings: ProLayoutProps & {
   fixedHeader: false,
   fixSiderbar: true,
   colorWeak: false,
-  title: 'OpenIM-Admin',
+  title: 'ZIM',
   pwa: true,
   logo: '/icons/icon.png',
   iconfontUrl: '',

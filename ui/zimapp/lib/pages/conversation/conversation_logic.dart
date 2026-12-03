@@ -37,8 +37,10 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
   // For periodic refresh optimization (works for both stress test and real high-frequency updates)
   Timer? _periodicRefreshTimer; // Periodic refresh for high-frequency updates
-  final _pendingUpdates = <String, ConversationInfo>{}; // Use Map to keep only latest update per conversation
-  static const _periodicRefreshInterval = Duration(milliseconds: 500); // Refresh every 1 second
+  final _pendingUpdates = <String,
+      ConversationInfo>{}; // Use Map to keep only latest update per conversation
+  static const _periodicRefreshInterval =
+      Duration(milliseconds: 500); // Refresh every 1 second
 
   // Page visibility tracking
   bool _isAppInForeground = true; // Track if app is in foreground
@@ -98,13 +100,16 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
         }
       }
 
-      Logger.print('IM SDK Status: $status, reinstall: $reInstall, progress: $progress');
+      Logger.print(
+          'IM SDK Status: $status, reinstall: $reInstall, progress: $progress');
 
       if (status == IMSdkStatus.syncProgress && reInstall) {
         final p = (progress!).toDouble() / 100.0;
 
-        EasyLoading.showProgress(p, status: '${StrRes.synchronizing}(${(p * 100.0).truncate()}%)');
-      } else if (status == IMSdkStatus.syncEnded || status == IMSdkStatus.syncFailed) {
+        EasyLoading.showProgress(p,
+            status: '${StrRes.synchronizing}(${(p * 100.0).truncate()}%)');
+      } else if (status == IMSdkStatus.syncEnded ||
+          status == IMSdkStatus.syncFailed) {
         EasyLoading.dismiss();
         if (reInstall) {
           onRefresh();
@@ -165,7 +170,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
     if (updatedList.isNotEmpty) {
       final msg = updatedList.last;
-      final timeDiff = (now.millisecondsSinceEpoch - msg.latestMsgSendTime!) / 1000.0;
+      final timeDiff =
+          (now.millisecondsSinceEpoch - msg.latestMsgSendTime!) / 1000.0;
       Logger.print(
           '[conversation changed] Current time: ${now.toLocal()}, Time difference: ${timeDiff.toStringAsFixed(3)}s',
           onlyConsole: true);
@@ -189,7 +195,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
     // Use conversationID as key to ensure uniqueness
     final uniqueMap = <String, ConversationInfo>{};
     for (var item in updatedList) {
-      uniqueMap[item.conversationID] = item; // Later items override earlier ones
+      uniqueMap[item.conversationID] =
+          item; // Later items override earlier ones
     }
     final uniqueList = uniqueMap.values.toList();
     OpenIM.iMManager.conversationManager.simpleSort(uniqueList);
@@ -226,7 +233,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
   /// 删除会话
   void deleteConversation(ConversationInfo info) async {
-    await OpenIM.iMManager.conversationManager.deleteConversationAndDeleteAllMsg(
+    await OpenIM.iMManager.conversationManager
+        .deleteConversationAndDeleteAllMsg(
       conversationID: info.conversationID,
     );
     list.remove(info);
@@ -297,7 +305,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
       final text = IMUtils.parseNtf(info.latestMsg!, isConversation: true);
       if (text != null) return text;
-      if (info.isSingleChat || info.latestMsg!.sendID == OpenIM.iMManager.userID) {
+      if (info.isSingleChat ||
+          info.latestMsg!.sendID == OpenIM.iMManager.userID) {
         return IMUtils.parseMsg(info.latestMsg!, isConversation: true);
       }
 
@@ -355,11 +364,11 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
   String getTime(ConversationInfo info) {
     // During stress test, show detailed time (HH:mm:ss.SSS) for debugging
     if (isStressTestRunning.value) {
-    final time = DateTime.fromMillisecondsSinceEpoch(info.latestMsgSendTime!);
-    return '${time.hour.toString().padLeft(2, '0')}:'
-        '${time.minute.toString().padLeft(2, '0')}:'
-        '${time.second.toString().padLeft(2, '0')}.'
-        '${time.millisecond.toString().padLeft(3, '0')}';
+      final time = DateTime.fromMillisecondsSinceEpoch(info.latestMsgSendTime!);
+      return '${time.hour.toString().padLeft(2, '0')}:'
+          '${time.minute.toString().padLeft(2, '0')}:'
+          '${time.second.toString().padLeft(2, '0')}.'
+          '${time.millisecond.toString().padLeft(3, '0')}';
     }
     return IMUtils.getChatTimeline(info.latestMsgSendTime!);
   }
@@ -439,7 +448,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
   }
 
   bool get isFailedSdkStatus =>
-      imStatus.value == IMSdkStatus.connectionFailed || imStatus.value == IMSdkStatus.syncFailed;
+      imStatus.value == IMSdkStatus.connectionFailed ||
+      imStatus.value == IMSdkStatus.syncFailed;
 
   void onRefresh() async {
     offset = 0;
@@ -463,12 +473,15 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
     }
   }
 
-  Future<List<ConversationInfo>> _getConversations({int offset = 0, int count = 100}) {
-    return OpenIM.iMManager.conversationManager.getConversationListSplit(offset: offset, count: count);
+  Future<List<ConversationInfo>> _getConversations(
+      {int offset = 0, int count = 100}) {
+    return OpenIM.iMManager.conversationManager
+        .getConversationListSplit(offset: offset, count: count);
   }
 
   static Future<List<ConversationInfo>> getConversationFirstPage() async {
-    return OpenIM.iMManager.conversationManager.getConversationListSplit(offset: 0, count: 50);
+    return OpenIM.iMManager.conversationManager
+        .getConversationListSplit(offset: 0, count: 50);
   }
 
   bool isValidConversation(ConversationInfo info) {
@@ -480,8 +493,10 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
     int itemCount = list.length;
     double scrollOffset = scrollController.position.pixels;
     double viewportHeight = scrollController.position.viewportDimension;
-    double scrollRange = scrollController.position.maxScrollExtent - scrollController.position.minScrollExtent;
-    int firstVisibleItemIndex = (scrollOffset / (scrollRange + viewportHeight) * itemCount).floor();
+    double scrollRange = scrollController.position.maxScrollExtent -
+        scrollController.position.minScrollExtent;
+    int firstVisibleItemIndex =
+        (scrollOffset / (scrollRange + viewportHeight) * itemCount).floor();
     return firstVisibleItemIndex;
   }
 
@@ -502,7 +517,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
     }
 
     if (start > list.length - 1) return;
-    final unreadItem = list.sublist(start).firstWhereOrNull((e) => e.unreadCount > 0);
+    final unreadItem =
+        list.sublist(start).firstWhereOrNull((e) => e.unreadCount > 0);
     if (null == unreadItem) {
       if (start > 0) {
         scrollController.scrollToIndex(
@@ -524,7 +540,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
     required int sessionType,
   }) =>
       LoadingView.singleton.wrap(
-          asyncFunction: () => OpenIM.iMManager.conversationManager.getOneConversation(
+          asyncFunction: () =>
+              OpenIM.iMManager.conversationManager.getOneConversation(
                 sourceID: sourceID,
                 sessionType: sessionType,
               ));
@@ -609,11 +626,14 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
   dynamic scan() => AppNavigator.startScan();
 
-  dynamic addFriend() => AppNavigator.startAddContactsBySearch(searchType: SearchType.user);
+  dynamic addFriend() =>
+      AppNavigator.startAddContactsBySearch(searchType: SearchType.user);
 
-  dynamic createGroup() => AppNavigator.startCreateGroup(defaultCheckedList: [OpenIM.iMManager.userInfo]);
+  dynamic createGroup() => AppNavigator.startCreateGroup(
+      defaultCheckedList: [OpenIM.iMManager.userInfo]);
 
-  dynamic addGroup() => AppNavigator.startAddContactsBySearch(searchType: SearchType.group);
+  dynamic addGroup() =>
+      AppNavigator.startAddContactsBySearch(searchType: SearchType.group);
 
   void videoMeeting() {}
 
@@ -628,18 +648,22 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
     isStressTestRunning.value = true;
     _stressTestCounter = 0;
-    Logger.print('[Stress Test] ========== STARTING - 50 changes per second ==========');
+    Logger.print(
+        '[Stress Test] ========== STARTING - 50 changes per second ==========');
 
     // Start periodic UI refresh timer (every 1 second)
-    _stressTestUIRefreshTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+    _stressTestUIRefreshTimer =
+        Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_pendingUpdates.isNotEmpty) {
-        Logger.print('[Stress Test UI Refresh] Processing ${_pendingUpdates.length} pending updates');
+        Logger.print(
+            '[Stress Test UI Refresh] Processing ${_pendingUpdates.length} pending updates');
         _processPendingUpdates();
       }
     });
 
     // Trigger every 20ms (50 times per second)
-    _stressTestTimer = Timer.periodic(const Duration(milliseconds: 20), (timer) {
+    _stressTestTimer =
+        Timer.periodic(const Duration(milliseconds: 20), (timer) {
       _stressTestCounter++;
 
       // Log first trigger
@@ -652,7 +676,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
       final now = DateTime.now().millisecondsSinceEpoch;
 
       // Generate 50 different conversations (one per trigger to reach 50/sec)
-      final conversationIndex = _stressTestCounter % 50; // Cycle through 50 conversations
+      final conversationIndex =
+          _stressTestCounter % 50; // Cycle through 50 conversations
       final conversationId = 'sg_stress_test_group_$conversationIndex';
       final groupId = 'stress_test_group_$conversationIndex';
       final senderId = 'stress_test_user_$conversationIndex';
@@ -705,7 +730,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
       // Log every second
       if (_stressTestCounter % 50 == 0) {
-        Logger.print('[Stress Test] === ${_stressTestCounter ~/ 50} seconds elapsed, UI list size: ${list.length} ===',
+        Logger.print(
+            '[Stress Test] === ${_stressTestCounter ~/ 50} seconds elapsed, UI list size: ${list.length} ===',
             onlyConsole: true);
       }
     });
@@ -725,20 +751,23 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
     isStressTestRunning.value = false;
 
-    Logger.print('[Stress Test] Stopped after $_stressTestCounter triggers (${_stressTestCounter ~/ 50} seconds)',
+    Logger.print(
+        '[Stress Test] Stopped after $_stressTestCounter triggers (${_stressTestCounter ~/ 50} seconds)',
         onlyConsole: true);
     _stressTestCounter = 0;
 
     // Process any remaining pending updates
     if (_pendingUpdates.isNotEmpty) {
-      Logger.print('[Stress Test] Processing ${_pendingUpdates.length} remaining updates');
+      Logger.print(
+          '[Stress Test] Processing ${_pendingUpdates.length} remaining updates');
       _processPendingUpdates();
     }
   }
 
   /// Toggle stress test on/off
   void toggleStressTest() {
-    Logger.print('[Stress Test] Toggle called, current state: ${isStressTestRunning.value}');
+    Logger.print(
+        '[Stress Test] Toggle called, current state: ${isStressTestRunning.value}');
     if (isStressTestRunning.value) {
       stopStressTest();
     } else {
@@ -754,7 +783,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
     // When page becomes visible, process any pending updates immediately
     if (!wasVisible && _isAppInForeground && _pendingUpdates.isNotEmpty) {
-      Logger.print('[Route] Page visible, processing ${_pendingUpdates.length} pending updates');
+      Logger.print(
+          '[Route] Page visible, processing ${_pendingUpdates.length} pending updates');
       _processPendingUpdates();
     }
   }
@@ -762,7 +792,8 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
   /// Called when page is hidden by navigation (pushed another page on top)
   void onPageInvisible() {
     _isPageVisible = false;
-    Logger.print('[Route] Page became invisible (${_pendingUpdates.length} pending updates will accumulate)');
+    Logger.print(
+        '[Route] Page became invisible (${_pendingUpdates.length} pending updates will accumulate)');
   }
 
   @override
@@ -772,11 +803,16 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
     final wasInForeground = _isAppInForeground;
     _isAppInForeground = state == AppLifecycleState.resumed;
 
-    Logger.print('[Lifecycle] App state changed: $state, isInForeground: $_isAppInForeground');
+    Logger.print(
+        '[Lifecycle] App state changed: $state, isInForeground: $_isAppInForeground');
 
     // When app returns to foreground, process any pending updates immediately (if page is visible)
-    if (_isAppInForeground && !wasInForeground && _isPageVisible && _pendingUpdates.isNotEmpty) {
-      Logger.print('[Lifecycle] App resumed, processing ${_pendingUpdates.length} pending updates');
+    if (_isAppInForeground &&
+        !wasInForeground &&
+        _isPageVisible &&
+        _pendingUpdates.isNotEmpty) {
+      Logger.print(
+          '[Lifecycle] App resumed, processing ${_pendingUpdates.length} pending updates');
       _processPendingUpdates();
     }
   }

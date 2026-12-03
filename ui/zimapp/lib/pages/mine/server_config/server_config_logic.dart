@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
 
 import '../../../core/controller/im_controller.dart';
+import '../../../routes/app_navigator.dart';
 
 class ServerConfigLogic extends GetxController {
   var checked = true.obs;
@@ -45,8 +46,8 @@ class ServerConfigLogic extends GetxController {
 
     ipCtrl.addListener(() {
       if (isIP.value) {
-        authCtrl.text = 'http://${ipCtrl.text}:10008';
-        imApiCtrl.text = 'http://${ipCtrl.text}:10002';
+        authCtrl.text = 'http://${ipCtrl.text}:10000';
+        imApiCtrl.text = 'http://${ipCtrl.text}:10000';
         imWsCtrl.text = 'ws://${ipCtrl.text}:10001';
       } else {
         authCtrl.text = 'https://${ipCtrl.text}/chat/';
@@ -87,10 +88,11 @@ class ServerConfigLogic extends GetxController {
     OpenIM.iMManager.unInitSDK();
     HttpUtil.updateBaseURL(imApiCtrl.text);
     ApiService().setBaseUrl(imApiCtrl.text);
-    Get.find<IMController>().initOpenIM(resetStatus: true);
+    await Get.find<IMController>().initOpenIM(resetStatus: true);
     DataSp.removeLoginCertificate();
 
     IMViews.showToast(StrRes.serverSettingTips);
+    AppNavigator.startLogin();
   }
 
   void toggleTab(i) {

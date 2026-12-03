@@ -65,10 +65,12 @@ class GroupRequestsLogic extends GetxController {
   Future getApplicationListHelper() async {
     final list = await Future.wait([
       OpenIM.iMManager.groupManager.getGroupApplicationListAsRecipient(
-        req: GetGroupApplicationListAsRecipientReq(offset: recipientOffset, count: count),
+        req: GetGroupApplicationListAsRecipientReq(
+            offset: recipientOffset, count: count),
       ),
       OpenIM.iMManager.groupManager.getGroupApplicationListAsApplicant(
-        req: GetGroupApplicationListAsApplicantReq(offset: applicantOffset, count: count),
+        req: GetGroupApplicationListAsApplicantReq(
+            offset: applicantOffset, count: count),
       ),
     ]);
 
@@ -142,7 +144,8 @@ class GroupRequestsLogic extends GetxController {
     if (inviterList.isNotEmpty) {
       await OpenIM.iMManager.userManager
           .getUsersInfo(userIDList: inviterList)
-          .then((list) => userInfoList.assignAll(list.map((e) => e.simpleUserInfo).toList()));
+          .then((list) => userInfoList
+              .assignAll(list.map((e) => e.simpleUserInfo).toList()));
     }
 
     return allList;
@@ -182,17 +185,23 @@ class GroupRequestsLogic extends GetxController {
     });
   }
 
-  String getGroupName(GroupApplicationInfo info) => info.groupName ?? groupList[info.groupID]?.groupName ?? '';
+  String getGroupName(GroupApplicationInfo info) =>
+      info.groupName ?? groupList[info.groupID]?.groupName ?? '';
 
   String getInviterNickname(GroupApplicationInfo info) =>
-      (getMemberInfo(info.inviterUserID!)?.nickname) ?? (getUserInfo(info.inviterUserID!)?.nickname) ?? '-';
+      (getMemberInfo(info.inviterUserID!)?.nickname) ??
+      (getUserInfo(info.inviterUserID!)?.nickname) ??
+      '-';
 
-  GroupMembersInfo? getMemberInfo(inviterUserID) => memberList.firstWhereOrNull((e) => e.userID == inviterUserID);
+  GroupMembersInfo? getMemberInfo(inviterUserID) =>
+      memberList.firstWhereOrNull((e) => e.userID == inviterUserID);
 
-  UserInfo? getUserInfo(inviterUserID) => userInfoList.firstWhereOrNull((e) => e.userID == inviterUserID);
+  UserInfo? getUserInfo(inviterUserID) =>
+      userInfoList.firstWhereOrNull((e) => e.userID == inviterUserID);
 
   void handle(GroupApplicationInfo info) async {
-    var result = await AppNavigator.startProcessGroupRequests(applicationInfo: info);
+    var result =
+        await AppNavigator.startProcessGroupRequests(applicationInfo: info);
     if (result is int) {
       info.handleResult = result;
       list.refresh();
@@ -220,7 +229,8 @@ class GroupRequestsLogic extends GetxController {
       await LoadingView.singleton.wrap(
         asyncFunction: () => OpenIM.iMManager.groupManager.deleteGroupRequests(
           groupRequests: [
-            DeleteGroupRequest(groupID: info.groupID!, fromUserID: info.userID!),
+            DeleteGroupRequest(
+                groupID: info.groupID!, fromUserID: info.userID!),
           ],
         ),
       );

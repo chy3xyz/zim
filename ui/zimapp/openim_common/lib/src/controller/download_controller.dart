@@ -33,23 +33,31 @@ class DownloadController extends GetxController {
   }
 
   bool isExistMessageTask(Message message) =>
-      message.isFileType && null != message.fileElem?.sourceUrl && isExistTask(message.fileElem!.sourceUrl!);
+      message.isFileType &&
+      null != message.fileElem?.sourceUrl &&
+      isExistTask(message.fileElem!.sourceUrl!);
 
-  ValueNotifier<DownloadStatus> getStatus(Message message) => downloadTaskList[message.fileElem!.sourceUrl!]!.status;
+  ValueNotifier<DownloadStatus> getStatus(Message message) =>
+      downloadTaskList[message.fileElem!.sourceUrl!]!.status;
 
-  ValueNotifier<double> getProgress(Message message) => downloadTaskList[message.fileElem!.sourceUrl!]!.progress;
+  ValueNotifier<double> getProgress(Message message) =>
+      downloadTaskList[message.fileElem!.sourceUrl!]!.progress;
 
-  void addDownload(String url, {String? path, Function(String sandboxPath, String externalPath)? onCompleted}) {
+  void addDownload(String url,
+      {String? path,
+      Function(String sandboxPath, String externalPath)? onCompleted}) {
     Permissions.storage(() async {
       await _initDir();
-      var fileName = path?.isNotEmpty == true ? path!.split('/').last : downloadManager.getFileNameFromUrl(url);
+      var fileName = path?.isNotEmpty == true
+          ? path!.split('/').last
+          : downloadManager.getFileNameFromUrl(url);
       path ??= "$savedDir/$fileName";
       DownloadTask? task = await downloadManager.addDownload(url, path!);
       if (null != task) downloadTaskList[url] = task;
 
       task?.status.addListener(() async {
         if (task.status.value == DownloadStatus.completed) {
-          if (Platform.isIOS) {
+          if (PlatformCaps.isIOS) {
             onCompleted?.call(path!, path!);
 
             return;
@@ -66,7 +74,8 @@ class DownloadController extends GetxController {
             onCompleted?.call(path!, desPath);
           } else {
             final fileData = File(path!).readAsBytesSync();
-            final mimeType = lookupMimeType(path!) ?? (IMUtils.getMediaType(path!) ?? url.split('.').last);
+            final mimeType = lookupMimeType(path!) ??
+                (IMUtils.getMediaType(path!) ?? url.split('.').last);
             const rootFolderName = 'IM';
             const folderName = 'file';
 
@@ -80,7 +89,8 @@ class DownloadController extends GetxController {
                   onCompleted?.call(path!, filePath);
                 },
                 onError: (errorMessage) {
-                  Logger.print('Flutter MediaStore saveFile error: $errorMessage');
+                  Logger.print(
+                      'Flutter MediaStore saveFile error: $errorMessage');
                 });
           }
         }

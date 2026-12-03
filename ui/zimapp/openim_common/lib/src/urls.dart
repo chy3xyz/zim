@@ -70,7 +70,8 @@ class Urls {
   static String get setPersonalSetting => '$_meeting/set_personal_setting';
   static String get updateSetting => '$_meeting/update_meeting';
   static String get operateAllStream => '$_meeting/operate_meeting_all_stream';
-  static String get modifyParticipantName => '$_meeting/modify_meeting_participant_name';
+  static String get modifyParticipantName =>
+      '$_meeting/modify_meeting_participant_name';
   static String get kickParticipants => '$_meeting/remove_participants';
   static String get setMeetingHost => '$_meeting/set_meeting_host_info';
 

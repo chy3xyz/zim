@@ -31,7 +31,10 @@ class OAuthServiceFactory {
 
   /// Get all available OAuth services
   List<OAuthService> getAllServices() {
-    return OAuthProvider.values.map((provider) => getService(provider)).whereType<OAuthService>().toList();
+    return OAuthProvider.values
+        .map((provider) => getService(provider))
+        .whereType<OAuthService>()
+        .toList();
   }
 
   /// Clear all service caches
@@ -45,7 +48,8 @@ class OAuthServiceFactory {
   }
 
   /// Create service with custom configuration
-  OAuthService createServiceWithConfig(OAuthProvider provider, OAuthServiceConfig config) {
+  OAuthService createServiceWithConfig(
+      OAuthProvider provider, OAuthServiceConfig config) {
     switch (provider) {
       case OAuthProvider.email:
         // Email login implementation can be added here
@@ -142,7 +146,8 @@ class OAuthServiceManager {
   }
 
   /// Request additional permissions for specified provider
-  Future<AuthResult?> requestAdditionalScopes(OAuthProvider provider, List<String> scopes) async {
+  Future<AuthResult?> requestAdditionalScopes(
+      OAuthProvider provider, List<String> scopes) async {
     final service = _factory.getService(provider);
     return await service?.requestAdditionalScopes(scopes);
   }

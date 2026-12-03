@@ -7,7 +7,8 @@ import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 
 import 'robot_list_controller.dart';
 
-class SelectContactsFromRobotView extends GetView<SelectContactsFromRobotController> {
+class SelectContactsFromRobotView
+    extends GetView<SelectContactsFromRobotController> {
   const SelectContactsFromRobotView({super.key});
   @override
   Widget build(BuildContext context) {
@@ -55,7 +56,8 @@ class SelectContactsFromRobotView extends GetView<SelectContactsFromRobotControl
                     : ListView.builder(
                         physics: const BouncingScrollPhysics(),
                         itemCount: controller.agents.length,
-                        itemBuilder: (_, index) => _buildItemView(controller.agents[index]),
+                        itemBuilder: (_, index) =>
+                            _buildItemView(controller.agents[index]),
                       ),
               ),
             ),
@@ -90,7 +92,8 @@ class SelectContactsFromRobotView extends GetView<SelectContactsFromRobotControl
                       padding: EdgeInsets.only(right: 10.w),
                       child: ChatRadio(
                         checked: controller.selectContactsLogic.isChecked(info),
-                        enabled: !controller.selectContactsLogic.isDefaultChecked(info),
+                        enabled: !controller.selectContactsLogic
+                            .isDefaultChecked(info),
                       ),
                     ),
                   AvatarView(
@@ -104,6 +107,8 @@ class SelectContactsFromRobotView extends GetView<SelectContactsFromRobotControl
             ),
           ),
         );
-    return controller.selectContactsLogic.isMultiModel ? Obx(buildChild) : buildChild();
+    return controller.selectContactsLogic.isMultiModel
+        ? Obx(buildChild)
+        : buildChild();
   }
 }

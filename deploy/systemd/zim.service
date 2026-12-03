@@ -1,0 +1,41 @@
+[Unit]
+Description=ZIM instant-messaging server (Zig + zmodu)
+Documentation=https://github.com/chy3xyz/zim
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zim
+Group=zim
+WorkingDirectory=/opt/zim
+EnvironmentFile=/etc/zim/zim.env
+Environment=ZIM_CONFIG=/etc/zim/config.yaml
+ExecStart=/opt/zim/zim
+Restart=on-failure
+RestartSec=2
+# Give in-flight requests and the WS drain loop time to finish.
+TimeoutStopSec=40
+KillSignal=SIGTERM
+
+# --- hardening ---
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/zim
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# File descriptor headroom: WS connections are long-lived.
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

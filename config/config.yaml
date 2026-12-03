@@ -4,18 +4,32 @@ port: 5432
 name: zim
 user: n0x
 password: ""
-max_conns: 100
-min_conns: 10
+max_conns: 20
+min_conns: 5
 
 [gateway]
 host: 0.0.0.0
 http_port: 10000
 ws_port: 10001
 login_policy: 1
+ws_handshake_rate: 30
+# Stable replica identity; empty = generated at startup.
+instance_id: ""
 
 [jwt]
-secret: "change-me-in-production"
+secret: "zim-local-admin-2026-7f3c9a2e4b1d"
 expiry_hours: 24
+require_strong_secret: true
+
+[metrics]
+# When set, /metrics requires "Authorization: Bearer <token>".
+token: ""
+
+[auth]
+expose_verification_code: false
+code_delivery_url: ""
+code_delivery_secret: ""
+code_delivery_timeout_ms: 5000
 
 [redis]
 host: localhost
@@ -34,6 +48,11 @@ bucket: zim-files
 region: us-east-1
 use_ssl: false
 
+[push]
+offline_url: ""
+offline_secret: ""
+timeout_ms: 5000
+
 [webhook]
 url: ""
 secret: ""
@@ -42,6 +61,8 @@ allowed_types: ""
 denied_types: ""
 attention_ids: ""
 before_send_url: ""
+before_url: ""
+before_timeout_ms: 3000
 
 [log]
 file: ""

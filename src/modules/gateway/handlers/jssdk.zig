@@ -72,6 +72,7 @@ pub fn handleJssdkGetConversations(ctx: *http.Context, _: *GatewayRoutes.State) 
     const req = ctx.bindJson(Req) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     var convs = std.ArrayList(conversation_mod.Conversation).empty;
     defer convs.deinit(core.getAllocator());
     if (req.conversationIDs) |ids| {
@@ -97,6 +98,7 @@ pub fn handleJssdkGetActiveConversations(ctx: *http.Context, _: *GatewayRoutes.S
     const req = ctx.bindJson(Req) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const all = conversation_mod.getConversationsByOwner(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_all_conversations, @errorName(err));
     };

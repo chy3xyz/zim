@@ -7,7 +7,26 @@
 # Usage: scripts/ci.sh [--zmodu /path/to/zmodu]
 set -euo pipefail
 
+# Bound long-running probes so a protocol regression fails instead of hanging.
+run_bounded() {
+  local secs="$1"
+  shift
+  if command -v timeout > /dev/null 2>&1; then
+    timeout "$secs" "$@"
+  else
+    perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
+  fi
+}
+
 cd "$(dirname "$0")/../src"
+
+# Backend must be 100% Zig + zmodu. Go is reference-only and must never become
+# a build/runtime dependency again.
+if find . -type f \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) | grep -q .; then
+  echo "ERROR: Go files found in backend tree"
+  find . -type f \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \)
+  exit 1
+fi
 
 ZM="${ZM:-}"
 if [ -z "$ZM" ]; then
@@ -26,7 +45,7 @@ echo "== [2/5] zig build test"
 zig build test > /dev/null 2>&1 || { echo "test step failed"; exit 1; }
 
 echo "== [3/5] zig fmt --check"
-zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig modules/ proto/
+zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig sdk_smoke.zig sdk_cluster_smoke.zig gob_probe.zig sdk/ modules/ proto/
 
 echo "== [4/6] zmodu audit"
 "$ZM" audit .
@@ -56,7 +75,28 @@ if ! python3 ../scripts/ws_smoke.py 10000 10001 > /tmp/zim-ws-smoke.log 2>&1; th
   kill "$ZIM_PID" 2>/dev/null || true
   exit 1
 fi
+# gzip-compressed GOB full chain (OpenIM SDK compression=gzip path)
+if ! python3 ../scripts/ws_gzip_smoke.py 10000 10001 > /tmp/zim-gzip-smoke.log 2>&1; then
+  echo "WS gzip GOB smoke failed — see /tmp/zim-gzip-smoke.log"
+  kill "$ZIM_PID" 2>/dev/null || true
+  exit 1
+fi
+# Zig SDK E2E: gzip GOB handshake → 1001 → 1003 send → 2001 push delivery.
+# This is the Zig rewrite of the official Go SDK's transport layer.
+if ! run_bounded 90 ./zig-out/bin/sdk_smoke 10000 10001 > /tmp/zim-sdk-smoke.log 2>&1; then
+  echo "Zig SDK E2E smoke failed — see /tmp/zim-sdk-smoke.log"
+  cat /tmp/zim-sdk-smoke.log
+  kill "$ZIM_PID" 2>/dev/null || true
+  exit 1
+fi
 kill "$ZIM_PID" 2>/dev/null || true
 wait "$ZIM_PID" 2>/dev/null || true
+
+echo "== [6/6] cross-replica fanout (two instances, one PostgreSQL)"
+if ! bash ../scripts/cluster_smoke.sh > /tmp/zim-cluster-smoke.log 2>&1; then
+  echo "Cluster smoke failed — see /tmp/zim-cluster-smoke.log"
+  tail -40 /tmp/zim-cluster-smoke.log
+  exit 1
+fi
 
 echo "== CI PASS (all gates green)"

@@ -13,12 +13,17 @@ class AlertMessageController extends GetxController {
   final Map<String, Timer?> _aggregationTimers = {};
 
   // Configuration parameters
-  static const Duration _cooldownDuration = Duration(minutes: 2); // Cooldown time
-  static const Duration _aggregationDelay = Duration(seconds: 3); // Aggregation delay
-  static const int _maxImmediateNotifications = 2; // Maximum immediate notifications
+  static const Duration _cooldownDuration =
+      Duration(minutes: 2); // Cooldown time
+  static const Duration _aggregationDelay =
+      Duration(seconds: 3); // Aggregation delay
+  static const int _maxImmediateNotifications =
+      2; // Maximum immediate notifications
 
   void showAlertMessage(Message message) {
-    if (_isCurrentlyInChat(message) || !message.isNormalMessage || message.sendID == OpenIM.iMManager.userID) {
+    if (_isCurrentlyInChat(message) ||
+        !message.isNormalMessage ||
+        message.sendID == OpenIM.iMManager.userID) {
       return;
     }
 
@@ -44,12 +49,14 @@ class AlertMessageController extends GetxController {
   }
 
   /// Determine whether to show immediate notification
-  bool _shouldShowImmediateNotification(DateTime? lastTime, int pendingCount, DateTime now) {
+  bool _shouldShowImmediateNotification(
+      DateTime? lastTime, int pendingCount, DateTime now) {
     // First time receiving message, show immediately
     if (lastTime == null) return true;
 
     // Within cooldown time but hasn't reached max immediate notifications
-    if (now.difference(lastTime) < _cooldownDuration && pendingCount < _maxImmediateNotifications) {
+    if (now.difference(lastTime) < _cooldownDuration &&
+        pendingCount < _maxImmediateNotifications) {
       return true;
     }
 
@@ -62,16 +69,19 @@ class AlertMessageController extends GetxController {
   }
 
   /// Show immediate notification
-  void _showImmediateNotification(Message message, String conversationId, DateTime now) {
+  void _showImmediateNotification(
+      Message message, String conversationId, DateTime now) {
     showSnackbar(message);
     _lastNotificationTime[conversationId] = now;
-    _pendingMessageCount[conversationId] = (_pendingMessageCount[conversationId] ?? 0) + 1;
+    _pendingMessageCount[conversationId] =
+        (_pendingMessageCount[conversationId] ?? 0) + 1;
   }
 
   /// Schedule aggregated notification
   void _scheduleAggregatedNotification(Message message, String conversationId) {
     // Increase pending message count
-    _pendingMessageCount[conversationId] = (_pendingMessageCount[conversationId] ?? 0) + 1;
+    _pendingMessageCount[conversationId] =
+        (_pendingMessageCount[conversationId] ?? 0) + 1;
 
     // Cancel previous aggregation timer
     _aggregationTimers[conversationId]?.cancel();
@@ -105,7 +115,8 @@ class AlertMessageController extends GetxController {
 
   /// Check if currently in chat page
   bool _isCurrentlyInChat(Message message) {
-    if (!Get.isRegistered<ChatLogic>(tag: GetTags.chat) && !Get.isRegistered<ChatLogic>(tag: GetTags.chatPreview)) {
+    if (!Get.isRegistered<ChatLogic>(tag: GetTags.chat) &&
+        !Get.isRegistered<ChatLogic>(tag: GetTags.chatPreview)) {
       return true;
     }
 
@@ -155,13 +166,15 @@ class AlertMessageController extends GetxController {
   /// Show single message snackbar
   void showSnackbar(Message message) {
     final senderName = message.senderNickname ?? '';
-    final content = IMUtils.parseMsg(message, isConversation: true, replaceIdToNickname: true);
+    final content = IMUtils.parseMsg(message,
+        isConversation: true, replaceIdToNickname: true);
 
     _showSnackbar(message, title: senderName, content: content);
   }
 
   /// Common snackbar display method
-  void _showSnackbar(Message message, {required String title, required String content}) {
+  void _showSnackbar(Message message,
+      {required String title, required String content}) {
     Get.snackbar(
       title,
       content,
@@ -180,12 +193,15 @@ class AlertMessageController extends GetxController {
 
   /// Get group aggregated message text
   String _getGroupAggregatedMessage(String senderName, int count) {
-    return StrRes.groupAggregatedMessage.replaceFirst('{sender}', senderName).replaceFirst('{count}', count.toString());
+    return StrRes.groupAggregatedMessage
+        .replaceFirst('{sender}', senderName)
+        .replaceFirst('{count}', count.toString());
   }
 
   /// Get private aggregated message text
   String _getPrivateAggregatedMessage(int count) {
-    return StrRes.privateAggregatedMessage.replaceFirst('{count}', count.toString());
+    return StrRes.privateAggregatedMessage
+        .replaceFirst('{count}', count.toString());
   }
 
   /// Handle snackbar tap event
@@ -196,11 +212,14 @@ class AlertMessageController extends GetxController {
     final conversationId = message.groupID ?? message.sendID ?? 'unknown';
     _clearNotificationMarks(conversationId);
 
-    final sessionType = message.isGroupChat ? ConversationType.superGroup : ConversationType.single;
+    final sessionType = message.isGroupChat
+        ? ConversationType.superGroup
+        : ConversationType.single;
     final sourceID = message.isGroupChat ? message.groupID : message.sendID;
-    final conversationInfo =
-        await OpenIM.iMManager.conversationManager.getOneConversation(sourceID: sourceID!, sessionType: sessionType);
-    AppNavigator.startChat(conversationInfo: conversationInfo, isPreviewChat: true);
+    final conversationInfo = await OpenIM.iMManager.conversationManager
+        .getOneConversation(sourceID: sourceID!, sessionType: sessionType);
+    AppNavigator.startChat(
+        conversationInfo: conversationInfo, isPreviewChat: true);
   }
 
   /// Clear notification marks for a specific conversation

@@ -89,6 +89,6 @@ class TagNotificationDetailLogic extends GetxController {
           faceURL: info.user.faceUrl);
     } else if (info is TagInfo) {
       // AppNavigator.startCreateTagGroup(tagInfo: info);
-    } 
+    }
   }
 }

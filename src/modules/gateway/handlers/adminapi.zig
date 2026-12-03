@@ -13,6 +13,7 @@ const http = zmodu.http;
 const admin_mod = @import("../../admin.zig");
 const auth_mod = @import("../../auth.zig");
 const config_mod = @import("../../config.zig");
+const user_mod = @import("../../user.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
@@ -21,8 +22,13 @@ const sendFail = helpers.sendFail;
 /// Admin gate: valid token (authMiddleware) + admin secret header.
 fn requireAdmin(ctx: *http.Context) bool {
     const cfg = config_mod.getConfig();
+    if (config_mod.isWeakJwtSecret(cfg.jwt.secret)) return false;
     const provided = ctx.header("X-Admin-Secret") orelse return false;
-    return std.mem.eql(u8, provided, cfg.jwt.secret);
+    if (!std.mem.eql(u8, provided, cfg.jwt.secret)) return false;
+    // A valid token is not enough: the token owner must be an app manager.
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return false;
+    const user = user_mod.getUser(caller) catch null;
+    return user != null and user.?.app_manager_level > 0;
 }
 
 pub fn handleAdminLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -77,6 +83,8 @@ pub fn handleBlockAdd(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void
     };
     // Kick live sessions so the ban takes effect immediately.
     @import("../../websocket.zig").kickUser(req.userID, "account blocked by admin");
+    // Other replicas may hold the socket; the origin instance skips itself.
+    @import("../../ws_fanout.zig").publishKick(&.{req.userID});
     return sendOk(ctx, null);
 }
 

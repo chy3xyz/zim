@@ -1,6 +1,7 @@
 const std = @import("std");
 const core = @import("core");
 const gob = @import("../gob.zig");
+const gzip = @import("gzip.zig");
 
 // OpenIM WebSocket protocol constants
 pub const WSGetNewestSeq = 1001;
@@ -39,6 +40,7 @@ pub const WSClient = struct {
     platform_id: i32 = 0,
     is_background: bool = false,
     is_gob_client: bool = false,
+    compression_gzip: bool = false,
 
     pub fn sendText(self: *WSClient, payload: []const u8) !void {
         try self.sendFrame(0x1, payload);
@@ -49,32 +51,45 @@ pub const WSClient = struct {
     }
 
     pub fn sendFrame(self: *WSClient, opcode: u8, payload: []const u8) !void {
+        var send_payload = payload;
+        var send_opcode = opcode;
+        var compressed: ?[]u8 = null;
+        defer if (compressed) |c| core.getAllocator().free(c);
+
+        if (self.compression_gzip) {
+            compressed = try gzip.compress(core.getAllocator(), payload);
+            send_payload = compressed.?;
+            // Compressed bytes are not UTF-8; the SDK expects a binary frame
+            // and decompresses based on the negotiated connection flag.
+            send_opcode = 0x2;
+        }
+
         if (self.framer) |f| {
             const framer: *@import("zmodu").im.WsFramer = @ptrCast(@alignCast(f));
-            if (opcode == 0x2) return framer.writeBinary(payload);
-            return framer.writeText(payload);
+            if (send_opcode == 0x2) return framer.writeBinary(send_payload);
+            return framer.writeText(send_payload);
         }
         var header_buf: [14]u8 = undefined;
         var header_len: usize = 2;
 
-        header_buf[0] = 0x80 | opcode; // FIN = 1
+        header_buf[0] = 0x80 | send_opcode; // FIN = 1
 
-        if (payload.len < 126) {
-            header_buf[1] = @intCast(payload.len);
-        } else if (payload.len < 65536) {
+        if (send_payload.len < 126) {
+            header_buf[1] = @intCast(send_payload.len);
+        } else if (send_payload.len < 65536) {
             header_buf[1] = 126;
-            std.mem.writeInt(u16, header_buf[2..4], @intCast(payload.len), .big);
+            std.mem.writeInt(u16, header_buf[2..4], @intCast(send_payload.len), .big);
             header_len = 4;
         } else {
             header_buf[1] = 127;
-            std.mem.writeInt(u64, header_buf[2..10], payload.len, .big);
+            std.mem.writeInt(u64, header_buf[2..10], send_payload.len, .big);
             header_len = 10;
         }
 
         var write_buf: [4096]u8 = undefined;
         var w = self.stream.writer(g_io, &write_buf);
         try w.interface.writeAll(header_buf[0..header_len]);
-        try w.interface.writeAll(payload);
+        try w.interface.writeAll(send_payload);
     }
 
     pub fn close(self: *WSClient) void {
@@ -126,7 +141,7 @@ pub fn sendWSResponse(client: *WSClient, req_id: i32, msg_incr: []const u8, oper
         client.sendBinary(encoded) catch {};
     } else {
         // JSON response: data contains base64-encoded protobuf
-        const encoder = std.base64.url_safe.Encoder;
+        const encoder = std.base64.standard.Encoder;
         var b64_buf: [65536]u8 = undefined;
         const b64_data = encoder.encode(&b64_buf, data_bytes);
 

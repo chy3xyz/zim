@@ -27,13 +27,17 @@ class GroupReadListLogic extends GetxController {
     clientMsgID = Get.arguments['clientMsgID'];
     queryHasReadMembersList();
     queryUnreadMemberList();
-    recvGroupReadReceiptSubject = imLogic.recvGroupReadReceiptSubject.listen((GroupMessageReceipt receipt) {
+    recvGroupReadReceiptSubject = imLogic.recvGroupReadReceiptSubject
+        .listen((GroupMessageReceipt receipt) {
       if (receipt.conversationID == conversationID) {
-        final msg = receipt.groupMessageReadInfo.firstWhereOrNull((element) => element.clientMsgID == clientMsgID);
+        final msg = receipt.groupMessageReadInfo
+            .firstWhereOrNull((element) => element.clientMsgID == clientMsgID);
         if (msg != null) {
           hasReadMemberList.assignAll((msg.readMembers?.toList() ?? []));
           unreadMemberList.removeWhere((element) {
-            return msg.readMembers?.firstWhereOrNull((e) => e.userID == element.userID) != null;
+            return msg.readMembers
+                    ?.firstWhereOrNull((e) => e.userID == element.userID) !=
+                null;
           });
         }
       }
@@ -49,8 +53,8 @@ class GroupReadListLogic extends GetxController {
   }
 
   void queryHasReadMembersList() async {
-    final list =
-        await OpenIM.iMManager.messageManager.getGroupMessageReaderList(conversationID, clientMsgID, count: count);
+    final list = await OpenIM.iMManager.messageManager
+        .getGroupMessageReaderList(conversationID, clientMsgID, count: count);
     hasReadMemberList.assignAll(list);
 
     if (list.length <= count) {
@@ -62,7 +66,8 @@ class GroupReadListLogic extends GetxController {
 
   void queryUnreadMemberList() async {
     final list = await OpenIM.iMManager.messageManager
-        .getGroupMessageReaderList(conversationID, clientMsgID, filter: 1, count: count);
+        .getGroupMessageReaderList(conversationID, clientMsgID,
+            filter: 1, count: count);
 
     unreadMemberList.assignAll(list);
     if (list.length <= count) {

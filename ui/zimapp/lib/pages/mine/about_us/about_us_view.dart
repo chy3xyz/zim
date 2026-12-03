@@ -1,4 +1,3 @@
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -44,7 +43,7 @@ class AboutUsPage extends StatelessWidget {
                   color: Styles.c_E8EAEF,
                   height: .5,
                 ),
-                // if (Platform.isAndroid)
+                // if (PlatformCaps.isAndroid)
                 GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onTap: logic.checkUpdate,

@@ -51,11 +51,13 @@ pub const AuthPersistence = struct {
                 drv,
                 "SELECT user_id, token, platform_id, EXTRACT(EPOCH FROM expire_time)::bigint AS expire_time FROM auth_tokens WHERE token = $1 AND expire_time > NOW() LIMIT 1",
                 &.{.{ .string = token }},
-            ) catch return error.InvalidToken) orelse error.InvalidToken;
+            ) catch |err| return err) orelse error.InvalidToken;
         }
         const sql = "SELECT user_id, token, platform_id, EXTRACT(EPOCH FROM expire_time)::bigint FROM auth_tokens WHERE token = $1 AND expire_time > NOW() LIMIT 1";
         const params = &[_]db_mod.QueryParam{.{ .string = token }};
-        const result = self.db.queryParams(sql, params) catch return error.InvalidToken;
+        // A pool/DB failure is not an invalid token: callers must answer 503,
+        // not 401, or a saturated database logs every user out.
+        const result = self.db.queryParams(sql, params) catch |err| return err;
         defer freeResult(self.allocator, result);
 
         if (result.row_count == 0) return error.InvalidToken;
@@ -113,7 +115,7 @@ pub const AuthPersistence = struct {
                 return error.DatabaseError;
             };
 
-            std.log.info("Verification code for {s}: {s}", .{ key, code });
+            std.log.debug("Verification code generated for {s}", .{key});
             return code;
         }
 
@@ -141,8 +143,18 @@ pub const AuthPersistence = struct {
             .{ .bigint = expire_time },
         });
 
-        std.log.info("Verification code for {s}: {s}", .{ key, code });
+        std.log.debug("Verification code generated for {s}", .{key});
         return code;
+    }
+
+    pub fn deleteVerificationCode(self: *AuthPersistence, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8) void {
+        const key = if (phone_number) |p| std.fmt.allocPrint(self.allocator, "{s}:{s}", .{ area_code orelse "", p }) catch return else if (email) |e| self.allocator.dupe(u8, e) catch return else return;
+        defer self.allocator.free(key);
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch {};
+            return;
+        }
+        _ = self.db.execParams("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch {};
     }
 
     pub fn checkVerificationCode(self: *AuthPersistence, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8, code: []const u8) bool {

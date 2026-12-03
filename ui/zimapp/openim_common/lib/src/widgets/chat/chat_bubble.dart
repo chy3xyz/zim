@@ -33,7 +33,8 @@ class ChatBubble extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
         alignment: alignment,
         decoration: BoxDecoration(
-          color: backgroundColor ?? (isISend ? Styles.c_CCE7FE : Styles.c_F4F5F7),
+          color:
+              backgroundColor ?? (isISend ? Styles.c_CCE7FE : Styles.c_F4F5F7),
           borderRadius: borderRadius(isISend),
         ),
         child: child,

@@ -32,6 +32,7 @@ class _ChatAppState extends State<ChatApp> {
   Widget build(BuildContext context) {
     return AppView(
       builder: (locale, builder) => GetMaterialApp(
+        title: 'ZIM',
         debugShowCheckedModeBanner: true,
         enableLog: true,
         builder: builder,
@@ -52,7 +53,9 @@ class _ChatAppState extends State<ChatApp> {
         getPages: AppPages.routes,
         initialBinding: InitBinding(),
         initialRoute: AppRoutes.splash,
-        navigatorObservers: [routeObserver], // Register route observer for page visibility tracking
+        navigatorObservers: [
+          routeObserver
+        ], // Register route observer for page visibility tracking
         theme: AppThemes.lightTheme,
         darkTheme: AppThemes.darkTheme,
         themeMode: themeController.themeMode,

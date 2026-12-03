@@ -4,8 +4,8 @@ export async function getUserList(params: API.UserManage.GetUserParams) {
   return request<{ data: API.UserManage.GetUserResult }>('/user/search/full', {
     method: 'POST',
     data: {
-      ...params,
-      normal: 1,
+      keyword: params.keyword ?? '',
+      limit: params.pagination?.showNumber ?? 20,
     },
     headers: {
       isAccount: true,

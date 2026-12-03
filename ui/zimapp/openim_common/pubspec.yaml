@@ -17,6 +17,7 @@ dependencies:
   talker_dio_logger: ^5.0.0
   hive: ^2.2.3
   hive_flutter: ^1.1.0
+  flutter_secure_storage: ^10.0.0
   shared_preferences: ^2.0.18
   sprintf: ^7.0.0
   uuid: ^4.2.1

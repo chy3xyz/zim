@@ -107,7 +107,8 @@ class CacheController extends GetxController {
   }
 
   Future<void> deleteCallRecords(CallRecords records) async {
-    callRecordList.removeWhere((element) => element.userID == records.userID && element.date == records.date);
+    callRecordList.removeWhere((element) =>
+        element.userID == records.userID && element.date == records.date);
     await callRecordBox?.put(userID, callRecordList.value);
   }
 

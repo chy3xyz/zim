@@ -122,6 +122,10 @@ class BuildTagNotificationLogic extends GetxController {
         userIDList.add(info.userID!);
       }
     }
-    return {"tagIDList": tagIDList, "userIDList": userIDList, "groupIDList": groupIDList};
+    return {
+      "tagIDList": tagIDList,
+      "userIDList": userIDList,
+      "groupIDList": groupIDList
+    };
   }
 }

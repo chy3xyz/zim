@@ -197,14 +197,18 @@ class ImageRes {
   static const toolboxCard1 = "$_dir/ic_toolbox_card1.webp";
   static const toolboxFile1 = "$_dir/ic_toolbox_file1.webp";
   static const toolboxLocation1 = "$_dir/ic_toolbox_location1.webp";
-  static const toolboxDirectionalMessage = "$_dir/ic_toolbox_directional_message.webp";
-  static const toolboxFavoriteMessage = "$_dir/ic_toolbox_directional_message.webp";
+  static const toolboxDirectionalMessage =
+      "$_dir/ic_toolbox_directional_message.webp";
+  static const toolboxFavoriteMessage =
+      "$_dir/ic_toolbox_directional_message.webp";
   static const tagIcon = "$_dir/ic_tag_icon.webp";
   static const momentsIcon = "$_dir/ic_moments.webp";
   static const forwardIcon = '$_dir/ic_forward_icon.webp';
   static const saveIcon = '$_dir/ic_save_icon.webp';
-  static const conversationMessageIsRead = '$_dir/ic_conversation_msg_is_read.webp';
-  static const conversationMessageIsSending = '$_dir/ic_conversation_message_is_sending.webp';
+  static const conversationMessageIsRead =
+      '$_dir/ic_conversation_msg_is_read.webp';
+  static const conversationMessageIsSending =
+      '$_dir/ic_conversation_message_is_sending.webp';
   static const githubLoginIcon = '$_dir/ic_3rd_login_github.webp';
   static const googleLoginIcon = '$_dir/ic_3rd_login_google.webp';
   static const emailLoginIcon = '$_dir/ic_3rd_login_email.webp';

@@ -1,7 +1,12 @@
 const std = @import("std");
-const pb = @import("protobuf.zig");
+pub const pb = @import("protobuf.zig");
 
 // OpenIM sdkws protobuf message definitions (lightweight codec).
+
+pub const MsgOption = struct {
+    key: []const u8 = "",
+    value: bool = false,
+};
 
 pub const MsgData = struct {
     send_id: []const u8 = "",
@@ -21,6 +26,7 @@ pub const MsgData = struct {
     create_time: i64 = 0,
     status: i32 = 0,
     is_read: bool = false,
+    options: []const MsgOption = &.{},
     at_user_id_list: []const []const u8 = &.{},
     attached_info: []const u8 = "",
     ex: []const u8 = "",
@@ -47,6 +53,13 @@ pub const MsgData = struct {
         if (self.create_time != 0) try enc.encodeInt64(16, self.create_time);
         if (self.status != 0) try enc.encodeInt32(17, self.status);
         if (self.is_read) try enc.encodeBool(18, self.is_read);
+        for (self.options) |opt| {
+            var opt_enc = pb.Encoder.init(allocator);
+            defer opt_enc.deinit();
+            if (opt.key.len > 0) try opt_enc.encodeString(1, opt.key);
+            if (opt.value) try opt_enc.encodeBool(2, opt.value);
+            try enc.encodeEmbedded(19, opt_enc.bytes());
+        }
         for (self.at_user_id_list) |uid| try enc.encodeString(21, uid);
         if (self.attached_info.len > 0) try enc.encodeString(22, self.attached_info);
         if (self.ex.len > 0) try enc.encodeString(23, self.ex);
@@ -63,6 +76,8 @@ pub const MsgData = struct {
         var msg = MsgData{};
         var at_list = std.ArrayList([]const u8).empty;
         defer at_list.deinit(allocator);
+        var option_list = std.ArrayList(MsgOption).empty;
+        defer option_list.deinit(allocator);
 
         var dec = pb.Decoder.init(data);
         while (!dec.eof()) {
@@ -85,6 +100,21 @@ pub const MsgData = struct {
                 16 => msg.create_time = @intCast(try dec.decodeVarint()),
                 17 => msg.status = @intCast(try dec.decodeVarint()),
                 18 => msg.is_read = (try dec.decodeVarint()) != 0,
+                19 => {
+                    const sub = try dec.decodeBytesSlice();
+                    var opt_dec = pb.Decoder.init(sub);
+                    var key: []const u8 = "";
+                    var value = false;
+                    while (!opt_dec.eof()) {
+                        const otag = try opt_dec.decodeTag();
+                        switch (otag.field_number) {
+                            1 => key = try allocator.dupe(u8, try opt_dec.decodeBytesSlice()),
+                            2 => value = (try opt_dec.decodeVarint()) != 0,
+                            else => try opt_dec.skipField(otag.wire_type),
+                        }
+                    }
+                    try option_list.append(allocator, .{ .key = key, .value = value });
+                },
                 20 => {
                     const sub = try dec.decodeBytesSlice();
                     msg.offline_push_info = try OfflinePushInfo.decode(sub, allocator);
@@ -96,7 +126,34 @@ pub const MsgData = struct {
             }
         }
         msg.at_user_id_list = try at_list.toOwnedSlice(allocator);
+        msg.options = try option_list.toOwnedSlice(allocator);
         return msg;
+    }
+
+    /// Release every allocation made by `decode`. Never call this on a
+    /// `MsgData` whose fields borrow server-side memory.
+    pub fn freeDecoded(self: MsgData, allocator: std.mem.Allocator) void {
+        allocator.free(self.send_id);
+        allocator.free(self.recv_id);
+        allocator.free(self.group_id);
+        allocator.free(self.client_msg_id);
+        allocator.free(self.server_msg_id);
+        allocator.free(self.sender_nickname);
+        allocator.free(self.sender_face_url);
+        allocator.free(self.content);
+        allocator.free(self.attached_info);
+        allocator.free(self.ex);
+        for (self.options) |opt| allocator.free(opt.key);
+        allocator.free(self.options);
+        for (self.at_user_id_list) |u| allocator.free(u);
+        allocator.free(self.at_user_id_list);
+        if (self.offline_push_info) |opi| {
+            allocator.free(opi.title);
+            allocator.free(opi.desc);
+            allocator.free(opi.ex);
+            allocator.free(opi.ios_push_sound);
+            allocator.free(opi.signal_info);
+        }
     }
 };
 
@@ -230,15 +287,62 @@ pub const PullMsgs = struct {
         if (self.end_seq != 0) try enc.encodeInt64(3, self.end_seq);
         return try allocator.dupe(u8, enc.bytes());
     }
+
+    pub fn decode(data: []const u8, allocator: std.mem.Allocator) !PullMsgs {
+        var list = std.ArrayList(MsgData).empty;
+        errdefer {
+            for (list.items) |m| m.freeDecoded(allocator);
+            list.deinit(allocator);
+        }
+        var out = PullMsgs{};
+        var dec = pb.Decoder.init(data);
+        while (!dec.eof()) {
+            const tag = dec.decodeTag() catch break;
+            switch (tag.field_number) {
+                1 => try list.append(allocator, try MsgData.decode(try dec.decodeBytesSlice(), allocator)),
+                2 => out.is_end = (try dec.decodeVarint()) != 0,
+                3 => out.end_seq = @intCast(try dec.decodeVarint()),
+                else => try dec.skipField(tag.wire_type),
+            }
+        }
+        out.msgs = try list.toOwnedSlice(allocator);
+        return out;
+    }
+};
+
+pub const PullMsgsEntry = struct {
+    conversation_id: []const u8 = "",
+    msgs: PullMsgs = .{},
+
+    pub fn encode(self: PullMsgsEntry, allocator: std.mem.Allocator) ![]u8 {
+        var enc = pb.Encoder.init(allocator);
+        defer enc.deinit();
+        if (self.conversation_id.len > 0) try enc.encodeString(1, self.conversation_id);
+        const sub = try self.msgs.encode(allocator);
+        defer allocator.free(sub);
+        try enc.encodeEmbedded(2, sub);
+        return try allocator.dupe(u8, enc.bytes());
+    }
 };
 
 pub const PullMessageBySeqsResp = struct {
-    // Simplified: map<string, PullMsgs> is complex; we use a single conversation for now.
+    msgs: []const PullMsgsEntry = &.{},
+    notification_msgs: []const PullMsgsEntry = &.{},
 
     pub fn encode(self: PullMessageBySeqsResp, allocator: std.mem.Allocator) ![]u8 {
-        _ = self;
-        _ = allocator;
-        return &[_]u8{};
+        var enc = pb.Encoder.init(allocator);
+        defer enc.deinit();
+        for (self.msgs) |entry| {
+            const sub = try entry.encode(allocator);
+            defer allocator.free(sub);
+            try enc.encodeEmbedded(1, sub);
+        }
+        for (self.notification_msgs) |entry| {
+            const sub = try entry.encode(allocator);
+            defer allocator.free(sub);
+            try enc.encodeEmbedded(2, sub);
+        }
+        return try allocator.dupe(u8, enc.bytes());
     }
 };
 
@@ -266,15 +370,36 @@ pub const GetMaxSeqReq = struct {
     }
 };
 
+pub const SeqMapEntry = struct {
+    conversation_id: []const u8 = "",
+    seq: i64 = 0,
+
+    pub fn encode(self: SeqMapEntry, allocator: std.mem.Allocator) ![]u8 {
+        var enc = pb.Encoder.init(allocator);
+        defer enc.deinit();
+        if (self.conversation_id.len > 0) try enc.encodeString(1, self.conversation_id);
+        if (self.seq != 0) try enc.encodeInt64(2, self.seq);
+        return try allocator.dupe(u8, enc.bytes());
+    }
+};
+
 pub const GetMaxSeqResp = struct {
-    max_seqs: i64 = 0,
-    min_seqs: i64 = 0,
+    max_seqs: []const SeqMapEntry = &.{},
+    min_seqs: []const SeqMapEntry = &.{},
 
     pub fn encode(self: GetMaxSeqResp, allocator: std.mem.Allocator) ![]u8 {
         var enc = pb.Encoder.init(allocator);
         defer enc.deinit();
-        if (self.max_seqs != 0) try enc.encodeInt64(1, self.max_seqs);
-        if (self.min_seqs != 0) try enc.encodeInt64(2, self.min_seqs);
+        for (self.max_seqs) |entry| {
+            const sub = try entry.encode(allocator);
+            defer allocator.free(sub);
+            try enc.encodeEmbedded(1, sub);
+        }
+        for (self.min_seqs) |entry| {
+            const sub = try entry.encode(allocator);
+            defer allocator.free(sub);
+            try enc.encodeEmbedded(2, sub);
+        }
         return try allocator.dupe(u8, enc.bytes());
     }
 };
@@ -411,20 +536,88 @@ pub const GetConvMaxReadSeqResp = struct {
 
 // PushMessages wraps PullMsgs grouped by conversation (used for server push 2001)
 pub const PushMessages = struct {
-    // Simplified: single conversation push for now
-    msgs: PullMsgs = .{},
-    notification_msgs: PullMsgs = .{},
+    /// `map<string, PullMsgs>` — one entry per conversation, exactly like the
+    /// upstream proto. A flat `PullMsgs` here is rejected by the official SDK
+    /// (`proto.Unmarshal` reads the first key as a string → invalid UTF-8).
+    msgs: []const PushMsgsEntry = &.{},
+    notification_msgs: []const PushMsgsEntry = &.{},
 
     pub fn encode(self: PushMessages, allocator: std.mem.Allocator) ![]u8 {
         var enc = pb.Encoder.init(allocator);
         defer enc.deinit();
-        const msgs_sub = try self.msgs.encode(allocator);
-        defer allocator.free(msgs_sub);
-        try enc.encodeEmbedded(1, msgs_sub);
-        const notif_sub = try self.notification_msgs.encode(allocator);
-        defer allocator.free(notif_sub);
-        try enc.encodeEmbedded(2, notif_sub);
+        for (self.msgs) |entry| {
+            const sub = try entry.encode(allocator);
+            defer allocator.free(sub);
+            try enc.encodeEmbedded(1, sub);
+        }
+        for (self.notification_msgs) |entry| {
+            const sub = try entry.encode(allocator);
+            defer allocator.free(sub);
+            try enc.encodeEmbedded(2, sub);
+        }
         return try allocator.dupe(u8, enc.bytes());
+    }
+
+    pub fn decode(data: []const u8, allocator: std.mem.Allocator) !PushMessages {
+        var msgs = std.ArrayList(PushMsgsEntry).empty;
+        errdefer {
+            for (msgs.items) |e| e.deinit(allocator);
+            msgs.deinit(allocator);
+        }
+        var notif = std.ArrayList(PushMsgsEntry).empty;
+        errdefer {
+            for (notif.items) |e| e.deinit(allocator);
+            notif.deinit(allocator);
+        }
+        var dec = pb.Decoder.init(data);
+        while (!dec.eof()) {
+            const tag = dec.decodeTag() catch break;
+            switch (tag.field_number) {
+                1 => try msgs.append(allocator, try PushMsgsEntry.decode(try dec.decodeBytesSlice(), allocator)),
+                2 => try notif.append(allocator, try PushMsgsEntry.decode(try dec.decodeBytesSlice(), allocator)),
+                else => try dec.skipField(tag.wire_type),
+            }
+        }
+        return .{
+            .msgs = try msgs.toOwnedSlice(allocator),
+            .notification_msgs = try notif.toOwnedSlice(allocator),
+        };
+    }
+};
+
+/// One `map<string, PullMsgs>` entry: field 1 = conversation ID, field 2 = pull.
+pub const PushMsgsEntry = struct {
+    conversation_id: []const u8 = "",
+    pull: PullMsgs = .{},
+
+    pub fn encode(self: PushMsgsEntry, allocator: std.mem.Allocator) ![]u8 {
+        var enc = pb.Encoder.init(allocator);
+        defer enc.deinit();
+        if (self.conversation_id.len > 0) try enc.encodeString(1, self.conversation_id);
+        const sub = try self.pull.encode(allocator);
+        defer allocator.free(sub);
+        try enc.encodeEmbedded(2, sub);
+        return try allocator.dupe(u8, enc.bytes());
+    }
+
+    pub fn decode(data: []const u8, allocator: std.mem.Allocator) !PushMsgsEntry {
+        var out = PushMsgsEntry{};
+        var dec = pb.Decoder.init(data);
+        while (!dec.eof()) {
+            const tag = dec.decodeTag() catch break;
+            switch (tag.field_number) {
+                1 => out.conversation_id = try allocator.dupe(u8, try dec.decodeBytesSlice()),
+                2 => out.pull = try PullMsgs.decode(try dec.decodeBytesSlice(), allocator),
+                else => try dec.skipField(tag.wire_type),
+            }
+        }
+        return out;
+    }
+
+    pub fn deinit(self: PushMsgsEntry, allocator: std.mem.Allocator) void {
+        allocator.free(self.conversation_id);
+        for (self.pull.msgs) |m| m.freeDecoded(allocator);
+        allocator.free(self.pull.msgs);
     }
 };
 
@@ -521,13 +714,13 @@ pub const GetLastMessageReq = struct {
     }
 };
 
-// GetLastMessageResp (1007) - map of conversationID -> MsgData
-pub const GetLastMessageResp = struct {
-    // Simplified: encode single conversation preview for now
+// GetLastMessageResp (1007): map<string, MsgData> msgs = 1.
+// A protobuf map is encoded as repeated entry messages (key=1, value=2).
+pub const LastMessageEntry = struct {
     conversation_id: []const u8 = "",
     msg: ?MsgData = null,
 
-    pub fn encode(self: GetLastMessageResp, allocator: std.mem.Allocator) ![]u8 {
+    pub fn encode(self: LastMessageEntry, allocator: std.mem.Allocator) ![]u8 {
         var enc = pb.Encoder.init(allocator);
         defer enc.deinit();
         if (self.conversation_id.len > 0) try enc.encodeString(1, self.conversation_id);
@@ -535,6 +728,21 @@ pub const GetLastMessageResp = struct {
             const sub = try m.encode(allocator);
             defer allocator.free(sub);
             try enc.encodeEmbedded(2, sub);
+        }
+        return try allocator.dupe(u8, enc.bytes());
+    }
+};
+
+pub const GetLastMessageResp = struct {
+    msgs: []const LastMessageEntry = &.{},
+
+    pub fn encode(self: GetLastMessageResp, allocator: std.mem.Allocator) ![]u8 {
+        var enc = pb.Encoder.init(allocator);
+        defer enc.deinit();
+        for (self.msgs) |entry| {
+            const sub = try entry.encode(allocator);
+            defer allocator.free(sub);
+            try enc.encodeEmbedded(1, sub);
         }
         return try allocator.dupe(u8, enc.bytes());
     }

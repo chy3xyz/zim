@@ -31,6 +31,9 @@ pub fn sendMessage(input: MessageSendInput) !Message {
 pub fn getMessages(conversation_id: []const u8, offset: i64, limit: i64) ![]Message {
     return root.getService().getMessages(conversation_id, offset, limit);
 }
+pub fn getLatestMessage(conversation_id: []const u8) !?Message {
+    return root.getService().pers.getLatest(conversation_id);
+}
 pub fn getMessagesBySeqRange(conversation_id: []const u8, begin_seq: i64, end_seq: i64, limit: i64, ascending: bool) ![]Message {
     return root.getService().getMessagesBySeqRange(conversation_id, begin_seq, end_seq, limit, ascending);
 }
@@ -94,6 +97,6 @@ pub fn getGroupMessageHasRead(conversation_id: []const u8, client_msg_id: []cons
 pub fn sendBusinessNotification(recv_id: []const u8, content: []const u8) !Message {
     return root.getService().sendBusinessNotification(recv_id, content);
 }
-pub fn deleteMsgPhysical(conversation_id: []const u8, msg_ids: []const []const u8) !usize {
-    return root.getService().deleteMsgPhysical(conversation_id, msg_ids);
+pub fn deleteMsgPhysical(conversation_id: []const u8, msg_ids: []const []const u8, user_id: []const u8) !usize {
+    return root.getService().deleteMsgPhysical(conversation_id, msg_ids, user_id);
 }

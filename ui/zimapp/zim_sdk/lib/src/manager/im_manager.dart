@@ -98,6 +98,9 @@ class IMManager {
           "isLogStandardOutput": isLogStandardOutput,
           "logFilePath": logFilePath,
           'systemType': 'flutter',
+          // The in-process channel keeps the listener object, so connect
+          // events can be dispatched without a platform serialization layer.
+          "listener": listener,
           "operationID": Utils.checkOperationID(operationID),
         },
       ),

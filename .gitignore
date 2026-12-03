@@ -23,3 +23,7 @@ ui/**/Pods/
 *.jsonl
 *.jsonl.*
 __pycache__/
+src/logs/
+
+# Android R8 output (45MB mapping.txt)
+ui/zimapp/android/app/proguard/

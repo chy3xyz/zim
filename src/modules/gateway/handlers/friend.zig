@@ -9,6 +9,7 @@ const http = zmodu.http;
 const user_mod = @import("../../user.zig");
 const friend_mod = @import("../../friend.zig");
 const dto = @import("../dto.zig");
+const sync_delta = @import("../sync_delta.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
@@ -22,6 +23,7 @@ pub fn handleAddBlack(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void
     const req = ctx.bindJson(BlackReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     friend_mod.addBlack(req.ownerUserID, req.blockUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.add_black, @errorName(err));
     };
@@ -37,6 +39,7 @@ pub fn handleAddFriend(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     const req = ctx.bindJson(AddFriendReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.fromUserID);
     _ = friend_mod.sendFriendRequest(req.fromUserID, req.toUserID, req.reqMsg) catch |err| {
         return sendFail(ctx, core.ErrorCode.add_friend, @errorName(err));
     };
@@ -51,6 +54,7 @@ pub fn handleDeleteFriend(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const req = ctx.bindJson(DelReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     _ = friend_mod.deleteFriend(req.ownerUserID, req.friendUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.delete_friend, @errorName(err));
     };
@@ -95,6 +99,7 @@ pub fn handleFriendResponse(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     const req = ctx.bindJson(RespReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.toUserID);
     friend_mod.respondFriendRequest(req.fromUserID, req.toUserID, req.handleResult == 1, req.handleMsg) catch |err| {
         return sendFail(ctx, core.ErrorCode.friend_response, @errorName(err));
     };
@@ -108,6 +113,7 @@ pub fn handleGetBlackList(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const req = ctx.bindJson(ListReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const blacks = friend_mod.getBlacks(req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_black_list, @errorName(err));
     };
@@ -129,6 +135,7 @@ pub fn handleGetDesignatedFriendApply(ctx: *http.Context, _: *GatewayRoutes.Stat
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const all_requests = friend_mod.getFriendRequests(req.userID, false) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_designated_friend_apply, @errorName(err));
     };
@@ -148,6 +155,7 @@ pub fn handleGetDesignatedFriends(ctx: *http.Context, _: *GatewayRoutes.State) a
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const all_friends = friend_mod.getFriends(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_designated_friends, @errorName(err));
     };
@@ -171,6 +179,7 @@ pub fn handleGetFriendApplyList(ctx: *http.Context, _: *GatewayRoutes.State) any
     const req = ctx.bindJson(ListReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const requests = friend_mod.getFriendRequests(req.userID, false) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_friend_apply_list, @errorName(err));
     };
@@ -189,6 +198,7 @@ pub fn handleGetFriendID(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const friends = friend_mod.getFriends(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_friend_id, @errorName(err));
     };
@@ -207,6 +217,7 @@ pub fn handleGetFriendList(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
     const req = ctx.bindJson(ListReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const friends = friend_mod.getFriends(req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_friend_list, @errorName(err));
     };
@@ -227,6 +238,7 @@ pub fn handleGetFullFriendUserIDs(ctx: *http.Context, _: *GatewayRoutes.State) a
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const friends = friend_mod.getFriends(req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_full_friend_user_ids, @errorName(err));
     };
@@ -235,49 +247,137 @@ pub fn handleGetFullFriendUserIDs(ctx: *http.Context, _: *GatewayRoutes.State) a
     for (friends) |f| {
         try ids.append(core.getAllocator(), f.friend_user_id);
     }
-    return sendOk(ctx, .{ .friendUserIDs = ids.items });
+    return sendOk(ctx, .{
+        .version = helpers.syncVersion(),
+        .versionID = helpers.sync_version_id,
+        .equal = false,
+        .userIDs = ids.items,
+        .friendUserIDs = ids.items, // legacy zim_sdk field
+    });
 }
 
 pub fn handleGetIncrementalBlacks(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const IncReq = struct {
         userID: []const u8,
-        sinceTimestamp: i64,
+        sinceTimestamp: i64 = 0,
+        version: u64 = 0,
+        versionID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(IncReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const blacks = friend_mod.getBlacksSince(req.userID, req.sinceTimestamp) catch |err| {
+    try helpers.ensureRequestUser(ctx, req.userID);
+    const delta = sync_delta.get("black", req.userID, req.version, req.versionID orelse "") catch |err| {
         return sendFail(ctx, core.ErrorCode.get_incremental_blacks, @errorName(err));
     };
-    {
-        var blacks_json = std.ArrayList(@TypeOf(dto.blackInfoToJson(blacks[0]))).empty;
-        defer blacks_json.deinit(core.getAllocator());
-        for (blacks) |b| {
-            try blacks_json.append(core.getAllocator(), dto.blackInfoToJson(b));
-        }
-        return sendOk(ctx, .{ .blacksInfo = blacks_json.items });
+    const blacks = friend_mod.getBlacks(req.userID) catch |err| {
+        return sendFail(ctx, core.ErrorCode.get_incremental_blacks, @errorName(err));
+    };
+    const BlackJson = @TypeOf(dto.blackInfoToJson(blacks[0]));
+    var all_json = std.ArrayList(BlackJson).empty;
+    defer all_json.deinit(core.getAllocator());
+    for (blacks) |b| try all_json.append(core.getAllocator(), dto.blackInfoToJson(b));
+    if (delta.full) {
+        return sendOk(ctx, .{
+            .version = delta.version,
+            .versionID = delta.version_id,
+            .full = true,
+            .delete = &[_][]const u8{},
+            .insert = &[_]BlackJson{},
+            .update = &[_]BlackJson{},
+            .blacksInfo = all_json.items,
+        });
     }
+
+    var states = std.StringHashMap(i16).init(core.getAllocator());
+    defer states.deinit();
+    var deletes = std.ArrayList([]const u8).empty;
+    defer deletes.deinit(core.getAllocator());
+    for (delta.changes) |ch| {
+        try states.put(ch.entity_id, ch.state);
+        if (ch.state == 2) try deletes.append(core.getAllocator(), ch.entity_id);
+    }
+    var inserts = std.ArrayList(BlackJson).empty;
+    defer inserts.deinit(core.getAllocator());
+    var updates = std.ArrayList(BlackJson).empty;
+    defer updates.deinit(core.getAllocator());
+    for (blacks) |b| {
+        const state = states.get(b.block_user_id) orelse continue;
+        if (state == 2) continue;
+        if (state == 1) try inserts.append(core.getAllocator(), dto.blackInfoToJson(b)) else try updates.append(core.getAllocator(), dto.blackInfoToJson(b));
+    }
+    return sendOk(ctx, .{
+        .version = delta.version,
+        .versionID = delta.version_id,
+        .full = false,
+        .delete = deletes.items,
+        .insert = inserts.items,
+        .update = updates.items,
+        .blacksInfo = updates.items,
+    });
 }
 
 pub fn handleGetIncrementalFriends(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const IncReq = struct {
         userID: []const u8,
-        sinceTimestamp: i64,
+        sinceTimestamp: i64 = 0,
+        version: u64 = 0,
+        versionID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(IncReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const friends = friend_mod.getFriendsSince(req.userID, req.sinceTimestamp) catch |err| {
+    try helpers.ensureRequestUser(ctx, req.userID);
+    const delta = sync_delta.get("friend", req.userID, req.version, req.versionID orelse "") catch |err| {
         return sendFail(ctx, core.ErrorCode.get_incremental_friends, @errorName(err));
     };
-    {
-        var friends_json = std.ArrayList(@TypeOf(dto.friendInfoToJson(friends[0]))).empty;
-        defer friends_json.deinit(core.getAllocator());
-        for (friends) |f| {
-            try friends_json.append(core.getAllocator(), dto.friendInfoToJson(f));
-        }
-        return sendOk(ctx, .{ .friendsInfo = friends_json.items });
+    const friends = friend_mod.getFriends(req.userID) catch |err| {
+        return sendFail(ctx, core.ErrorCode.get_incremental_friends, @errorName(err));
+    };
+    const FriendJson = @TypeOf(dto.friendInfoToJson(friends[0]));
+    var all_json = std.ArrayList(FriendJson).empty;
+    defer all_json.deinit(core.getAllocator());
+    for (friends) |f| try all_json.append(core.getAllocator(), dto.friendInfoToJson(f));
+    if (delta.full) {
+        return sendOk(ctx, .{
+            .version = delta.version,
+            .versionID = delta.version_id,
+            .full = true,
+            .delete = &[_][]const u8{},
+            .insert = &[_]FriendJson{},
+            .update = &[_]FriendJson{},
+            .sortVersion = delta.sort_version,
+            .friendsInfo = all_json.items,
+        });
     }
+
+    var states = std.StringHashMap(i16).init(core.getAllocator());
+    defer states.deinit();
+    var deletes = std.ArrayList([]const u8).empty;
+    defer deletes.deinit(core.getAllocator());
+    for (delta.changes) |ch| {
+        try states.put(ch.entity_id, ch.state);
+        if (ch.state == 2) try deletes.append(core.getAllocator(), ch.entity_id);
+    }
+    var inserts = std.ArrayList(FriendJson).empty;
+    defer inserts.deinit(core.getAllocator());
+    var updates = std.ArrayList(FriendJson).empty;
+    defer updates.deinit(core.getAllocator());
+    for (friends) |f| {
+        const state = states.get(f.friend_user_id) orelse continue;
+        if (state == 2) continue;
+        if (state == 1) try inserts.append(core.getAllocator(), dto.friendInfoToJson(f)) else try updates.append(core.getAllocator(), dto.friendInfoToJson(f));
+    }
+    return sendOk(ctx, .{
+        .version = delta.version,
+        .versionID = delta.version_id,
+        .full = false,
+        .delete = deletes.items,
+        .insert = inserts.items,
+        .update = updates.items,
+        .sortVersion = delta.sort_version,
+        .friendsInfo = updates.items,
+    });
 }
 
 pub fn handleGetSelfApplyList(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -287,6 +387,7 @@ pub fn handleGetSelfApplyList(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const req = ctx.bindJson(ListReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const requests = friend_mod.getFriendRequests(req.userID, true) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_self_apply_list, @errorName(err));
     };
@@ -306,6 +407,7 @@ pub fn handleGetSpecifiedBlacks(ctx: *http.Context, _: *GatewayRoutes.State) any
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const all_blacks = friend_mod.getBlacks(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_specified_blacks, @errorName(err));
     };
@@ -330,6 +432,7 @@ pub fn handleGetSpecifiedFriendsInfo(ctx: *http.Context, _: *GatewayRoutes.State
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const UserJsonT = @TypeOf(dto.userToJson(@as(user_mod.User, undefined)));
     const FriendJsonT = @TypeOf(dto.friendInfoToJson(@as(friend_mod.FriendInfo, undefined)));
     const BlackJsonT = @TypeOf(dto.blackInfoToJson(@as(friend_mod.BlackInfo, undefined)));
@@ -379,6 +482,7 @@ pub fn handleImportFriend(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const req = ctx.bindJson(ImportReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const count = friend_mod.importFriends(req.ownerUserID, req.friendUserIDs) catch |err| {
         return sendFail(ctx, core.ErrorCode.import_friend, @errorName(err));
     };
@@ -405,6 +509,7 @@ pub fn handleRemoveBlack(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     const req = ctx.bindJson(RemoveReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     _ = friend_mod.removeBlack(req.ownerUserID, req.blockUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.remove_black, @errorName(err));
     };
@@ -439,6 +544,7 @@ pub fn handleSetFriendRemark(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     const req = ctx.bindJson(RemarkReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     _ = friend_mod.setFriendRemark(req.ownerUserID, req.friendUserID, req.remark) catch |err| {
         return sendFail(ctx, core.ErrorCode.set_friend_remark, @errorName(err));
     };
@@ -456,6 +562,7 @@ pub fn handleUpdateFriends(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
     const req = ctx.bindJson(UpdateReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     for (req.friendUserIDs) |uid| {
         _ = friend_mod.updateFriend(req.ownerUserID, uid, req.remark, req.isPinned, req.ex) catch {};
     }
@@ -469,6 +576,7 @@ pub fn handleGetSelfUnhandledApplyCount(ctx: *http.Context, _: *GatewayRoutes.St
     const req = ctx.bindJson(CountReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const requests = friend_mod.getFriendRequests(req.userID, false) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_self_unhandled_apply_count, @errorName(err));
     };

@@ -3,35 +3,38 @@ import 'dart:developer';
 
 import 'package:dio/dio.dart';
 
-class _ZimHttpClient {
-  static final _ZimHttpClient _instance = _ZimHttpClient._internal();
-  factory _ZimHttpClient() => _instance;
-  _ZimHttpClient._internal();
+class ZimHttpClient {
+  static final ZimHttpClient _instance = ZimHttpClient._internal();
+  factory ZimHttpClient() => _instance;
+  ZimHttpClient._internal();
 
-  late Dio _dio;
+  final Dio _dio = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 15),
+    receiveTimeout: const Duration(seconds: 30),
+    sendTimeout: const Duration(seconds: 15),
+    headers: {'Content-Type': 'application/json'},
+  ))
+    ..interceptors.add(_RetryInterceptor(maxRetries: 3));
+
   String? _token;
   String? _baseUrl;
 
+  /// Shared Dio for all JSON REST traffic (SDK, Apis, ApiService).
+  Dio get dio => _dio;
+
   void init({required String baseUrl, String? token}) {
     _baseUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
-    _token = token;
-    _dio = Dio(BaseOptions(
-      baseUrl: _baseUrl!,
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 30),
-      sendTimeout: const Duration(seconds: 15),
-      headers: {
-        'Content-Type': 'application/json',
-        if (_token != null) 'token': _token,
-      },
-    ));
-    // Add retry interceptor
-    _dio.interceptors.add(_RetryInterceptor(maxRetries: 3));
+    _dio.options.baseUrl = _baseUrl!;
+    setToken(token);
   }
 
   void setToken(String? token) {
     _token = token;
-    _dio.options.headers['token'] = token;
+    if (token == null || token.isEmpty) {
+      _dio.options.headers.remove('token');
+    } else {
+      _dio.options.headers['token'] = token;
+    }
   }
 
   Future<T> post<T>(String path, {
@@ -123,4 +126,4 @@ class ZimSdkException implements Exception {
   String toString() => 'ZimSdkException($code): $message';
 }
 
-final httpClient = _ZimHttpClient();
+final httpClient = ZimHttpClient();

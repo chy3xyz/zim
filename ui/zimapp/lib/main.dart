@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bugly/flutter_bugly.dart';
 import 'package:openim_common/openim_common.dart';
@@ -7,10 +8,17 @@ import 'package:openim_common/openim_common.dart';
 import 'app.dart';
 
 void main() {
+  // Bugly is native-only and reads dart:io Platform during initialization.
+  if (kIsWeb) {
+    Config.init(() => runApp(const ChatApp()));
+    return;
+  }
+
   FlutterBugly.postCatchedException(() {
     FlutterError.onError = (FlutterErrorDetails details) {
       FlutterError.presentError(details);
-      Logger.print('FlutterError: ${details.exception.toString()}, ${details.stack.toString()}');
+      Logger.print(
+          'FlutterError: ${details.exception.toString()}, ${details.stack.toString()}');
       // Upload to Bugly
       FlutterBugly.uploadException(
         type: details.exception.runtimeType.toString(),

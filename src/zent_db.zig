@@ -70,9 +70,16 @@ pub fn init(
 
     const pool = try allocator.create(Pool);
     errdefer allocator.destroy(pool);
+    // The zent pool serves auth-token lookups on the hot path. Four
+    // connections answered ~700 req/s with PoolExhausted 503s under 20
+    // concurrent senders. Keep it a quarter of the legacy pool and cap it:
+    // total per instance = max_conns + zent_max, which must stay below
+    // PostgreSQL max_connections / replica count.
+    const cfg_max = @import("modules/config.zig").getConfig().database.max_conns;
+    const zent_max: u32 = @min(@max(cfg_max / 2, 8), 16);
     pool.* = try Pool.init(allocator, .{
         .min_connections = 1,
-        .max_connections = 4,
+        .max_connections = zent_max,
         .health_check_on_borrow = false,
         .connect_ctx = connect_ctx,
         .connectCtx = struct {

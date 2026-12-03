@@ -1,8 +1,8 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 import 'package:rxdart/rxdart.dart';
+import '../utils/platform_caps.dart';
 
 extension SubjectExt<T> on Subject<T> {
   T addSafely(T data) {
@@ -17,7 +17,7 @@ extension SubjectExt<T> on Subject<T> {
 extension TextEdCtrlExt on TextEditingController {
   void fixed63Length() {
     addListener(() {
-      if (text.length == 63 && Platform.isAndroid) {
+      if (!kIsWeb && text.length == 63 && PlatformCaps.isAndroid) {
         text += " ";
         selection = TextSelection.fromPosition(
           TextPosition(

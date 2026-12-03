@@ -23,7 +23,8 @@ class OANotificationLogic extends GetxController {
   @override
   void onInit() {
     info = Get.arguments;
-    _newMessageSubscription = imLogic.recvNewMessageSubject.listen((Message message) {
+    _newMessageSubscription =
+        imLogic.recvNewMessageSubject.listen((Message message) {
       if (message.contentType == MessageType.oaNotification) {
         if (!messageList.contains(message)) messageList.add(message);
       }

@@ -42,10 +42,12 @@ class GroupApplicationsCache extends GetxService {
 
     final apiList = await Future.wait([
       OpenIM.iMManager.groupManager.getGroupApplicationListAsRecipient(
-        req: GetGroupApplicationListAsRecipientReq(offset: recipientOffset, count: count),
+        req: GetGroupApplicationListAsRecipientReq(
+            offset: recipientOffset, count: count),
       ),
       OpenIM.iMManager.groupManager.getGroupApplicationListAsApplicant(
-        req: GetGroupApplicationListAsApplicantReq(offset: applicantOffset, count: count),
+        req: GetGroupApplicationListAsApplicantReq(
+            offset: applicantOffset, count: count),
       ),
     ]);
 
@@ -117,7 +119,8 @@ class GroupApplicationsCache extends GetxService {
 
     // Query inviter's user info
     if (inviterList.isNotEmpty) {
-      final users = await OpenIM.iMManager.userManager.getUsersInfo(userIDList: inviterList);
+      final users = await OpenIM.iMManager.userManager
+          .getUsersInfo(userIDList: inviterList);
       userInfoList.assignAll(users.map((e) => e.simpleUserInfo).toList());
     }
 

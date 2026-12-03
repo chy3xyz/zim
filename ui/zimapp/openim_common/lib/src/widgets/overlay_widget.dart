@@ -64,7 +64,8 @@ class OverlayWidget {
       ),
     );
     _isAutoCloseDialogVisible = true;
-    _autoCloseDialogOverlayState?.insert(_autoCloseDialogOverlayEntry!, above: _overlayEntry);
+    _autoCloseDialogOverlayState?.insert(_autoCloseDialogOverlayEntry!,
+        above: _overlayEntry);
   }
 
   // Convenience method for showing a simple auto-close alert dialog
@@ -184,7 +185,10 @@ class OverlayWidget {
   }
 
   dismiss() async {
-    if (!_isVisible && !_isDialogVisible && !_isToastVisible && !_isAutoCloseDialogVisible) return;
+    if (!_isVisible &&
+        !_isDialogVisible &&
+        !_isToastVisible &&
+        !_isAutoCloseDialogVisible) return;
     _overlayEntry?.remove();
     _overlayEntry = null;
     _isVisible = false;
@@ -224,10 +228,12 @@ class AutoCloseDialogContainer extends StatefulWidget {
   final VoidCallback? onAutoClose;
 
   @override
-  State<AutoCloseDialogContainer> createState() => _AutoCloseDialogContainerState();
+  State<AutoCloseDialogContainer> createState() =>
+      _AutoCloseDialogContainerState();
 }
 
-class _AutoCloseDialogContainerState extends State<AutoCloseDialogContainer> with TickerProviderStateMixin {
+class _AutoCloseDialogContainerState extends State<AutoCloseDialogContainer>
+    with TickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _animation;
   late int _currentCountdown;
@@ -338,7 +344,9 @@ class _AutoCloseDialogContainerState extends State<AutoCloseDialogContainer> wit
                     ),
                     alignment: Alignment.center,
                     child: Text(
-                      _currentCountdown > 0 ? '${widget.buttonText}（${_currentCountdown}s）' : widget.buttonText,
+                      _currentCountdown > 0
+                          ? '${widget.buttonText}（${_currentCountdown}s）'
+                          : widget.buttonText,
                       style: Styles.ts_0089FF_17sp,
                     ),
                   ),
@@ -368,7 +376,8 @@ class DialogContainer extends StatefulWidget {
   State<DialogContainer> createState() => _DialogContainerState();
 }
 
-class _DialogContainerState extends State<DialogContainer> with TickerProviderStateMixin {
+class _DialogContainerState extends State<DialogContainer>
+    with TickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _animation;
 
@@ -433,7 +442,8 @@ class BottomSheetContainer extends StatefulWidget {
   State<BottomSheetContainer> createState() => _BottomSheetContainerState();
 }
 
-class _BottomSheetContainerState extends State<BottomSheetContainer> with TickerProviderStateMixin {
+class _BottomSheetContainerState extends State<BottomSheetContainer>
+    with TickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<Offset> _childAnimation;
   late Animation<double> _bgAnimation;
@@ -451,7 +461,8 @@ class _BottomSheetContainerState extends State<BottomSheetContainer> with Ticker
           // _controller.forward();
         }
       });
-    _childAnimation = Tween(begin: const Offset(0, 1), end: const Offset(0, 0)).animate(_controller)
+    _childAnimation = Tween(begin: const Offset(0, 1), end: const Offset(0, 0))
+            .animate(_controller)
         /*..addListener(() {
             setState(() {});
           })*/
@@ -516,10 +527,12 @@ class PopupMenuButtonContainer extends StatefulWidget {
   final Function()? onCloseAnimationEnd;
 
   @override
-  State<PopupMenuButtonContainer> createState() => _PopupMenuButtonContainerState();
+  State<PopupMenuButtonContainer> createState() =>
+      _PopupMenuButtonContainerState();
 }
 
-class _PopupMenuButtonContainerState extends State<PopupMenuButtonContainer> with TickerProviderStateMixin {
+class _PopupMenuButtonContainerState extends State<PopupMenuButtonContainer>
+    with TickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _animation;
 
@@ -601,7 +614,8 @@ class OverlayPopupMenuButtonState extends State<OverlayPopupMenuButton> {
   Rect getWidgetGlobalRect() {
     final RenderBox renderBox = context.findRenderObject() as RenderBox;
     final topLeft = renderBox.localToGlobal(Offset.zero);
-    final bottomRight = renderBox.localToGlobal(renderBox.size.bottomRight(Offset.zero));
+    final bottomRight =
+        renderBox.localToGlobal(renderBox.size.bottomRight(Offset.zero));
     return Rect.fromPoints(topLeft, bottomRight);
   }
 
@@ -655,7 +669,8 @@ class OverlayPopupMenuButtonState extends State<OverlayPopupMenuButton> {
                   child: PopupMenuButtonContainer(
                     onCloseAnimationEnd: dismiss,
                     onStartCloseAnimation: () => completer.future,
-                    alignment: reverse ? Alignment.bottomCenter : Alignment.topCenter,
+                    alignment:
+                        reverse ? Alignment.bottomCenter : Alignment.topCenter,
                     builder: widget.builder,
                   ),
                 )
@@ -678,7 +693,8 @@ class OverlayPopupMenuButtonState extends State<OverlayPopupMenuButton> {
 }
 
 class Toast {
-  static void show(BuildContext context, String message, {Duration duration = const Duration(seconds: 2)}) {
+  static void show(BuildContext context, String message,
+      {Duration duration = const Duration(seconds: 2)}) {
     OverlayEntry? overlayEntry;
 
     overlayEntry = OverlayEntry(
@@ -709,7 +725,8 @@ class _ToastWidget extends StatefulWidget {
   _ToastWidgetState createState() => _ToastWidgetState();
 }
 
-class _ToastWidgetState extends State<_ToastWidget> with SingleTickerProviderStateMixin {
+class _ToastWidgetState extends State<_ToastWidget>
+    with SingleTickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _opacityAnimation;
 
@@ -720,7 +737,8 @@ class _ToastWidgetState extends State<_ToastWidget> with SingleTickerProviderSta
       vsync: this,
       duration: Duration(milliseconds: 300), // Fade in/out duration
     );
-    _opacityAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(_controller);
+    _opacityAnimation =
+        Tween<double>(begin: 0.0, end: 1.0).animate(_controller);
 
     // Start animation
     _controller.forward();

@@ -29,9 +29,13 @@ class PreviewChatHistoryLogic extends GetxController {
       after: pageSize,
     ))
         .then((list) {
-      final partA = list.takeWhile((element) => element.clientMsgID != searchMessage.clientMsgID).toList();
+      final partA = list
+          .takeWhile(
+              (element) => element.clientMsgID != searchMessage.clientMsgID)
+          .toList();
       final partB = list
-          .skipWhile((element) => element.clientMsgID != searchMessage.clientMsgID)
+          .skipWhile(
+              (element) => element.clientMsgID != searchMessage.clientMsgID)
           .where((element) => element.clientMsgID != searchMessage.clientMsgID)
           .toList();
 
@@ -60,7 +64,8 @@ class PreviewChatHistoryLogic extends GetxController {
   }
 
   Future<bool> scrollToTopLoad() async {
-    var result = await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageList(
+    var result =
+        await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageList(
       startMsg: messageList.first,
       conversationID: conversationInfo.conversationID,
       count: 20,
@@ -77,7 +82,8 @@ class PreviewChatHistoryLogic extends GetxController {
   }
 
   Future<bool> scrollToBottomLoad() async {
-    var result = await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageListReverse(
+    var result = await OpenIM.iMManager.messageManager
+        .getAdvancedHistoryMessageListReverse(
       startMsg: messageList.last,
       conversationID: conversationInfo.conversationID,
       count: 20,
@@ -144,7 +150,6 @@ class PreviewChatHistoryLogic extends GetxController {
 
   ValueKey itemKey(Message message) => ValueKey(message.clientMsgID!);
 
-
   String? getShowTime(Message message) {
     if (message.exMap['showTime'] == true) {
       return IMUtils.getChatTimeline(message.sendTime!);
@@ -175,9 +180,11 @@ class PreviewChatHistoryLogic extends GetxController {
   }
 
   void viewUserInfo(UserInfo userInfo, {bool isCard = false}) {
-    final isSingleChat = conversationInfo.conversationType == ConversationType.single;
+    final isSingleChat =
+        conversationInfo.conversationType == ConversationType.single;
     final groupID = conversationInfo.groupID;
-    if (conversationInfo.conversationType == ConversationType.superGroup && !isCard) {
+    if (conversationInfo.conversationType == ConversationType.superGroup &&
+        !isCard) {
       AppNavigator.startUserProfilePane(
         userID: userInfo.userID!,
         nickname: userInfo.nickname,
@@ -205,7 +212,8 @@ mixin ListViewDataCtrl {
 
   List<Message> get messageList => controller.value.list;
 
-  bool get isScrollBottom => scrollController.offset == scrollController.position.maxScrollExtent;
+  bool get isScrollBottom =>
+      scrollController.offset == scrollController.position.maxScrollExtent;
 
   final newMessageCount = 0.obs;
   int newMessageStartPosition = -1;

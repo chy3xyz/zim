@@ -87,7 +87,7 @@ pub fn setMemberRole(group_id: []const u8, user_id: []const u8, role: MemberRole
     return try g_service.?.setMemberRole(group_id, user_id, role);
 }
 
-pub fn dismissGroup(group_id: []const u8) bool {
+pub fn dismissGroup(group_id: []const u8) !bool {
     return g_service.?.dismissGroup(group_id);
 }
 

@@ -80,7 +80,8 @@ class ThemeController extends GetxController with WidgetsBindingObserver {
   /// Check if current theme is dark
   bool get isDarkMode {
     if (_themeMode.value == ThemeMode.system) {
-      final brightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+      final brightness =
+          WidgetsBinding.instance.platformDispatcher.platformBrightness;
       return brightness == Brightness.dark;
     }
 
@@ -90,7 +91,8 @@ class ThemeController extends GetxController with WidgetsBindingObserver {
   /// Check if current theme is light
   bool get isLightMode {
     if (_themeMode.value == ThemeMode.system) {
-      final brightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+      final brightness =
+          WidgetsBinding.instance.platformDispatcher.platformBrightness;
       return brightness == Brightness.light;
     }
 

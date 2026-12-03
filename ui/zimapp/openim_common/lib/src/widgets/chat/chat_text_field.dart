@@ -83,7 +83,8 @@ class AtTextInputFormatter extends TextInputFormatter {
   AtTextInputFormatter(this.onTap);
 
   @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
     int end = newValue.selection.end;
     int start = oldValue.selection.baseOffset;
     if (oldValue.text.length <= newValue.text.length) {

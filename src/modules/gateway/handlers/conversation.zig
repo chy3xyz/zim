@@ -9,6 +9,7 @@ const http = zmodu.http;
 const conversation_mod = @import("../../conversation.zig");
 const group_mod = @import("../../group.zig");
 const dto = @import("../dto.zig");
+const sync_delta = @import("../sync_delta.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
@@ -21,6 +22,7 @@ pub fn handleGetAllConversations(ctx: *http.Context, _: *GatewayRoutes.State) an
     const req = ctx.bindJson(GetAllReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const all_convs = conversation_mod.getConversationsByOwner(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_all_conversations, @errorName(err));
     };
@@ -42,6 +44,7 @@ pub fn handleGetConversation(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     const req = ctx.bindJson(GetConvReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const conv = conversation_mod.getConversation(req.ownerUserID, req.conversationID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_conversation, @errorName(err));
     };
@@ -85,6 +88,7 @@ pub fn handleGetConversations(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const req = ctx.bindJson(GetConvsReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     var convs = std.ArrayList(struct {
         conversationID: []const u8,
         conversationType: i16,
@@ -134,6 +138,7 @@ pub fn handleGetFullConversationIDs(ctx: *http.Context, _: *GatewayRoutes.State)
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const convs = conversation_mod.getConversationsByOwner(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_full_conversation_ids, @errorName(err));
     };
@@ -142,26 +147,78 @@ pub fn handleGetFullConversationIDs(ctx: *http.Context, _: *GatewayRoutes.State)
     for (convs) |c| {
         try ids.append(core.getAllocator(), c.conversation_id);
     }
-    return sendOk(ctx, .{ .conversationIDs = ids.items });
+    return sendOk(ctx, .{
+        .version = helpers.syncVersion(),
+        .versionID = helpers.sync_version_id,
+        .equal = false,
+        .conversationIDs = ids.items,
+    });
 }
 
 pub fn handleGetIncrementalConversations(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const IncReq = struct {
-        ownerUserID: []const u8,
-        sinceTimestamp: i64,
+        userID: ?[]const u8 = null,
+        ownerUserID: ?[]const u8 = null,
+        sinceTimestamp: i64 = 0,
+        version: u64 = 0,
+        versionID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(IncReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const convs = conversation_mod.getConversationsByOwnerSince(req.ownerUserID, req.sinceTimestamp) catch |err| {
+    // Upstream SDK sends `userID`; the legacy zim shape used `ownerUserID`.
+    const owner = req.userID orelse req.ownerUserID orelse return sendFail(ctx, 400, "userID required");
+    try helpers.ensureRequestUser(ctx, owner);
+    const delta = sync_delta.get("conversation", owner, req.version, req.versionID orelse "") catch |err| {
         return sendFail(ctx, core.ErrorCode.get_incremental_conversations, @errorName(err));
     };
-    var convs_json = std.ArrayList(@TypeOf(dto.conversationToJson(convs[0]))).empty;
-    defer convs_json.deinit(core.getAllocator());
-    for (convs) |c| {
-        try convs_json.append(core.getAllocator(), dto.conversationToJson(c));
+    const convs = conversation_mod.getConversationsByOwner(owner) catch |err| {
+        return sendFail(ctx, core.ErrorCode.get_incremental_conversations, @errorName(err));
+    };
+    const ConvJson = @TypeOf(dto.conversationToJson(convs[0]));
+    var all_json = std.ArrayList(ConvJson).empty;
+    defer all_json.deinit(core.getAllocator());
+    for (convs) |c| try all_json.append(core.getAllocator(), dto.conversationToJson(c));
+    if (delta.full) {
+        return sendOk(ctx, .{
+            .version = delta.version,
+            .versionID = delta.version_id,
+            .full = true,
+            .delete = &[_][]const u8{},
+            .insert = &[_]ConvJson{},
+            .update = &[_]ConvJson{},
+            .sortVersion = delta.sort_version,
+            .conversations = all_json.items,
+        });
     }
-    return sendOk(ctx, .{ .conversations = convs_json.items });
+
+    var states = std.StringHashMap(i16).init(core.getAllocator());
+    defer states.deinit();
+    var deletes = std.ArrayList([]const u8).empty;
+    defer deletes.deinit(core.getAllocator());
+    for (delta.changes) |ch| {
+        try states.put(ch.entity_id, ch.state);
+        if (ch.state == 2) try deletes.append(core.getAllocator(), ch.entity_id);
+    }
+    var inserts = std.ArrayList(ConvJson).empty;
+    defer inserts.deinit(core.getAllocator());
+    var updates = std.ArrayList(ConvJson).empty;
+    defer updates.deinit(core.getAllocator());
+    for (convs) |c| {
+        const state = states.get(c.conversation_id) orelse continue;
+        if (state == 2) continue;
+        if (state == 1) try inserts.append(core.getAllocator(), dto.conversationToJson(c)) else try updates.append(core.getAllocator(), dto.conversationToJson(c));
+    }
+    return sendOk(ctx, .{
+        .version = delta.version,
+        .versionID = delta.version_id,
+        .full = false,
+        .delete = deletes.items,
+        .insert = inserts.items,
+        .update = updates.items,
+        .sortVersion = delta.sort_version,
+        .conversations = updates.items,
+    });
 }
 
 pub fn handleGetNotNotifyConversationIDs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -171,6 +228,7 @@ pub fn handleGetNotNotifyConversationIDs(ctx: *http.Context, _: *GatewayRoutes.S
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const convs = conversation_mod.getConversationsByOwner(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_not_notify_conversation_ids, @errorName(err));
     };
@@ -185,14 +243,51 @@ pub fn handleGetNotNotifyConversationIDs(ctx: *http.Context, _: *GatewayRoutes.S
 }
 
 pub fn handleGetOwnerConversation(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Pagination = struct {
+        pageNumber: i64 = 0,
+        showNumber: i64 = 0,
+    };
     const GetOwnerReq = struct {
-        ownerUserID: []const u8,
-        conversationID: []const u8,
+        userID: ?[]const u8 = null,
+        ownerUserID: ?[]const u8 = null,
+        conversationID: ?[]const u8 = null,
+        pagination: ?Pagination = null,
     };
     const req = ctx.bindJson(GetOwnerReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const conv = conversation_mod.getConversation(req.ownerUserID, req.conversationID) catch |err| {
+    // Upstream GetOwnerConversationReq uses `userID`; legacy zim used `ownerUserID`.
+    const owner = req.userID orelse req.ownerUserID orelse return sendFail(ctx, 400, "userID required");
+    try helpers.ensureRequestUser(ctx, owner);
+
+    // Upstream shape: paginated full conversation sync `{total, conversations}`.
+    if (req.conversationID == null or req.conversationID.?.len == 0) {
+        const convs = conversation_mod.getConversationsByOwner(owner) catch |err| {
+            return sendFail(ctx, core.ErrorCode.get_owner_conversation, @errorName(err));
+        };
+        const page_size: usize = blk: {
+            const n = if (req.pagination) |p| p.showNumber else 0;
+            break :blk if (n > 0) @intCast(n) else 20;
+        };
+        const page_number: usize = blk: {
+            const n = if (req.pagination) |p| p.pageNumber else 1;
+            break :blk if (n > 0) @intCast(n) else 1;
+        };
+        const start = (page_number - 1) * page_size;
+        const ConvJson = @TypeOf(dto.conversationToJson(convs[0]));
+        var items = std.ArrayList(ConvJson).empty;
+        defer items.deinit(core.getAllocator());
+        if (start < convs.len) {
+            const end = @min(start + page_size, convs.len);
+            for (convs[start..end]) |c| try items.append(core.getAllocator(), dto.conversationToJson(c));
+        }
+        return sendOk(ctx, .{
+            .total = convs.len,
+            .conversations = items.items,
+        });
+    }
+
+    const conv = conversation_mod.getConversation(owner, req.conversationID.?) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_owner_conversation, @errorName(err));
     };
     if (conv == null) return sendFail(ctx, 404, "Not Found");
@@ -223,6 +318,7 @@ pub fn handleGetPinnedConversationIDs(ctx: *http.Context, _: *GatewayRoutes.Stat
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     const convs = conversation_mod.getConversationsByOwner(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_pinned_conversation_ids, @errorName(err));
     };
@@ -247,6 +343,7 @@ pub fn handleGetSortedConversationList(ctx: *http.Context, _: *GatewayRoutes.Sta
     };
     // Go OpenIM SDK sends `userID`; older clients sent `ownerUserID`.
     const owner = req.userID orelse req.ownerUserID orelse return sendFail(ctx, 400, "Missing user identifier");
+    try helpers.ensureRequestUser(ctx, owner);
     const all_convs = conversation_mod.getConversationsByOwner(owner) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_sorted_conversation_list, @errorName(err));
     };
@@ -405,6 +502,7 @@ pub fn handleSetConversations(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const req = ctx.bindJson(SetConvReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     for (req.conversations) |c| {
         _ = conversation_mod.updateConversation(req.ownerUserID, c.conversationID, .{
             .recv_msg_opt = c.recvMsgOpt,

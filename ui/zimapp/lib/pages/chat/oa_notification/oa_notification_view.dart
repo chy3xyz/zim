@@ -40,7 +40,8 @@ class OANotificationPage extends StatelessWidget {
     );
   }
 
-  Widget _buildItemView(int index, Message message, OANotification oa) => Column(
+  Widget _buildItemView(int index, Message message, OANotification oa) =>
+      Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -110,15 +111,20 @@ class OANotificationPage extends StatelessWidget {
                                 oa.text!,
                                 style: Styles.ts_8E9AB0_12sp,
                               ),
-                              if (oa.mixType == 1 || oa.mixType == 2 || oa.mixType == 3)
+                              if (oa.mixType == 1 ||
+                                  oa.mixType == 2 ||
+                                  oa.mixType == 3)
                                 Container(
                                   margin: EdgeInsets.only(top: 12.h),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (oa.mixType == 1) _buildPictureView(message, oa, index),
-                                      if (oa.mixType == 2) _buildVideoView(message, oa, index),
-                                      if (oa.mixType == 3) _buildFileView(message, oa, index),
+                                      if (oa.mixType == 1)
+                                        _buildPictureView(message, oa, index),
+                                      if (oa.mixType == 2)
+                                        _buildVideoView(message, oa, index),
+                                      if (oa.mixType == 3)
+                                        _buildFileView(message, oa, index),
                                     ],
                                   ),
                                 ),
@@ -135,12 +141,14 @@ class OANotificationPage extends StatelessWidget {
         ],
       );
 
-  Widget _buildPictureView(Message message, OANotification oa, int index) => ChatPictureView(
+  Widget _buildPictureView(Message message, OANotification oa, int index) =>
+      ChatPictureView(
         message: message..pictureElem = oa.pictureElem,
         isISend: false,
       );
 
-  Widget _buildVideoView(Message message, OANotification oa, int index) => GestureDetector(
+  Widget _buildVideoView(Message message, OANotification oa, int index) =>
+      GestureDetector(
         onTap: () {
           IMUtils.previewMediaFile(
             context: Get.context!,
@@ -156,7 +164,8 @@ class OANotificationPage extends StatelessWidget {
         ),
       );
 
-  Widget _buildFileView(Message message, OANotification oa, int index) => GestureDetector(
+  Widget _buildFileView(Message message, OANotification oa, int index) =>
+      GestureDetector(
         onTap: () {
           IMUtils.previewFile(message);
         },

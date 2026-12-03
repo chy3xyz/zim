@@ -89,6 +89,7 @@ pub const GroupMessageReadResult = struct {
 
 pub const MessageSendInput = struct {
     send_id: []const u8,
+    client_msg_id: ?[]const u8 = null,
     recv_id: []const u8 = "",
     group_id: []const u8 = "",
     sender_platform_id: i16 = 0,

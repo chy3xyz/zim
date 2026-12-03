@@ -36,12 +36,16 @@ pub fn broadcast(message: []const u8) void {
     root.broadcast(message);
 }
 
-pub fn pushMsgProtobuf(user_id: []const u8, msg_data: @import("sdkws").MsgData) void {
-    root.pushMsgProtobuf(user_id, msg_data);
+pub fn hasLocalClient(user_id: []const u8) bool {
+    return root.hasLocalClient(user_id);
 }
 
-pub fn pushMsgProtobufToUsers(user_ids: []const []const u8, msg_data: @import("sdkws").MsgData) void {
-    root.pushMsgProtobufToUsers(user_ids, msg_data);
+pub fn pushMsgProtobuf(user_id: []const u8, conversation_id: []const u8, msg_data: @import("sdkws").MsgData) void {
+    root.pushMsgProtobuf(user_id, conversation_id, msg_data);
+}
+
+pub fn pushMsgProtobufToUsers(user_ids: []const []const u8, conversation_id: []const u8, msg_data: @import("sdkws").MsgData) void {
+    root.pushMsgProtobufToUsers(user_ids, conversation_id, msg_data);
 }
 
 pub fn kickUser(user_id: []const u8, reason: []const u8) void {

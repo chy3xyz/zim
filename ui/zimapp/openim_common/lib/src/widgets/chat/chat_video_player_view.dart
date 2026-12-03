@@ -33,7 +33,7 @@ class CachedVideoControllerService extends VideoControllerService {
 
       return VideoPlayerController.networkUrl(Uri.parse(videoUrl),
           videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-          httpHeaders: Platform.isAndroid
+          httpHeaders: PlatformCaps.isAndroid
               ? {}
               : {
                   'AVURLAssetOutOfBandMIMETypeKey':

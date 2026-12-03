@@ -91,7 +91,8 @@ class PersonalInfoLogic extends GetxController {
 
   String? get email => IMUtils.emptyStrToNull(userFullInfo.value.email) ?? '-';
 
-  dynamic clickPhoneNumber() => _callSystemPhone(userFullInfo.value.phoneNumber);
+  dynamic clickPhoneNumber() =>
+      _callSystemPhone(userFullInfo.value.phoneNumber);
 
   dynamic clickTel() => _callSystemPhone(userFullInfo.value.telephone);
 

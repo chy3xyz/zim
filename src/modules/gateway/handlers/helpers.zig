@@ -1,7 +1,18 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
+const core = @import("core");
+const auth_mod = @import("../../auth.zig");
+const user_mod = @import("../../user.zig");
 const message_mod = @import("../../message.zig");
+
+/// Valid 24-hex ObjectID-shaped token: upstream clients validate the format
+/// before deciding whether a version log can be continued.
+pub const sync_version_id = "7f3c9a2e4b1d000000000001";
+
+pub fn syncVersion() u64 {
+    return @intCast(core.unixNowMillis());
+}
 
 pub fn sendOk(ctx: *http.Context, data: anytype) !void {
     try ctx.jsonStruct(200, .{ .errCode = 0, .errMsg = "", .data = data });
@@ -50,17 +61,16 @@ pub fn sendFail(ctx: *http.Context, code: i32, msg: []const u8) !void {
 
 /// Paths that skip token validation (OpenIM auth entrypoints + ops endpoints).
 const public_paths = [_][]const u8{
-    "/auth/get_user_token",
     "/auth/get_admin_token",
     "/auth/parse_token",
     "/account/login",
     "/account/register",
     "/account/code/send",
     "/account/code/verify",
-    "/account/password/reset",
     "/health",
+    "/live",
+    "/ready",
     "/openapi.json",
-    "/user/user_register",
     "/msg/get_server_time",
     "/metrics",
 };
@@ -79,4 +89,38 @@ pub fn getBearerToken(ctx: *http.Context) ?[]const u8 {
         return v;
     }
     return null;
+}
+
+/// Resolve the caller identity from the request token. Handlers must use this
+/// instead of trusting user IDs supplied in the JSON body.
+pub fn getAuthenticatedUserID(ctx: *http.Context) ?[]const u8 {
+    const token = getBearerToken(ctx) orelse return null;
+    const info = auth_mod.parseToken(token) catch return null;
+    return info.user_id;
+}
+
+/// Reject cross-user operations before they reach the service layer.
+pub fn ensureRequestUser(ctx: *http.Context, requested_user_id: []const u8) !void {
+    const caller = getAuthenticatedUserID(ctx) orelse {
+        try sendFail(ctx, 401, "Unauthorized");
+        return error.Unauthorized;
+    };
+    if (!std.mem.eql(u8, caller, requested_user_id)) {
+        try sendFail(ctx, core.ErrorCode.forbidden, "cannot operate on another user");
+        return error.Forbidden;
+    }
+}
+
+/// Administrative business APIs require an app-manager token.
+pub fn ensureAppManager(ctx: *http.Context) ![]const u8 {
+    const caller = getAuthenticatedUserID(ctx) orelse {
+        try sendFail(ctx, 401, "Unauthorized");
+        return error.Unauthorized;
+    };
+    const user = user_mod.getUser(caller) catch null;
+    if (user == null or user.?.app_manager_level <= 0) {
+        try sendFail(ctx, core.ErrorCode.forbidden, "app manager required");
+        return error.Forbidden;
+    }
+    return caller;
 }

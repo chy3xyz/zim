@@ -13,7 +13,7 @@ class TextWithMidEllipsis extends StatelessWidget {
     this.textAlign,
     this.style = const TextStyle(),
     this.endPartLength = 10,
-  })  : textDirection = TextDirection.ltr;
+  }) : textDirection = TextDirection.ltr;
 
   @override
   Widget build(BuildContext context) {

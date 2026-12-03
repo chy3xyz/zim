@@ -73,7 +73,9 @@ class GroupMemberListLogic extends GetxController {
   late StreamSubscription _groupInfoSubscription;
 
   // Permission checks
-  bool get canViewMemberInfo => groupInfo.lookMemberInfo != 1 || myGroupMemberLevel.value != GroupRoleLevel.member;
+  bool get canViewMemberInfo =>
+      groupInfo.lookMemberInfo != 1 ||
+      myGroupMemberLevel.value != GroupRoleLevel.member;
 
   // Operation mode checks
   bool get isMultiSelectionMode =>
@@ -94,7 +96,8 @@ class GroupMemberListLogic extends GetxController {
   bool get isOwnerOrAdmin => isAdmin || isOwner;
 
   // Selection limits
-  int get maxSelectionCount => min(groupInfo.memberCount!, _GroupMemberConstants.maxSelectionCount);
+  int get maxSelectionCount =>
+      min(groupInfo.memberCount!, _GroupMemberConstants.maxSelectionCount);
 
   @override
   void onClose() {
@@ -119,8 +122,10 @@ class GroupMemberListLogic extends GetxController {
 
   /// Setup event subscriptions
   void _setupSubscriptions() {
-    _memberInfoSubscription = _imLogic.memberInfoChangedSubject.listen(_handleMemberInfoChanged);
-    _groupInfoSubscription = _imLogic.groupInfoUpdatedSubject.listen(_handleGroupInfoUpdated);
+    _memberInfoSubscription =
+        _imLogic.memberInfoChangedSubject.listen(_handleMemberInfoChanged);
+    _groupInfoSubscription =
+        _imLogic.groupInfoUpdatedSubject.listen(_handleGroupInfoUpdated);
   }
 
   @override
@@ -134,7 +139,8 @@ class GroupMemberListLogic extends GetxController {
     if (updatedMember.groupID != groupInfo.groupID) return;
 
     // Update member in list if exists
-    final existingMemberIndex = memberList.indexWhere((member) => member.userID == updatedMember.userID);
+    final existingMemberIndex = memberList
+        .indexWhere((member) => member.userID == updatedMember.userID);
 
     if (existingMemberIndex != -1) {
       final existingMember = memberList[existingMemberIndex];
@@ -146,7 +152,8 @@ class GroupMemberListLogic extends GetxController {
 
     // Update my permission level if it's my info
     if (updatedMember.userID == OpenIM.iMManager.userID) {
-      myGroupMemberLevel.value = updatedMember.roleLevel ?? _GroupMemberConstants.defaultMemberLevel;
+      myGroupMemberLevel.value =
+          updatedMember.roleLevel ?? _GroupMemberConstants.defaultMemberLevel;
     }
   }
 
@@ -174,13 +181,15 @@ class GroupMemberListLogic extends GetxController {
     LoadingView.singleton.wrap(asyncFunction: () async {
       try {
         // Process my member info
-        final memberInfoList = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+        final memberInfoList =
+            await OpenIM.iMManager.groupManager.getGroupMembersInfo(
           groupID: groupInfo.groupID,
           userIDList: [OpenIM.iMManager.userID],
         );
         final myInfo = memberInfoList.firstOrNull;
         if (myInfo != null) {
-          myGroupMemberLevel.value = myInfo.roleLevel ?? _GroupMemberConstants.defaultMemberLevel;
+          myGroupMemberLevel.value =
+              myInfo.roleLevel ?? _GroupMemberConstants.defaultMemberLevel;
         }
 
         // Process member list
@@ -231,7 +240,8 @@ class GroupMemberListLogic extends GetxController {
   }
 
   /// Filter members based on current operation and user permissions
-  List<GroupMembersInfo> _filterMembersForOperation(List<GroupMembersInfo> members) {
+  List<GroupMembersInfo> _filterMembersForOperation(
+      List<GroupMembersInfo> members) {
     if (!isDeletingMembers) return members;
 
     return members.where((member) {
@@ -241,7 +251,8 @@ class GroupMemberListLogic extends GetxController {
       }
       // Admin can delete members but not admins or owners
       if (isAdmin) {
-        return member.roleLevel != GroupRoleLevel.admin && member.roleLevel != GroupRoleLevel.owner;
+        return member.roleLevel != GroupRoleLevel.admin &&
+            member.roleLevel != GroupRoleLevel.owner;
       }
       // Regular members cannot delete anyone
       return false;
@@ -276,7 +287,8 @@ class GroupMemberListLogic extends GetxController {
   }
 
   /// Check if member is selected
-  bool isMemberSelected(GroupMembersInfo member) => selectedMembers.contains(member);
+  bool isMemberSelected(GroupMembersInfo member) =>
+      selectedMembers.contains(member);
 
   /// Handle member click based on operation type
   Future<void> onMemberTap(GroupMembersInfo member) async {
@@ -393,5 +405,6 @@ class GroupMemberListLogic extends GetxController {
   }
 
   /// Check if member should be hidden from list
-  bool shouldHideMember(GroupMembersInfo member) => shouldExcludeSelf && member.userID == OpenIM.iMManager.userID;
+  bool shouldHideMember(GroupMembersInfo member) =>
+      shouldExcludeSelf && member.userID == OpenIM.iMManager.userID;
 }

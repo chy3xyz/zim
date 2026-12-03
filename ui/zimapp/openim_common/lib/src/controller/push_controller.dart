@@ -1,9 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 // import 'package:getuiflut/getuiflut.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -36,7 +35,8 @@ class PushConfig {
 
 abstract class IPushService {
   Future<void> initialize();
-  Future<void> login(String alias, {void Function(String token)? onTokenRefresh});
+  Future<void> login(String alias,
+      {void Function(String token)? onTokenRefresh});
   Future<void> logout();
   Future<void> setBadge(int badge);
   Future<void> resetBadge();
@@ -90,10 +90,12 @@ class PushController extends GetxService {
     }
   }
 
-  Future<void> login(String alias, {void Function(String token)? onTokenRefresh}) async {
+  Future<void> login(String alias,
+      {void Function(String token)? onTokenRefresh}) async {
     if (alias.isEmpty) {
       throw ArgumentError('Alias cannot be empty');
     }
+    if (kIsWeb) return;
 
     try {
       await _pushService.login(alias, onTokenRefresh: onTokenRefresh);
@@ -146,7 +148,8 @@ class GetuiPushService implements IPushService {
   }
 
   @override
-  Future<void> login(String alias, {void Function(String token)? onTokenRefresh}) async {
+  Future<void> login(String alias,
+      {void Function(String token)? onTokenRefresh}) async {
     Logger.print('Getui push stub login: $alias');
   }
 
@@ -179,14 +182,16 @@ class FCMPushService implements IPushService {
     if (_isInitialized) return;
 
     try {
-      if (Platform.isAndroid) {
-        final availability = await GoogleApiAvailability.instance.checkGooglePlayServicesAvailability();
+      if (PlatformCaps.isAndroid) {
+        final availability = await GoogleApiAvailability.instance
+            .checkGooglePlayServicesAvailability();
         if (availability != GooglePlayServicesAvailability.success) {
           throw Exception('Google Play Services not available');
         }
       }
 
-      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+      await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform);
       await _requestPermission();
       _configureNotifications();
       _isInitialized = true;
@@ -216,7 +221,8 @@ class FCMPushService implements IPushService {
 
     _backgroundSubscription = FirebaseMessaging.onMessageOpenedApp.listen(
       (RemoteMessage message) {
-        Logger.print('FCM background message opened: ${message.notification?.title}');
+        Logger.print(
+            'FCM background message opened: ${message.notification?.title}');
       },
       onError: (e) {
         Logger.print('FCM background message error: $e');
@@ -225,14 +231,15 @@ class FCMPushService implements IPushService {
   }
 
   @override
-  Future<void> login(String alias, {void Function(String token)? onTokenRefresh}) async {
+  Future<void> login(String alias,
+      {void Function(String token)? onTokenRefresh}) async {
     if (!_isInitialized) {
       throw Exception('Service not initialized');
     }
 
     try {
       final token = await FirebaseMessaging.instance.getToken();
-      Logger.print('FCM token: $token');
+      Logger.print('FCM token received');
 
       if (onTokenRefresh != null && token != null) {
         onTokenRefresh(token);
@@ -300,7 +307,7 @@ class JPushService implements IPushService {
         debug: _config.debug,
       );
 
-      if (Platform.isIOS) {
+      if (PlatformCaps.isIOS) {
         _sdk.applyPushAuthority(const NotificationSettingsIOS(
           sound: true,
           alert: true,
@@ -333,7 +340,8 @@ class JPushService implements IPushService {
         onReceiveMessage: (Map<String, dynamic> message) async {
           Logger.print('JPush onReceiveMessage: $message');
         },
-        onReceiveNotificationAuthorization: (Map<String, dynamic> message) async {
+        onReceiveNotificationAuthorization:
+            (Map<String, dynamic> message) async {
           Logger.print('JPush onReceiveNotificationAuthorization: $message');
         },
         onNotifyMessageUnShow: (Map<String, dynamic> message) async {
@@ -358,7 +366,8 @@ class JPushService implements IPushService {
   }
 
   @override
-  Future<void> login(String alias, {void Function(String token)? onTokenRefresh}) async {
+  Future<void> login(String alias,
+      {void Function(String token)? onTokenRefresh}) async {
     if (!_isInitialized) {
       throw Exception('Service not initialized');
     }
@@ -416,7 +425,8 @@ class NonePushService implements IPushService {
   Future<void> initialize() async {}
 
   @override
-  Future<void> login(String alias, {void Function(String token)? onTokenRefresh}) async {}
+  Future<void> login(String alias,
+      {void Function(String token)? onTokenRefresh}) async {}
 
   @override
   Future<void> logout() async {}

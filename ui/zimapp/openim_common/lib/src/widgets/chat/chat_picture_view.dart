@@ -55,7 +55,7 @@ class _ChatPictureViewState extends State<ChatPictureView> {
       _trulyHeight = _trulyWidth;
     }
 
-    if (Platform.isIOS) {
+    if (PlatformCaps.isIOS) {
       if (_sourcePath?.contains('/Library/Caches/') == true) {
         getApplicationCacheDirectory().then((value) {
           final path = _sourcePath!.split('/Library/Caches').last;
@@ -76,7 +76,7 @@ class _ChatPictureViewState extends State<ChatPictureView> {
     if (!valid) {
       return false;
     }
-    if (Platform.isIOS) {
+    if (PlatformCaps.isIOS) {
       final exist = await File(_sourcePath!).exists();
       valid = valid && exist;
     } else {
@@ -90,7 +90,8 @@ class _ChatPictureViewState extends State<ChatPictureView> {
   bool? get isValidPath => _message.exMap['validPath_$_sourcePath'];
 
   Future<void> _createChildView() async {
-    if (widget.isISend && (isValidPath == true || isValidPath == null && await _checkingPath())) {
+    if (widget.isISend &&
+        (isValidPath == true || isValidPath == null && await _checkingPath())) {
       _child = _buildPathPicture(path: _sourcePath!);
     } else if (IMUtils.isNotNullEmptyStr(_snapshotUrl)) {
       _child = _buildUrlPicture(url: _snapshotUrl!);

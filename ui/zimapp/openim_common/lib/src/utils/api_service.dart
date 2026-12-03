@@ -1,9 +1,8 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:openim_common/openim_common.dart';
-import 'package:talker_dio_logger/talker_dio_logger.dart';
+import 'package:zim_sdk/zim_sdk.dart';
 
 class ApiService {
   static final _instance = ApiService._internal();
@@ -12,52 +11,20 @@ class ApiService {
     return _instance;
   }
 
-  final Dio dio = Dio();
+  final Dio dio = httpClient.dio;
 
-  ApiService._internal() {
-    final talkerDioLogger = TalkerDioLogger(
-      settings: const TalkerDioLoggerSettings(
-        printRequestHeaders: kDebugMode,
-        printRequestData: kDebugMode,
-        printResponseMessage: kDebugMode,
-        printResponseData: kDebugMode,
-        printResponseHeaders: false,
-      ),
-    );
-
-    dio.options
-      ..connectTimeout = const Duration(seconds: 30)
-      ..receiveTimeout = const Duration(seconds: 30);
-
-    dio.interceptors
-      ..add(talkerDioLogger)
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            // Do something before request is sent
-            return handler.next(options); //continue
-          },
-          onResponse: (response, handler) {
-            // Do something with response data
-            return handler.next(response); // continue
-          },
-          onError: (DioException e, handler) {
-            // Do something with response error
-            return handler.next(e); //continue
-          },
-        ),
-      );
-
-    dio.options.connectTimeout = const Duration(seconds: 30);
-    dio.options.receiveTimeout = const Duration(seconds: 30);
-  }
+  ApiService._internal();
 
   void setBaseUrl(String baseUrl) {
-    dio.options.baseUrl = baseUrl;
+    httpClient.init(baseUrl: baseUrl, token: DataSp.imToken);
   }
 
   void setToken(String token) {
-    dio.options.headers['token'] = token;
+    httpClient.setToken(token);
+  }
+
+  void clearToken() {
+    httpClient.setToken(null);
   }
 
   Future get(String path, {Map<String, dynamic>? queryParams}) async {

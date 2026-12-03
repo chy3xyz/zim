@@ -100,7 +100,7 @@ class _AnimatedDialogWrapperState extends State<_AnimatedDialogWrapper>
 
     // Notify parent that state is created
     widget.onStateCreated?.call(this);
-    
+
     // Start entrance animation
     _controller.forward();
   }
@@ -121,12 +121,14 @@ class _AnimatedDialogWrapperState extends State<_AnimatedDialogWrapper>
       animation: _controller,
       builder: (context, child) {
         return Material(
-          color: Colors.black.withOpacity(0.5 * _backgroundOpacityAnimation.value),
+          color:
+              Colors.black.withOpacity(0.5 * _backgroundOpacityAnimation.value),
           child: Center(
             child: Opacity(
               opacity: _opacityAnimation.value,
               child: Transform.scale(
-                scale: 0.8 + (_scaleAnimation.value * 0.2), // Scale from 0.8 to 1.0
+                scale: 0.8 +
+                    (_scaleAnimation.value * 0.2), // Scale from 0.8 to 1.0
                 child: child,
               ),
             ),
@@ -162,69 +164,71 @@ class _ConfirmationDialogWidget extends StatelessWidget {
       child: Container(
         width: 300.w,
         color: Styles.c_FFFFFF,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Title section
-                if (title != null)
-                  Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.fromLTRB(24.w, 24.h, 24.w, content.isNotEmpty ? 16.h : 24.h),
-                    alignment: Alignment.center,
-                    child: Text(
-                      title!,
-                      textAlign: TextAlign.center,
-                      style: Styles.ts_0C1C33_17sp.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Title section
+            if (title != null)
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.fromLTRB(
+                    24.w, 24.h, 24.w, content.isNotEmpty ? 16.h : 24.h),
+                alignment: Alignment.center,
+                child: Text(
+                  title!,
+                  textAlign: TextAlign.center,
+                  style: Styles.ts_0C1C33_17sp.copyWith(
+                    fontWeight: FontWeight.w500,
                   ),
-
-                // Content section
-                if (content.isNotEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.fromLTRB(24.w, title != null ? 0 : 24.h, 24.w, 24.h),
-                    alignment: Alignment.center,
-                    child: Text(
-                      content,
-                      textAlign: TextAlign.center,
-                      style: Styles.ts_0C1C33_17sp.copyWith(
-                        color: const Color(0xFF666666),
-                      ),
-                    ),
-                  ),
-
-                // Divider
-                Container(
-                  height: 0.5.h,
-                  color: Styles.c_E8EAEF,
                 ),
+              ),
 
-                // Buttons section
-                Row(
-                  children: [
-                    _buildButton(
-                      text: cancelText,
-                      textStyle: Styles.ts_0C1C33_17sp,
-                      onTap: onCancel,
-                    ),
-                    Container(
-                      color: Styles.c_E8EAEF,
-                      width: 0.5.w,
-                      height: 48.h,
-                    ),
-                    _buildButton(
-                      text: confirmText,
-                      textStyle: Styles.ts_0089FF_17sp,
-                      onTap: onConfirm,
-                    ),
-                  ],
-                )
-              ],
+            // Content section
+            if (content.isNotEmpty)
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.fromLTRB(
+                    24.w, title != null ? 0 : 24.h, 24.w, 24.h),
+                alignment: Alignment.center,
+                child: Text(
+                  content,
+                  textAlign: TextAlign.center,
+                  style: Styles.ts_0C1C33_17sp.copyWith(
+                    color: const Color(0xFF666666),
+                  ),
+                ),
+              ),
+
+            // Divider
+            Container(
+              height: 0.5.h,
+              color: Styles.c_E8EAEF,
             ),
-          ),
+
+            // Buttons section
+            Row(
+              children: [
+                _buildButton(
+                  text: cancelText,
+                  textStyle: Styles.ts_0C1C33_17sp,
+                  onTap: onCancel,
+                ),
+                Container(
+                  color: Styles.c_E8EAEF,
+                  width: 0.5.w,
+                  height: 48.h,
+                ),
+                _buildButton(
+                  text: confirmText,
+                  textStyle: Styles.ts_0089FF_17sp,
+                  onTap: onConfirm,
+                ),
+              ],
+            )
+          ],
+        ),
+      ),
     );
   }
 

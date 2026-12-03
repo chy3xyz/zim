@@ -11,7 +11,8 @@ class InitBinding extends Bindings {
     // ThemeController is initialized in ChatApp's initState
     Get.put<AlertMessageController>(AlertMessageController());
     Get.put<IMController>(IMController());
-    Get.put<PushController>(PushController(pushType: Config.pushType, config: Config.pushConfig));
+    Get.put<PushController>(
+        PushController(pushType: Config.pushType, config: Config.pushConfig));
     Get.put<CacheController>(CacheController());
     Get.put<DownloadController>(DownloadController());
     final homeBinding = HomeBinding();

@@ -6,9 +6,22 @@ const persistence = @import("persistence.zig");
 
 pub const CrontaskService = struct {
     pers: persistence.CrontaskPersistence,
+    owner: [16]u8 = undefined,
+    owner_set: bool = false,
 
     pub fn init(db: *@import("../db_postgres.zig").PostgresClient) CrontaskService {
         return .{ .pers = persistence.CrontaskPersistence.init(db) };
+    }
+
+    /// One instance runs each scheduled job per cycle; the lease is re-taken
+    /// every hour and expires so a crash cannot wedge the job.
+    pub fn acquireLease(self: *CrontaskService, name: []const u8) bool {
+        if (!self.owner_set) {
+            core.secureRandomBytes(&self.owner);
+            self.owner_set = true;
+        }
+        const hex = std.fmt.bytesToHex(self.owner, .lower);
+        return self.pers.acquireLease(name, &hex);
     }
 
     pub fn ensureTables(self: *CrontaskService) !void {
@@ -28,6 +41,10 @@ pub const CrontaskService = struct {
     }
     pub fn cleanupOldAuthTokens(self: *CrontaskService) !usize {
         return self.pers.cleanupOldAuthTokens();
+    }
+
+    pub fn cleanupSyncChanges(self: *CrontaskService, retention_days: i32) !usize {
+        return self.pers.cleanupSyncChanges(retention_days);
     }
 };
 
@@ -72,8 +89,10 @@ pub fn deliverWebhookEvents(io: std.Io) !void {
 fn sendWebhookViaCurl(io: std.Io, url: []const u8, secret: []const u8, event_type: []const u8, payload: []const u8) !bool {
     const allocator = core.getAllocator();
 
-    var full_payload: [4096]u8 = undefined;
-    const body = try std.fmt.bufPrint(&full_payload, "{{'eventType':'{s}','payload':{s},'timestamp':{d}}}", .{ event_type, payload, currentMillis() });
+    // `payload` is stored as validated JSON, so embed it as a JSON value.
+    // Build without a fixed-size buffer: message payloads can exceed 4 KiB.
+    const body = try std.fmt.allocPrint(allocator, "{{\"eventType\":\"{s}\",\"payload\":{s},\"timestamp\":{d}}}", .{ event_type, payload, currentMillis() });
+    defer allocator.free(body);
 
     var headers_arg: [512]u8 = undefined;
     const headers = if (secret.len > 0)
@@ -83,15 +102,16 @@ fn sendWebhookViaCurl(io: std.Io, url: []const u8, secret: []const u8, event_typ
 
     const argv = if (headers) |h|
         &[_][]const u8{
-            "curl", "-s",   "-o", "/dev/null", "-w", "%{http_code}",
-            "-X",   "POST", "-H", h,           "-H", "Content-Type: application/json",
-            "-d",   body,   url,
+            "curl",       "-s", "-o",      "/dev/null",                      "-w", "%{http_code}",
+            "--max-time", "5",  "--retry", "2",                              "-X", "POST",
+            "-H",         h,    "-H",      "Content-Type: application/json", "-d", body,
+            url,
         }
     else
         &[_][]const u8{
-            "curl", "-s",   "-o", "/dev/null",                      "-w", "%{http_code}",
-            "-X",   "POST", "-H", "Content-Type: application/json", "-d", body,
-            url,
+            "curl",       "-s",                             "-o",      "/dev/null", "-w", "%{http_code}",
+            "--max-time", "5",                              "--retry", "2",         "-X", "POST",
+            "-H",         "Content-Type: application/json", "-d",      body,        url,
         };
 
     const result = std.process.run(allocator, io, .{ .argv = argv }) catch |err| {

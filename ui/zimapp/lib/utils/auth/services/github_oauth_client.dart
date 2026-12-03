@@ -14,7 +14,8 @@ class GitHubOAuthClient {
   final String redirectUri;
   final String customScheme;
   final List<String> scopes;
-  final String serverTokenEndpoint; // Server endpoint to exchange code for token
+  final String
+      serverTokenEndpoint; // Server endpoint to exchange code for token
 
   GitHubOAuthClient({
     required this.clientId,
@@ -201,7 +202,9 @@ class GitHubOAuthClient {
       );
 
       if (response.isRedirect == true ||
-          (response.statusCode != null && response.statusCode! >= 300 && response.statusCode! < 400)) {
+          (response.statusCode != null &&
+              response.statusCode! >= 300 &&
+              response.statusCode! < 400)) {
         final location = response.headers.value('location');
         print('Redirect to: $location');
 
@@ -231,7 +234,10 @@ class GitHubOAuthClient {
       'response_type': 'code',
     };
 
-    final query = params.entries.map((e) => '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}').join('&');
+    final query = params.entries
+        .map((e) =>
+            '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}')
+        .join('&');
 
     return 'https://github.com/login/oauth/authorize?$query';
   }
@@ -291,7 +297,8 @@ class GitHubOAuthClient {
       final expiresAt = DateTime.now().add(
         Duration(seconds: tokenData['expires_in']),
       );
-      await prefs.setString('github_token_expires_at', expiresAt.toIso8601String());
+      await prefs.setString(
+          'github_token_expires_at', expiresAt.toIso8601String());
     }
   }
 }

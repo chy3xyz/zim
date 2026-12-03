@@ -2,6 +2,14 @@ const std = @import("std");
 const db_mod = @import("../db_postgres.zig");
 const model = @import("model.zig");
 
+fn freeRows(allocator: std.mem.Allocator, result: db_mod.QueryResult) void {
+    for (result.rows) |row| {
+        for (row) |cell| allocator.free(cell);
+        _ = allocator.free(row);
+    }
+    _ = allocator.free(result.rows);
+}
+
 pub const QueuePersistence = struct {
     allocator: std.mem.Allocator,
     db: *db_mod.PostgresClient,
@@ -40,12 +48,7 @@ pub const QueuePersistence = struct {
             .{ .string = body },
         };
         const result = try self.db.queryParams(sql, params);
-        defer {
-            for (result.rows) |row| {
-                _ = self.allocator.free(row);
-            }
-            _ = self.allocator.free(result.rows);
-        }
+        defer freeRows(self.allocator, result);
         if (result.row_count == 0) return error.QueryFailed;
         return std.fmt.parseInt(i64, result.rows[0][0], 10) catch error.InvalidResult;
     }
@@ -57,12 +60,7 @@ pub const QueuePersistence = struct {
             .{ .int = vt },
         };
         const result = try self.db.queryParams(sql, params);
-        defer {
-            for (result.rows) |row| {
-                _ = self.allocator.free(row);
-            }
-            _ = self.allocator.free(result.rows);
-        }
+        defer freeRows(self.allocator, result);
         if (result.row_count == 0) return null;
         const row = result.rows[0];
         return model.QueueMessage{
@@ -81,12 +79,7 @@ pub const QueuePersistence = struct {
             .{ .bigint = msg_id },
         };
         const result = try self.db.queryParams(sql, params);
-        defer {
-            for (result.rows) |row| {
-                _ = self.allocator.free(row);
-            }
-            _ = self.allocator.free(result.rows);
-        }
+        defer freeRows(self.allocator, result);
         if (result.row_count == 0) return false;
         return std.mem.eql(u8, result.rows[0][0], "t") or std.mem.eql(u8, result.rows[0][0], "true");
     }
@@ -98,12 +91,7 @@ pub const QueuePersistence = struct {
             .{ .bigint = msg_id },
         };
         const result = try self.db.queryParams(sql, params);
-        defer {
-            for (result.rows) |row| {
-                _ = self.allocator.free(row);
-            }
-            _ = self.allocator.free(result.rows);
-        }
+        defer freeRows(self.allocator, result);
         if (result.row_count == 0) return false;
         return std.mem.eql(u8, result.rows[0][0], "t") or std.mem.eql(u8, result.rows[0][0], "true");
     }
@@ -118,12 +106,7 @@ pub const QueuePersistence = struct {
         const sql = "SELECT queue_length FROM pgmq.metrics($1)";
         const params = &[_]db_mod.QueryParam{.{ .string = queue_name }};
         const result = self.db.queryParams(sql, params) catch return 0;
-        defer {
-            for (result.rows) |row| {
-                _ = self.allocator.free(row);
-            }
-            _ = self.allocator.free(result.rows);
-        }
+        defer freeRows(self.allocator, result);
         if (result.row_count == 0) return 0;
         return std.fmt.parseInt(usize, result.rows[0][0], 10) catch 0;
     }

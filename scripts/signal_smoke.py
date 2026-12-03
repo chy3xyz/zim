@@ -9,9 +9,8 @@ The host sends a 1004 SendSignalMsg through the room; assertions:
 Requires a running zim backend (:10000 HTTP, :10001 WS).
 Exit 1 on any assertion failure.
 
-Note: the server decodes the JSON envelope's `data` field with a URL-safe
-base64 decoder — standard-alphabet `+/` padding in long payloads will fail
-the decode. We encode with urlsafe_b64encode to match.
+Note: the server decodes the JSON envelope's `data` field with standard
+base64, matching Go's encoding/json []byte representation.
 """
 import base64
 import json
@@ -107,10 +106,10 @@ def main():
     sc = listen(c_tok, "sigsmk_c")
 
     # host → room: SignalReq protobuf (1=roomID, 2=signalType varint,
-    # 3=userID, 4=data payload), url-safe base64 in the JSON envelope.
+    # 3=userID, 4=data payload), standard base64 in the JSON envelope.
     inner = pb_bytes(1, room) + pb_varint(2, 1) + pb_bytes(3, "sigsmk_a") + pb_bytes(4, "ready")
     sig = {"reqIdentifier": 1004, "sendID": "sigsmk_a",
-           "data": base64.urlsafe_b64encode(inner).decode()}
+           "data": base64.b64encode(inner).decode()}
     ws_send_text(sa, json.dumps(sig))
 
     b_got = recv_matching(sb, "1004")

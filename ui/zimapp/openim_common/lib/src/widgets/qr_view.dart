@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -19,7 +18,8 @@ class QrcodeView extends StatefulWidget {
   State<QrcodeView> createState() => _QrcodeViewState();
 }
 
-class _QrcodeViewState extends State<QrcodeView> with TickerProviderStateMixin, WidgetsBindingObserver {
+class _QrcodeViewState extends State<QrcodeView>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final _picker = ImagePicker();
   Barcode? result;
   QRViewController? controller;
@@ -38,7 +38,7 @@ class _QrcodeViewState extends State<QrcodeView> with TickerProviderStateMixin, 
   @override
   void reassemble() {
     super.reassemble();
-    if (Platform.isAndroid) {
+    if (PlatformCaps.isAndroid) {
       controller!.pauseCamera();
     }
     controller!.resumeCamera();
@@ -72,7 +72,8 @@ class _QrcodeViewState extends State<QrcodeView> with TickerProviderStateMixin, 
   }
 
   void _initAnimation() {
-    _animationController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
+    _animationController = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1000));
     _animationController!
       ..addListener(_upState)
       ..addStatusListener((state) {
@@ -211,7 +212,8 @@ class _QrcodeViewState extends State<QrcodeView> with TickerProviderStateMixin, 
             painter: QrScanBoxPainter(
               boxLineColor: Colors.cyanAccent,
               animationValue: _animationController?.value ?? 0,
-              isForward: _animationController?.status == AnimationStatus.forward,
+              isForward:
+                  _animationController?.status == AnimationStatus.forward,
             ),
           ),
         ),
@@ -255,7 +257,7 @@ class _QrcodeViewState extends State<QrcodeView> with TickerProviderStateMixin, 
       this.controller = controller;
     });
 
-    if (Platform.isAndroid) {
+    if (PlatformCaps.isAndroid) {
       controller.resumeCamera();
     }
 

@@ -1,16 +1,37 @@
 import 'dart:convert';
 
 class Utils {
-  static List<T> toList<T>(String value, T Function(Map<String, dynamic> map) f) =>
-      (formatJson(value) as List).map((e) => f(e)).toList();
+  static List<T> toList<T>(
+    dynamic value,
+    T Function(Map<String, dynamic> map) f,
+  ) {
+    final decoded = value is String ? jsonDecode(value) : value;
+    if (decoded is! List) return <T>[];
+    return decoded.map((e) {
+      if (e is T) return e;
+      return f((e as Map).cast<String, dynamic>());
+    }).toList();
+  }
 
-  static T toObj<T>(String value, T Function(Map<String, dynamic> map) f) => f(formatJson(value));
+  static T toObj<T>(
+    dynamic value,
+    T Function(Map<String, dynamic> map) f,
+  ) {
+    final decoded = value is String ? jsonDecode(value) : value;
+    if (decoded is T) return decoded;
+    return f((decoded as Map).cast<String, dynamic>());
+  }
 
-  static List<dynamic> toListMap(String value) => formatJson(value);
+  static List<dynamic> toListMap(dynamic value) {
+    final decoded = value is String ? jsonDecode(value) : value;
+    return decoded is List ? decoded : <dynamic>[];
+  }
 
-  static dynamic formatJson(String value) => jsonDecode(value);
+  static dynamic formatJson(dynamic value) =>
+      value is String ? jsonDecode(value) : value;
 
-  static String checkOperationID(String? obj) => obj ?? DateTime.now().millisecondsSinceEpoch.toString();
+  static String checkOperationID(String? obj) =>
+      obj ?? DateTime.now().millisecondsSinceEpoch.toString();
 
   static Map<String, dynamic> cleanMap(Map<String, dynamic> map) {
     // Copy first — the input may be an unmodifiable map literal; also recurse

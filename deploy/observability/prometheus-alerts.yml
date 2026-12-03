@@ -1,0 +1,59 @@
+groups:
+  - name: zim
+    rules:
+      - alert: ZimHighErrorRate
+        expr: |
+          sum(rate(zim_http_requests_total{status=~"5.."}[5m]))
+            /
+          clamp_min(sum(rate(zim_http_requests_total[5m])), 0.001) > 0.01
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "zim 5xx rate above 1%"
+          runbook: docs/deployment.md#11-故障排查
+
+      - alert: ZimSlowRequests
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(zim_http_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "zim p99 HTTP latency above 500ms"
+
+      - alert: ZimWebSocketDrop
+        expr: |
+          sum(zim_ws_connections) < 0.5 * max_over_time(sum(zim_ws_connections)[30m:1m])
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "WebSocket connections dropped by more than half"
+
+      - alert: ZimQueueBacklog
+        expr: sum(zim_queue_depth) > 10000
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "offline push queue backlog above 10k"
+
+      - alert: ZimDatabaseLatency
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(zim_db_query_duration_seconds_bucket[5m]))) > 0.1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "zim database p99 query latency above 100ms"
+
+      - alert: ZimInstanceDown
+        expr: up{job="zim"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "zim instance is not scrapeable"

@@ -57,7 +57,8 @@ class MessageCache {
     }
 
     final realCount = _newestMessage == null ? 4 * count : count;
-    Logger.print('🔢 Using realCount: $realCount (${_newestMessage == null ? 'first load' : 'subsequent load'})');
+    Logger.print(
+        '🔢 Using realCount: $realCount (${_newestMessage == null ? 'first load' : 'subsequent load'})');
 
     // Return from cache if available and not forcing DB fetch
     if (_cache.isNotEmpty && !fetchFromDB) {
@@ -108,10 +109,12 @@ class MessageCache {
       return [];
     }
 
-    final result = reverse ? _getMessagesReverse(count) : _getMessagesNormal(count);
+    final result =
+        reverse ? _getMessagesReverse(count) : _getMessagesNormal(count);
 
-    Logger.print(
-        result.isNotEmpty ? '✅ Fetched ${result.length} messages from cache' : 'ℹ️ No messages fetched from cache');
+    Logger.print(result.isNotEmpty
+        ? '✅ Fetched ${result.length} messages from cache'
+        : 'ℹ️ No messages fetched from cache');
 
     return result;
   }
@@ -172,7 +175,8 @@ class MessageCache {
     Logger.print('🔙 Last taken message index: $lastIndex');
 
     if (lastIndex == -1) {
-      Logger.print('🔄 Message not found in cache, retaking first $count messages');
+      Logger.print(
+          '🔄 Message not found in cache, retaking first $count messages');
       final result = sourceList.take(count).toList();
       if (result.isNotEmpty) {
         onUpdate(shouldReverse ? result.last : result.last);
@@ -189,7 +193,8 @@ class MessageCache {
     final end = min(start + count, sourceList.length);
     final result = sourceList.sublist(start, end);
 
-    Logger.print('📥 Taking messages from index $start to ${end - 1} (${end - start} messages)');
+    Logger.print(
+        '📥 Taking messages from index $start to ${end - 1} (${end - start} messages)');
 
     if (result.isNotEmpty) {
       final finalResult = shouldReverse ? result.reversed.toList() : result;
@@ -218,14 +223,16 @@ class MessageCache {
       late AdvancedMessage result;
 
       if (reverse) {
-        result = await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageListReverse(
+        result = await OpenIM.iMManager.messageManager
+            .getAdvancedHistoryMessageListReverse(
           conversationID: conversationID,
           count: count,
           startMsg: _newestMessage,
         );
         _hasMoreReverse = result.isEnd != true;
       } else {
-        result = await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageList(
+        result =
+            await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageList(
           conversationID: conversationID,
           count: count,
           startMsg: _oldestMessage,
@@ -244,7 +251,8 @@ class MessageCache {
 
         _cache.sort((a, b) => a.sendTime!.compareTo(b.sendTime!));
 
-        Logger.print('✅ Added ${afterAdd - beforeAdd} new messages to cache (total: $afterAdd)');
+        Logger.print(
+            '✅ Added ${afterAdd - beforeAdd} new messages to cache (total: $afterAdd)');
       } else {
         Logger.print('ℹ️ No new messages to add to cache');
       }
@@ -263,7 +271,8 @@ class MessageCache {
 
   void addNewMessage(Message message) {
     if (!_cache.any((m) => m.clientMsgID == message.clientMsgID)) {
-      final insertIndex = _cache.indexWhere((m) => m.sendTime! > message.sendTime!);
+      final insertIndex =
+          _cache.indexWhere((m) => m.sendTime! > message.sendTime!);
       if (insertIndex == -1) {
         _cache.add(message);
       } else {
@@ -292,11 +301,13 @@ class MessageCache {
   }
 
   void updateMessage(Message updatedMessage) {
-    final index = _cache.indexWhere((msg) => msg.clientMsgID == updatedMessage.clientMsgID);
+    final index = _cache
+        .indexWhere((msg) => msg.clientMsgID == updatedMessage.clientMsgID);
     if (index != -1) {
       _cache.removeAt(index);
 
-      final insertIndex = _cache.indexWhere((m) => m.sendTime! > updatedMessage.sendTime!);
+      final insertIndex =
+          _cache.indexWhere((m) => m.sendTime! > updatedMessage.sendTime!);
       if (insertIndex == -1) {
         _cache.add(updatedMessage);
       } else {

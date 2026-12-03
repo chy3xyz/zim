@@ -30,7 +30,8 @@ class _PreviewChatPageState extends State<PreviewChatPage> {
         final previewLogic = Get.find<ChatLogic>(tag: previewTag);
 
         // Only unfocus if this node has focus or is primary focus
-        if (previewLogic.focusNode.hasFocus || FocusManager.instance.primaryFocus == previewLogic.focusNode) {
+        if (previewLogic.focusNode.hasFocus ||
+            FocusManager.instance.primaryFocus == previewLogic.focusNode) {
           // First try to unfocus this specific node
           previewLogic.focusNode.unfocus();
 

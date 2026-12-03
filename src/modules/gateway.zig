@@ -51,6 +51,25 @@ pub fn deinit() void {
 pub fn requestArenaMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
     core.setRequestAllocator(ctx.arenaAlloc());
     defer core.setRequestAllocator(null);
+    // Correlation ID: honour an upstream proxy's value, otherwise mint one.
+    // Echoed to the client and carried in the access log so a trace can be
+    // followed through nginx → zim → PostgreSQL slow-query logs.
+    const request_id: []const u8 = blk: {
+        if (ctx.header("x-request-id")) |incoming| {
+            if (incoming.len > 0) break :blk ctx.arenaAlloc().dupe(u8, incoming[0..@min(incoming.len, 128)]) catch "";
+        }
+        var bytes: [8]u8 = undefined;
+        core.secureRandomBytes(&bytes);
+        const hex = std.fmt.bytesToHex(bytes, .lower);
+        break :blk std.fmt.allocPrint(ctx.arenaAlloc(), "{s}", .{hex}) catch "";
+    };
+    if (request_id.len > 0) {
+        ctx.setHeader("X-Request-ID", request_id) catch {};
+        // Context.attributes owns its keys (deinit frees them): a string
+        // literal here is a free() of static memory and crashes.
+        const key = ctx.arenaAlloc().dupe(u8, "request_id") catch "";
+        if (key.len > 0) ctx.attributes.put(key, request_id) catch {};
+    }
     const start_ms = zmodu.time.monotonicNowMilliseconds();
     defer {
         const elapsed_ms = zmodu.time.monotonicNowMilliseconds() - start_ms;
@@ -62,6 +81,7 @@ pub fn requestArenaMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*any
             .path = ctx.path,
             .status = ctx.status_code,
             .duration_ms = elapsed_ms,
+            .request_id = ctx.attributes.get("request_id") orelse "",
         });
     }
     // Per-module bulkhead (RuntimeOptions.max_concurrent) — reject when full
@@ -103,8 +123,11 @@ pub fn authMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) 
     const token = h.getBearerToken(ctx) orelse {
         return h.sendFail(ctx, 401, "Unauthorized");
     };
-    _ = auth_mod.parseToken(token) catch {
-        return h.sendFail(ctx, 401, "Unauthorized");
+    _ = auth_mod.parseToken(token) catch |err| {
+        return switch (err) {
+            error.InvalidToken => h.sendFail(ctx, 401, "Unauthorized"),
+            else => h.sendFail(ctx, 503, "Service Unavailable"),
+        };
     };
     return next(ctx);
 }
@@ -155,6 +178,10 @@ pub fn startHttpServer(io: std.Io, allocator: std.mem.Allocator, port: u16) !voi
     });
 
     try initRegisteredPaths(allocator);
+
+    // A process restart ends all rooms from the previous run; archive them
+    // before accepting clients so stale rooms cannot be joined.
+    @import("gateway/rtc_persistence.zig").archiveStaleMeetings();
 
     g_server_thread = try server.runInBackground();
     std.log.info("HTTP server started on http://0.0.0.0:{d} (zmodu http.Server + ComptimeRouter)", .{port});

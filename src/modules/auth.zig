@@ -30,14 +30,17 @@ var g_service: ?service.AuthService = null;
 pub fn init() !void {
     const cfg = config_mod.getConfig();
     const db = db_mod.getClient();
-    g_service = service.AuthService.init(core.serviceAllocator(), cfg.jwt.secret, cfg.jwt.expiry_hours, db);
+    g_service = try service.AuthService.init(core.serviceAllocator(), cfg.jwt.secret, cfg.jwt.expiry_hours, db);
     service.initLoginLimiter(core.getGlobalAllocator());
+    service.initTokenCache(core.getGlobalAllocator());
     std.log.info("AuthModule initialized with PostgreSQL", .{});
 }
 
 pub fn deinit() void {
+    if (g_service) |*service_ptr| service_ptr.deinit();
     g_service = null;
     service.deinitLoginLimiter();
+    service.deinitTokenCache();
     std.log.info("AuthModule deinitialized", .{});
 }
 
@@ -79,6 +82,14 @@ pub fn changePassword(user_id: []const u8, current_password: []const u8, new_pas
 
 pub fn sendVerificationCode(phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8) ![]const u8 {
     return svc().sendVerificationCode(phone_number, email, area_code);
+}
+
+pub fn deliverVerificationCode(code: []const u8, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8) !void {
+    return svc().deliverVerificationCode(code, phone_number, email, area_code);
+}
+
+pub fn discardVerificationCode(phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8) void {
+    svc().pers.deleteVerificationCode(phone_number, email, area_code);
 }
 
 pub fn verifyCode(phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8, code: []const u8) bool {

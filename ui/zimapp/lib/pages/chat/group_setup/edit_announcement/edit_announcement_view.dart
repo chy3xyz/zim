@@ -1,4 +1,3 @@
-
 import 'package:common_utils/common_utils.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -22,9 +21,11 @@ class EditGroupAnnouncementPage extends StatelessWidget {
             appBar: TitleBar.back(
               title: StrRes.groupAc,
               right: logic.hasEditPermissions.value
-                  ? ((logic.onlyRead.value ? StrRes.edit : StrRes.publish).toText
+                  ? ((logic.onlyRead.value ? StrRes.edit : StrRes.publish)
+                      .toText
                     ..style = Styles.ts_0C1C33_17sp
-                    ..onTap = (logic.onlyRead.value ? logic.editing : logic.publish))
+                    ..onTap =
+                        (logic.onlyRead.value ? logic.editing : logic.publish))
                   : null,
             ),
             backgroundColor: Styles.c_F8F9FA,
@@ -52,10 +53,13 @@ class EditGroupAnnouncementPage extends StatelessWidget {
                             (logic.updateMember.value.nickname ?? '').toText,
                             sprintf(StrRes.updateOn, [
                               DateUtil.formatDateMs(
-                                logic.groupInfo.value.notificationUpdateTime ?? 0,
-                                format: Get.locale?.languageCode.toLowerCase() == 'zh'
-                                    ? DateFormats.zh_mo_d_h_m
-                                    : DateFormats.mo_d_h_m,
+                                logic.groupInfo.value.notificationUpdateTime ??
+                                    0,
+                                format:
+                                    Get.locale?.languageCode.toLowerCase() ==
+                                            'zh'
+                                        ? DateFormats.zh_mo_d_h_m
+                                        : DateFormats.mo_d_h_m,
                               )
                             ]).toText
                               ..style = Styles.ts_8E9AB0_12sp,
@@ -98,7 +102,8 @@ class EditGroupAnnouncementPage extends StatelessWidget {
                         margin: EdgeInsets.only(right: 8.w),
                         color: Styles.c_E8EAEF,
                       ),
-                      StrRes.groupAcPermissionTips.toText..style = Styles.ts_8E9AB0_12sp,
+                      StrRes.groupAcPermissionTips.toText
+                        ..style = Styles.ts_8E9AB0_12sp,
                       Container(
                         width: 30.w,
                         height: 1.h,

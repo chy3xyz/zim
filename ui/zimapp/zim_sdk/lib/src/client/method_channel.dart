@@ -1,25 +1,20 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:developer';
-import 'dart:io';
-
-import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
 
 import '../enum/login_status.dart';
 import '../enum/message_status.dart';
 import '../enum/message_type.dart';
+import '../listener/advanced_msg_listener.dart';
+import '../listener/connect_listener.dart';
+import '../listener/conversation_listener.dart';
 import '../models/conversation_info.dart';
 import '../models/group_info.dart';
-import '../models/init_config.dart';
 import '../models/message.dart';
-import '../models/notification_info.dart';
-import '../models/search_info.dart';
-import '../models/update_req.dart';
 import '../models/user_info.dart';
-import '../utils.dart';
 import 'http_client.dart';
+import 'push_codec.dart';
 import 'ws_client.dart';
 import '../db/local_db.dart';
 
@@ -38,22 +33,30 @@ class ZimSdkMethodChannel {
   final _wsClient = ZimWsClient();
 
   StreamSubscription? _wsSub;
+  OnConnectListener? _connectListener;
+  OnAdvancedMsgListener? _advancedMsgListener;
+  OnConversationListener? _conversationListener;
 
-  Future<T?> invokeMethod<T>(String method, Map<String, dynamic> arguments) async {
+  Future<T?> invokeMethod<T>(
+      String method, Map<String, dynamic> arguments) async {
     final manager = arguments['ManagerName'] as String? ?? '';
     final operationID = arguments['operationID'] as String?;
-    final args = Map<String, dynamic>.from(arguments)..remove('ManagerName')..remove('operationID');
+    final args = Map<String, dynamic>.from(arguments)
+      ..remove('ManagerName')
+      ..remove('operationID');
 
     try {
       switch (manager) {
         case 'imManager':
           return await _handleIMManager(method, args, operationID) as T?;
         case 'conversationManager':
-          return await _handleConversationManager(method, args, operationID) as T?;
+          return await _handleConversationManager(method, args, operationID)
+              as T?;
         case 'messageManager':
           return await _handleMessageManager(method, args, operationID) as T?;
         case 'friendshipManager':
-          return await _handleFriendshipManager(method, args, operationID) as T?;
+          return await _handleFriendshipManager(method, args, operationID)
+              as T?;
         case 'groupManager':
           return await _handleGroupManager(method, args, operationID) as T?;
         case 'userManager':
@@ -68,13 +71,15 @@ class ZimSdkMethodChannel {
   }
 
   // ─── IMManager ───
-  Future<dynamic> _handleIMManager(String method, Map<String, dynamic> args, String? operationID) async {
+  Future<dynamic> _handleIMManager(
+      String method, Map<String, dynamic> args, String? operationID) async {
     switch (method) {
       case 'initSDK':
         _apiUrl = args['apiAddr'] as String?;
         _wsUrl = args['wsAddr'] as String?;
         _dataDir = args['dataDir'] as String?;
         _platformID = args['platformID'] as int?;
+        _connectListener = args['listener'] as OnConnectListener?;
         if (_apiUrl != null) {
           httpClient.init(baseUrl: _apiUrl!);
         }
@@ -95,14 +100,24 @@ class ZimSdkMethodChannel {
         if (_token != null) {
           httpClient.setToken(_token);
         }
-        // Connect WebSocket
+        // Connect WebSocket and start dispatching pushes. Subscribe before
+        // connect so the Login response and early pushes are not dropped.
+        _connectListener?.connecting();
         if (_wsUrl != null && _userID != null && _token != null) {
           _wsClient.init(
             wsUrl: _wsUrl!,
             token: _token!,
             userID: _userID!,
+            platformID: _platformID,
           );
-          await _wsClient.connect();
+          _wsSub?.cancel();
+          _wsSub = _wsClient.messageStream.listen(_onWsPush);
+          try {
+            await _wsClient.connect();
+            _connectListener?.connectSuccess();
+          } catch (e) {
+            _connectListener?.connectFailed(null, e.toString());
+          }
         }
         _logined = true;
         // Fetch self user info
@@ -110,7 +125,9 @@ class ZimSdkMethodChannel {
           final info = await _post('/user/get_users_info', {
             'userIDs': [_userID],
           });
-          final list = info?['usersInfo'] as List<dynamic>? ?? info?['users'] as List<dynamic>? ?? [];
+          final list = info?['usersInfo'] as List<dynamic>? ??
+              info?['users'] as List<dynamic>? ??
+              [];
           if (list.isNotEmpty) {
             return UserInfo.fromJson(list.first as Map<String, dynamic>);
           }
@@ -147,21 +164,32 @@ class ZimSdkMethodChannel {
   }
 
   // ─── ConversationManager ───
-  Future<dynamic> _handleConversationManager(String method, Map<String, dynamic> args, String? operationID) async {
+  Future<dynamic> _handleConversationManager(
+      String method, Map<String, dynamic> args, String? operationID) async {
     switch (method) {
       case 'setConversationListener':
+        _conversationListener = args['listener'] as OnConversationListener?;
         return null;
 
       case 'getAllConversationList':
         try {
-          final resp = await _post('/conversation/get_sorted_conversation_list', {});
-          final list = resp?['conversationElems'] as List<dynamic>? ?? [];
+          final resp =
+              await _post('/conversation/get_sorted_conversation_list', {
+            'userID': _userID,
+          });
+          final full = resp?['conversations'] as List<dynamic>? ?? [];
+          final elems = resp?['conversationElems'] as List<dynamic>? ?? [];
+          final list = full.isNotEmpty ? full : elems;
           final convs = list.map((e) {
-            final c = e['conversation'] as Map<String, dynamic>? ?? {};
+            final item = e as Map<String, dynamic>;
+            // Full rows are returned in `conversations`; the SDK contract also
+            // accepts nested conversation objects and flat elements.
+            final c = item['conversation'] as Map<String, dynamic>? ?? item;
             return ConversationInfo.fromJson(c);
           }).toList();
           // Cache locally
-          await _localDB.insertConversations(convs.map((c) => c.toJson()).toList());
+          await _localDB
+              .insertConversations(convs.map((c) => c.toJson()).toList());
           return convs;
         } catch (_) {
           // Fallback to local cache
@@ -169,26 +197,39 @@ class ZimSdkMethodChannel {
           return local.map((m) => ConversationInfo.fromJson(m)).toList();
         }
 
+      case 'getConversationListSplit':
+        final all = await _handleConversationManager(
+                'getAllConversationList', {}, operationID)
+            as List<ConversationInfo>;
+        final offset = args['offset'] as int? ?? 0;
+        final count = args['count'] as int? ?? 20;
+        return all.skip(offset).take(count).toList();
+
       case 'getOneConversation':
         final sourceID = args['sourceID'] as String?;
         final sessionType = args['sessionType'] as int?;
         if (sourceID == null || sessionType == null) return null;
         try {
           final convID = _conversationID(sourceID, sessionType);
-          final resp = await _post('/conversation/get_conversation', {'conversationID': convID});
+          final resp = await _post(
+              '/conversation/get_conversation', {'conversationID': convID});
           final data = resp?['conversation'] as Map<String, dynamic>?;
           if (data != null) return ConversationInfo.fromJson(data);
         } catch (_) {}
         // Fallback to local
-        final local = await _localDB.getConversation(_conversationID(sourceID, sessionType));
+        final local = await _localDB
+            .getConversation(_conversationID(sourceID, sessionType));
         return local != null ? ConversationInfo.fromJson(local) : null;
 
       case 'getMultipleConversation':
         final list = args['conversationIDList'] as List<dynamic>? ?? [];
         try {
-          final resp = await _post('/conversation/get_conversations', {'conversationIDs': list});
+          final resp = await _post(
+              '/conversation/get_conversations', {'conversationIDs': list});
           final data = resp?['conversations'] as List<dynamic>? ?? [];
-          return data.map((e) => ConversationInfo.fromJson(e as Map<String, dynamic>)).toList();
+          return data
+              .map((e) => ConversationInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
         } catch (_) {
           final result = <ConversationInfo>[];
           for (final id in list) {
@@ -216,21 +257,27 @@ class ZimSdkMethodChannel {
         return null;
 
       case 'setConversationDraft':
-        return _handleConversationManager('setConversation', {
-          'req': {
-            'conversationID': args['conversationID'],
-            'draftText': args['draftText'],
-            'draftTextTime': DateTime.now().millisecondsSinceEpoch,
-          }
-        }, operationID);
+        return _handleConversationManager(
+            'setConversation',
+            {
+              'req': {
+                'conversationID': args['conversationID'],
+                'draftText': args['draftText'],
+                'draftTextTime': DateTime.now().millisecondsSinceEpoch,
+              }
+            },
+            operationID);
 
       case 'pinConversation':
-        return _handleConversationManager('setConversation', {
-          'req': {
-            'conversationID': args['conversationID'],
-            'isPinned': args['isPinned'],
-          }
-        }, operationID);
+        return _handleConversationManager(
+            'setConversation',
+            {
+              'req': {
+                'conversationID': args['conversationID'],
+                'isPinned': args['isPinned'],
+              }
+            },
+            operationID);
 
       case 'hideConversation':
         // Mark as hidden in local DB
@@ -246,7 +293,10 @@ class ZimSdkMethodChannel {
 
       case 'getTotalUnreadMsgCount':
         try {
-          final resp = await _post('/conversation/get_sorted_conversation_list', {});
+          final resp =
+              await _post('/conversation/get_sorted_conversation_list', {
+            'userID': _userID,
+          });
           final list = resp?['conversationElems'] as List<dynamic>? ?? [];
           int total = 0;
           for (final e in list) {
@@ -264,12 +314,15 @@ class ZimSdkMethodChannel {
         }
 
       case 'setConversationRecvMessageOpt':
-        return _handleConversationManager('setConversation', {
-          'req': {
-            'conversationID': args['conversationID'],
-            'recvMsgOpt': args['opt'],
-          }
-        }, operationID);
+        return _handleConversationManager(
+            'setConversation',
+            {
+              'req': {
+                'conversationID': args['conversationID'],
+                'recvMsgOpt': args['opt'],
+              }
+            },
+            operationID);
 
       case 'deleteConversationAndDeleteAllMsg':
         final convID = args['conversationID'] as String?;
@@ -298,12 +351,15 @@ class ZimSdkMethodChannel {
         return null;
 
       case 'resetConversationGroupAtType':
-        return _handleConversationManager('setConversation', {
-          'req': {
-            'conversationID': args['conversationID'],
-            'groupAtType': 0,
-          }
-        }, operationID);
+        return _handleConversationManager(
+            'setConversation',
+            {
+              'req': {
+                'conversationID': args['conversationID'],
+                'groupAtType': 0,
+              }
+            },
+            operationID);
 
       case 'getAtAllTag':
         return '@All';
@@ -312,7 +368,8 @@ class ZimSdkMethodChannel {
         final convID = args['conversationID'] as String?;
         if (convID != null) {
           try {
-            await _post('/msg/mark_conversation_as_read', {'conversationID': convID});
+            await _post(
+                '/msg/mark_conversation_as_read', {'conversationID': convID});
           } catch (_) {}
           final local = await _localDB.getConversation(convID);
           if (local != null) {
@@ -328,19 +385,25 @@ class ZimSdkMethodChannel {
       case 'setConversationMsgDestructTime':
       case 'setConversationEx':
       case 'changeInputStates':
-        return _handleConversationManager('setConversation', {
-          'req': args,
-        }, operationID);
+        return _handleConversationManager(
+            'setConversation',
+            {
+              'req': args,
+            },
+            operationID);
 
       default:
-        throw UnsupportedError('ConversationManager method not implemented: $method');
+        throw UnsupportedError(
+            'ConversationManager method not implemented: $method');
     }
   }
 
   // ─── MessageManager ───
-  Future<dynamic> _handleMessageManager(String method, Map<String, dynamic> args, String? operationID) async {
+  Future<dynamic> _handleMessageManager(
+      String method, Map<String, dynamic> args, String? operationID) async {
     switch (method) {
       case 'setAdvancedMsgListener':
+        _advancedMsgListener = args['listener'] as OnAdvancedMsgListener?;
         return null;
 
       case 'setMsgSendProgressListener':
@@ -364,10 +427,15 @@ class ZimSdkMethodChannel {
           'recvID': recvID,
           if (groupID.isNotEmpty) 'groupID': groupID,
           'contentType': msg['contentType'] ?? 101,
-          'content': msg['content']?['content'] ?? msg['content'] ?? '',
+          // The official wire format stores the payload in a single JSON
+          // `content` string (text: {"content":"..."}, media: element JSON).
+          'content': MessageContent.encode(Message.fromJson(msg)),
           'clientMsgID': msg['clientMsgID'] ?? const Uuid().v4(),
           'senderPlatformID': _platformID ?? 1,
-          'sessionType': args['groupID'] != null && (args['groupID'] as String).isNotEmpty ? 2 : 1,
+          'sessionType':
+              args['groupID'] != null && (args['groupID'] as String).isNotEmpty
+                  ? 2
+                  : 1,
         };
 
         try {
@@ -400,11 +468,14 @@ class ZimSdkMethodChannel {
           if (userID != null) body['userID'] = userID;
           if (groupID != null) body['groupID'] = groupID;
           body['count'] = count;
-          if (startClientMsgID != null) body['startClientMsgID'] = startClientMsgID;
+          if (startClientMsgID != null)
+            body['startClientMsgID'] = startClientMsgID;
 
           final resp = await _post('/msg/search_msg', body);
           final list = resp?['messages'] as List<dynamic>? ?? [];
-          final msgs = list.map((e) => Message.fromJson(e as Map<String, dynamic>)).toList();
+          final msgs = list
+              .map((e) => Message.fromJson(e as Map<String, dynamic>))
+              .toList();
           await _localDB.insertMessages(msgs.map((m) => m.toJson()).toList());
           return msgs;
         } catch (_) {
@@ -428,7 +499,9 @@ class ZimSdkMethodChannel {
         final clientMsgID = args['clientMsgID'] as String?;
         if (clientMsgID != null) {
           try {
-            await _post('/msg/delete_msgs', {'clientMsgIDs': [clientMsgID]});
+            await _post('/msg/delete_msgs', {
+              'clientMsgIDs': [clientMsgID]
+            });
           } catch (_) {}
           await _localDB.deleteMessage(clientMsgID);
         }
@@ -452,6 +525,24 @@ class ZimSdkMethodChannel {
             await _post('/msg/revoke_msg', {'clientMsgID': clientMsgID});
           } catch (_) {}
         }
+        return null;
+
+      case 'modifyMessage':
+        final req = args['req'] as Map<String, dynamic>? ?? {};
+        final msg = req['message'] as Map<String, dynamic>? ?? {};
+        final conversationID = req['conversationID'] as String? ?? '';
+        final seq = msg['seq'] as int?;
+        if (conversationID.isEmpty || seq == null) {
+          throw ArgumentError('modifyMessage requires conversationID and seq');
+        }
+        final content = msg['content'] as String? ??
+            MessageContent.encode(Message.fromJson(msg));
+        await _post('/msg/modify_message', {
+          'conversationID': conversationID,
+          'seq': seq,
+          'userID': _userID,
+          'newContent': content,
+        });
         return null;
 
       case 'insertSingleMessageToLocalStorage':
@@ -651,7 +742,8 @@ class ZimSdkMethodChannel {
       case 'getServerTime':
         try {
           final resp = await _post('/msg/get_server_time', {});
-          return resp?['serverTime'] as int? ?? DateTime.now().millisecondsSinceEpoch;
+          return resp?['serverTime'] as int? ??
+              DateTime.now().millisecondsSinceEpoch;
         } catch (_) {
           return DateTime.now().millisecondsSinceEpoch;
         }
@@ -666,12 +758,14 @@ class ZimSdkMethodChannel {
         return null;
 
       default:
-        throw UnsupportedError('MessageManager method not implemented: $method');
+        throw UnsupportedError(
+            'MessageManager method not implemented: $method');
     }
   }
 
   // ─── FriendshipManager ───
-  Future<dynamic> _handleFriendshipManager(String method, Map<String, dynamic> args, String? operationID) async {
+  Future<dynamic> _handleFriendshipManager(
+      String method, Map<String, dynamic> args, String? operationID) async {
     switch (method) {
       case 'setFriendListener':
         return null;
@@ -680,21 +774,33 @@ class ZimSdkMethodChannel {
         final userIDs = args['userIDList'] as List<dynamic>? ?? [];
         if (userIDs.isEmpty) return <FriendInfo>[];
         try {
-          final resp = await _post('/friend/get_designated_friends', {'userIDs': userIDs});
-          final list = resp?['friendsInfo'] as List<dynamic>? ?? resp?['friends'] as List<dynamic>? ?? [];
-          final friends = list.map((e) => FriendInfo.fromJson(e as Map<String, dynamic>)).toList();
+          final resp = await _post(
+              '/friend/get_designated_friends', {'userIDs': userIDs});
+          final list = resp?['friendsInfo'] as List<dynamic>? ??
+              resp?['friends'] as List<dynamic>? ??
+              [];
+          final friends = list
+              .map((e) => FriendInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
           await _localDB.insertFriends(friends.map((f) => f.toJson()).toList());
           return friends;
         } catch (_) {
           final local = await _localDB.getFriends();
-          return local.where((m) => userIDs.contains(m['user_id'])).map((m) => FriendInfo.fromJson(m)).toList();
+          return local
+              .where((m) => userIDs.contains(m['user_id']))
+              .map((m) => FriendInfo.fromJson(m))
+              .toList();
         }
 
       case 'getFriendList':
         try {
           final resp = await _post('/friend/get_friend_list', {});
-          final list = resp?['friendsInfo'] as List<dynamic>? ?? resp?['friends'] as List<dynamic>? ?? [];
-          final friends = list.map((e) => FriendInfo.fromJson(e as Map<String, dynamic>)).toList();
+          final list = resp?['friendsInfo'] as List<dynamic>? ??
+              resp?['friends'] as List<dynamic>? ??
+              [];
+          final friends = list
+              .map((e) => FriendInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
           await _localDB.insertFriends(friends.map((f) => f.toJson()).toList());
           return friends;
         } catch (_) {
@@ -708,11 +814,17 @@ class ZimSdkMethodChannel {
         try {
           final resp = await _post('/friend/get_friend_list', {});
           final list = resp?['friendsInfo'] as List<dynamic>? ?? [];
-          final friends = list.map((e) => FriendInfo.fromJson(e as Map<String, dynamic>)).toList();
+          final friends = list
+              .map((e) => FriendInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
           return friends.skip(offset).take(count).toList();
         } catch (_) {
           final local = await _localDB.getFriends();
-          return local.skip(offset).take(count).map((m) => FriendInfo.fromJson(m)).toList();
+          return local
+              .skip(offset)
+              .take(count)
+              .map((m) => FriendInfo.fromJson(m))
+              .toList();
         }
 
       case 'addFriend':
@@ -802,7 +914,8 @@ class ZimSdkMethodChannel {
       case 'checkFriend':
         final userIDs = args['userIDList'] as List<dynamic>? ?? [];
         try {
-          final resp = await _post('/friend/is_friend', {'userIDList': userIDs});
+          final resp =
+              await _post('/friend/is_friend', {'userIDList': userIDs});
           return resp?['result'] as List<dynamic>? ?? [];
         } catch (_) {
           return userIDs.map((_) => {'result': 1}).toList();
@@ -820,13 +933,22 @@ class ZimSdkMethodChannel {
       case 'setFriendsEx':
         return null;
 
+      case 'getFriendApplicationUnhandledCount':
+        final resp = await _post(
+          '/friend/get_self_unhandled_apply_count',
+          {'userID': _userID},
+        );
+        return resp?['count'] as int? ?? 0;
+
       default:
-        throw UnsupportedError('FriendshipManager method not implemented: $method');
+        throw UnsupportedError(
+            'FriendshipManager method not implemented: $method');
     }
   }
 
   // ─── GroupManager ───
-  Future<dynamic> _handleGroupManager(String method, Map<String, dynamic> args, String? operationID) async {
+  Future<dynamic> _handleGroupManager(
+      String method, Map<String, dynamic> args, String? operationID) async {
     switch (method) {
       case 'setGroupListener':
         return null;
@@ -839,7 +961,8 @@ class ZimSdkMethodChannel {
             'adminUserIDs': args['adminUserIDList'] ?? [],
             'ownerUserID': _userID,
           });
-          return GroupInfo.fromJson(resp?['groupInfo'] as Map<String, dynamic>? ?? {});
+          return GroupInfo.fromJson(
+              resp?['groupInfo'] as Map<String, dynamic>? ?? {});
         } catch (e) {
           rethrow;
         }
@@ -869,8 +992,12 @@ class ZimSdkMethodChannel {
       case 'getJoinedGroupList':
         try {
           final resp = await _post('/group/get_joined_group_list', {});
-          final list = resp?['groupsInfo'] as List<dynamic>? ?? resp?['groups'] as List<dynamic>? ?? [];
-          final groups = list.map((e) => GroupInfo.fromJson(e as Map<String, dynamic>)).toList();
+          final list = resp?['groupsInfo'] as List<dynamic>? ??
+              resp?['groups'] as List<dynamic>? ??
+              [];
+          final groups = list
+              .map((e) => GroupInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
           await _localDB.insertGroups(groups.map((g) => g.toJson()).toList());
           return groups;
         } catch (_) {
@@ -882,9 +1009,12 @@ class ZimSdkMethodChannel {
         final groupIDs = args['groupIDList'] as List<dynamic>? ?? [];
         if (groupIDs.isEmpty) return <GroupInfo>[];
         try {
-          final resp = await _post('/group/get_groups_info', {'groupIDs': groupIDs});
+          final resp =
+              await _post('/group/get_groups_info', {'groupIDs': groupIDs});
           final list = resp?['groupsInfo'] as List<dynamic>? ?? [];
-          return list.map((e) => GroupInfo.fromJson(e as Map<String, dynamic>)).toList();
+          return list
+              .map((e) => GroupInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
         } catch (_) {
           final result = <GroupInfo>[];
           for (final id in groupIDs) {
@@ -912,7 +1042,9 @@ class ZimSdkMethodChannel {
             'count': args['count'] ?? 100,
           });
           final list = resp?['members'] as List<dynamic>? ?? [];
-          return list.map((e) => GroupMembersInfo.fromJson(e as Map<String, dynamic>)).toList();
+          return list
+              .map((e) => GroupMembersInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
         } catch (_) {
           return [];
         }
@@ -924,7 +1056,9 @@ class ZimSdkMethodChannel {
             'userIDs': args['userIDList'] ?? [],
           });
           final list = resp?['members'] as List<dynamic>? ?? [];
-          return list.map((e) => GroupMembersInfo.fromJson(e as Map<String, dynamic>)).toList();
+          return list
+              .map((e) => GroupMembersInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
         } catch (_) {
           return [];
         }
@@ -1051,13 +1185,21 @@ class ZimSdkMethodChannel {
       case 'setGroupMemberNicknameBySelf':
         return null;
 
+      case 'getGroupApplicationUnhandledCount':
+        final resp = await _post(
+          '/group/get_group_application_unhandled_count',
+          {'userID': _userID},
+        );
+        return resp?['count'] as int? ?? 0;
+
       default:
         throw UnsupportedError('GroupManager method not implemented: $method');
     }
   }
 
   // ─── UserManager ───
-  Future<dynamic> _handleUserManager(String method, Map<String, dynamic> args, String? operationID) async {
+  Future<dynamic> _handleUserManager(
+      String method, Map<String, dynamic> args, String? operationID) async {
     switch (method) {
       case 'setUserListener':
         return null;
@@ -1066,18 +1208,30 @@ class ZimSdkMethodChannel {
         final userIDs = args['userIDList'] as List<dynamic>? ?? [];
         if (userIDs.isEmpty) return <PublicUserInfo>[];
         try {
-          final resp = await _post('/user/get_users_info', {'userIDs': userIDs});
-          final list = resp?['usersInfo'] as List<dynamic>? ?? resp?['users'] as List<dynamic>? ?? [];
-          return list.map((e) => PublicUserInfo.fromJson(e as Map<String, dynamic>)).toList();
+          final resp =
+              await _post('/user/get_users_info', {'userIDs': userIDs});
+          final list = resp?['usersInfo'] as List<dynamic>? ??
+              resp?['users'] as List<dynamic>? ??
+              [];
+          return list
+              .map((e) => PublicUserInfo.fromJson(e as Map<String, dynamic>))
+              .toList();
         } catch (_) {
-          return userIDs.map((id) => PublicUserInfo(userID: id as String)).toList();
+          return userIDs
+              .map((id) => PublicUserInfo(userID: id as String))
+              .toList();
         }
 
       case 'getSelfUserInfo':
         try {
-          final resp = await _post('/user/get_users_info', {'userIDs': [_userID]});
-          final list = resp?['usersInfo'] as List<dynamic>? ?? resp?['users'] as List<dynamic>? ?? [];
-          if (list.isNotEmpty) return UserInfo.fromJson(list.first as Map<String, dynamic>);
+          final resp = await _post('/user/get_users_info', {
+            'userIDs': [_userID]
+          });
+          final list = resp?['usersInfo'] as List<dynamic>? ??
+              resp?['users'] as List<dynamic>? ??
+              [];
+          if (list.isNotEmpty)
+            return UserInfo.fromJson(list.first as Map<String, dynamic>);
         } catch (_) {}
         return UserInfo(userID: _userID);
 
@@ -1100,8 +1254,73 @@ class ZimSdkMethodChannel {
     }
   }
 
+  // ─── WebSocket push dispatch ───
+  void _onWsPush(Map<String, dynamic> data) {
+    _handleWsPush(data);
+  }
+
+  Future<void> _handleWsPush(Map<String, dynamic> data) async {
+    final reqId = data['reqIdentifier'] as int? ?? 0;
+    switch (reqId) {
+      case 0:
+        // Login response: {"errCode":0,"data":{"userID":"..."}}
+        final payload = data['data'];
+        if (data['errCode'] == 0 &&
+            payload is Map &&
+            payload['userID'] is String) {
+          _connectListener?.connectSuccess();
+        }
+      case 2001:
+        final raw = data['data'];
+        if (raw is! String || raw.isEmpty) return;
+        List<Message> messages;
+        try {
+          messages = PushCodec.decodePushMessages(raw);
+        } catch (_) {
+          return;
+        }
+        for (final msg in messages) {
+          try {
+            await _localDB.insertMessage(msg.toJson());
+          } catch (_) {}
+          _advancedMsgListener?.recvNewMessage(msg);
+        }
+        if (messages.isNotEmpty) {
+          await _notifyConversationChanged();
+        }
+      case 2002:
+        _connectListener?.kickedOffline();
+        _wsClient.disconnect();
+      case 2003:
+        _connectListener?.userTokenExpired();
+        _wsClient.disconnect();
+    }
+  }
+
+  Future<void> _notifyConversationChanged() async {
+    final listener = _conversationListener;
+    if (listener == null || _userID == null) return;
+    try {
+      final resp = await _post('/conversation/get_sorted_conversation_list', {
+        'userID': _userID,
+      });
+      final full = resp?['conversations'] as List<dynamic>? ?? [];
+      final convs = full
+          .map((e) =>
+              ConversationInfo.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      listener.conversationChanged(convs);
+      var total = 0;
+      for (final c in convs) {
+        total += c.unreadCount;
+      }
+      listener.totalUnreadMessageCountChanged(total);
+    } catch (_) {}
+  }
+
   // ─── Helpers ───
-  Future<Map<String, dynamic>?> _post(String path, Map<String, dynamic> data) async {
+  Future<Map<String, dynamic>?> _post(
+      String path, Map<String, dynamic> data) async {
     final resp = await httpClient.postRaw(path, data: data);
     return resp['data'] as Map<String, dynamic>?;
   }

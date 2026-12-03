@@ -31,7 +31,9 @@ class UserFullInfo {
 
   bool get isMale => gender == 1;
 
-  String get showName => remark?.isNotEmpty == true ? remark! : (nickname?.isNotEmpty == true ? nickname! : userID!);
+  String get showName => remark?.isNotEmpty == true
+      ? remark!
+      : (nickname?.isNotEmpty == true ? nickname! : userID!);
 
   UserFullInfo({
     this.userID,
@@ -94,7 +96,9 @@ class UserFullInfo {
     isBlacklist = json['isBlacklist'] ?? false;
     departmentList = json['departmentList'] == null
         ? null
-        : (json['departmentList'] as List).map((e) => DepartmentInfo.fromJson(e)).toList();
+        : (json['departmentList'] as List)
+            .map((e) => DepartmentInfo.fromJson(e))
+            .toList();
   }
 
   Map<String, dynamic> toJson() {

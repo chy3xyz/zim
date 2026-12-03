@@ -40,10 +40,12 @@ class FriendApplicationsCache extends GetxService {
 
     final list = await Future.wait([
       OpenIM.iMManager.friendshipManager.getFriendApplicationListAsRecipient(
-        req: GetFriendApplicationListAsRecipientReq(offset: recipientOffset, count: count),
+        req: GetFriendApplicationListAsRecipientReq(
+            offset: recipientOffset, count: count),
       ),
       OpenIM.iMManager.friendshipManager.getFriendApplicationListAsApplicant(
-        req: GetFriendApplicationListAsApplicantReq(offset: applicantOffset, count: count),
+        req: GetFriendApplicationListAsApplicantReq(
+            offset: applicantOffset, count: count),
       ),
     ]);
 

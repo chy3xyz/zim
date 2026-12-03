@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -173,7 +171,7 @@ class EmojiLayout extends StatelessWidget {
               // Issue: https://github.com/flutter/flutter/issues/28894
               columns: 8,
               recentsLimit: 9,
-              emojiSizeMax: 28 * (Platform.isIOS ? 1.20 : 1.0),
+              emojiSizeMax: 28 * (PlatformCaps.isIOS ? 1.20 : 1.0),
             ),
             skinToneConfig: SkinToneConfig(enabled: false),
             categoryViewConfig: CategoryViewConfig(),

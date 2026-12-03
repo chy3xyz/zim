@@ -10,6 +10,106 @@ const sendWSResponse = model.sendWSResponse;
 const sendWSError = model.sendWSError;
 const sendError = model.sendError;
 
+fn freeMsgData(allocator: std.mem.Allocator, m: sdkws.MsgData) void {
+    allocator.free(m.send_id);
+    allocator.free(m.recv_id);
+    allocator.free(m.group_id);
+    allocator.free(m.client_msg_id);
+    allocator.free(m.server_msg_id);
+    allocator.free(m.sender_nickname);
+    allocator.free(m.sender_face_url);
+    allocator.free(m.content);
+    for (m.options) |opt| allocator.free(opt.key);
+    allocator.free(m.options);
+    for (m.at_user_id_list) |uid| allocator.free(uid);
+    allocator.free(m.at_user_id_list);
+    allocator.free(m.attached_info);
+    allocator.free(m.ex);
+}
+
+fn freeMessage(allocator: std.mem.Allocator, msg: message_mod.Message) void {
+    allocator.free(msg.msg_id);
+    allocator.free(msg.conversation_id);
+    allocator.free(msg.sender_id);
+    allocator.free(msg.receiver_id);
+    allocator.free(msg.group_id);
+    allocator.free(msg.client_msg_id);
+    allocator.free(msg.server_msg_id);
+    allocator.free(msg.sender_nickname);
+    allocator.free(msg.sender_face_url);
+    allocator.free(msg.content);
+    allocator.free(msg.options);
+    allocator.free(msg.offline_push);
+    allocator.free(msg.at_user_id_list);
+    allocator.free(msg.attached_info);
+    allocator.free(msg.ex);
+    allocator.free(msg.revoke_content);
+}
+
+fn toMsgData(allocator: std.mem.Allocator, msg: message_mod.Message) !sdkws.MsgData {
+    const session_type: i32 = switch (msg.session_type) {
+        .single => 1,
+        .group => 2,
+        .notification => 3,
+    };
+    const content_type: i32 = @intCast(@backingInt(msg.content_type));
+
+    var option_list = std.ArrayList(sdkws.MsgOption).empty;
+    if (std.json.parseFromSlice(std.json.Value, allocator, msg.options, .{})) |parsed| {
+        defer parsed.deinit();
+        if (parsed.value == .object) {
+            var oit = parsed.value.object.iterator();
+            while (oit.next()) |kv| {
+                if (kv.value_ptr.* != .bool) continue;
+                const key = allocator.dupe(u8, kv.key_ptr.*) catch continue;
+                option_list.append(allocator, .{ .key = key, .value = kv.value_ptr.bool }) catch {
+                    allocator.free(key);
+                    continue;
+                };
+            }
+        }
+    } else |_| {}
+
+    var at_list = std.ArrayList([]const u8).empty;
+    if (std.json.parseFromSlice(std.json.Value, allocator, msg.at_user_id_list, .{})) |parsed| {
+        defer parsed.deinit();
+        if (parsed.value == .array) {
+            for (parsed.value.array.items) |item| {
+                if (item != .string) continue;
+                const uid = allocator.dupe(u8, item.string) catch continue;
+                at_list.append(allocator, uid) catch {
+                    allocator.free(uid);
+                    continue;
+                };
+            }
+        }
+    } else |_| {}
+
+    return sdkws.MsgData{
+        .send_id = try allocator.dupe(u8, msg.sender_id),
+        .recv_id = try allocator.dupe(u8, msg.receiver_id),
+        .group_id = try allocator.dupe(u8, msg.group_id),
+        .client_msg_id = try allocator.dupe(u8, msg.client_msg_id),
+        .server_msg_id = try allocator.dupe(u8, msg.server_msg_id),
+        .sender_platform_id = msg.sender_platform_id,
+        .sender_nickname = try allocator.dupe(u8, msg.sender_nickname),
+        .sender_face_url = try allocator.dupe(u8, msg.sender_face_url),
+        .session_type = session_type,
+        .msg_from = msg.msg_from,
+        .content_type = content_type,
+        .content = try allocator.dupe(u8, msg.content),
+        .seq = msg.seq,
+        .send_time = msg.send_time,
+        .create_time = msg.create_time,
+        .status = msg.status,
+        .is_read = msg.is_read,
+        .options = try option_list.toOwnedSlice(allocator),
+        .at_user_id_list = try at_list.toOwnedSlice(allocator),
+        .attached_info = try allocator.dupe(u8, msg.attached_info),
+        .ex = try allocator.dupe(u8, msg.ex),
+    };
+}
+
 pub fn handleWSGetMaxSeq(client: *WSClient, req_id: i32, msg_incr: []const u8, operation_id: []const u8, data_bytes: []const u8) void {
     const req = sdkws.GetMaxSeqReq.decode(data_bytes, core.getAllocator()) catch {
         sendWSError(client, req_id, msg_incr, model.WSDataError, "Failed to decode GetMaxSeqReq", operation_id);
@@ -17,31 +117,39 @@ pub fn handleWSGetMaxSeq(client: *WSClient, req_id: i32, msg_incr: []const u8, o
     };
     defer core.getAllocator().free(req.user_id);
 
-    // Get max seq across all user's conversations
-    var max_seq: i64 = 0;
+    const allocator = core.getAllocator();
     const conversations = conversation_mod.getConversationsByOwner(req.user_id) catch &[_]conversation_mod.Conversation{};
     defer {
         for (conversations) |c| {
-            core.getAllocator().free(c.id);
-            core.getAllocator().free(c.owner_user_id);
-            core.getAllocator().free(c.conversation_id);
-            core.getAllocator().free(c.user_id);
-            core.getAllocator().free(c.group_id);
-            core.getAllocator().free(c.attached_info);
-            core.getAllocator().free(c.ex);
-            core.getAllocator().free(c.latest_msg);
-            core.getAllocator().free(c.latest_msg_send_id);
+            allocator.free(c.id);
+            allocator.free(c.owner_user_id);
+            allocator.free(c.conversation_id);
+            allocator.free(c.user_id);
+            allocator.free(c.group_id);
+            allocator.free(c.attached_info);
+            allocator.free(c.ex);
+            allocator.free(c.latest_msg);
+            allocator.free(c.latest_msg_send_id);
         }
-        core.getAllocator().free(conversations);
+        allocator.free(conversations);
     }
 
+    var max_entries = std.ArrayList(sdkws.SeqMapEntry).empty;
+    defer max_entries.deinit(allocator);
+    var min_entries = std.ArrayList(sdkws.SeqMapEntry).empty;
+    defer min_entries.deinit(allocator);
     for (conversations) |conv| {
-        if (conv.max_seq > max_seq) {
-            max_seq = conv.max_seq;
-        }
+        max_entries.append(allocator, .{ .conversation_id = conv.conversation_id, .seq = conv.max_seq }) catch {
+            sendWSError(client, req_id, msg_incr, model.WSDataError, "Out of memory", operation_id);
+            return;
+        };
+        min_entries.append(allocator, .{ .conversation_id = conv.conversation_id, .seq = conv.min_seq }) catch {
+            sendWSError(client, req_id, msg_incr, model.WSDataError, "Out of memory", operation_id);
+            return;
+        };
     }
 
-    const resp = sdkws.GetMaxSeqResp{ .max_seqs = max_seq, .min_seqs = 0 };
+    const resp = sdkws.GetMaxSeqResp{ .max_seqs = max_entries.items, .min_seqs = min_entries.items };
     const resp_bytes = resp.encode(core.getAllocator()) catch {
         sendWSError(client, req_id, msg_incr, model.WSDataError, "Failed to encode GetMaxSeqResp", operation_id);
         return;
@@ -63,88 +171,61 @@ pub fn handleWSPullMsgBySeqList(client: *WSClient, req_id: i32, msg_incr: []cons
         core.getAllocator().free(req.seq_ranges);
     }
 
+    const allocator = core.getAllocator();
     const ascending = req.order == 1;
-    var all_msgs = std.ArrayList(sdkws.MsgData).empty;
+
+    // Group by conversation: the wire response is map<string, PullMsgs>, not
+    // one flattened message list.
+    var grouped = std.StringHashMap(std.ArrayList(sdkws.MsgData)).init(allocator);
     defer {
-        for (all_msgs.items) |m| {
-            core.getAllocator().free(m.send_id);
-            core.getAllocator().free(m.recv_id);
-            core.getAllocator().free(m.group_id);
-            core.getAllocator().free(m.client_msg_id);
-            core.getAllocator().free(m.server_msg_id);
-            core.getAllocator().free(m.sender_nickname);
-            core.getAllocator().free(m.sender_face_url);
-            core.getAllocator().free(m.content);
-            for (m.at_user_id_list) |uid| core.getAllocator().free(uid);
-            core.getAllocator().free(m.at_user_id_list);
-            core.getAllocator().free(m.attached_info);
-            core.getAllocator().free(m.ex);
+        var vit = grouped.valueIterator();
+        while (vit.next()) |list| {
+            for (list.items) |m| freeMsgData(allocator, m);
+            list.deinit(allocator);
         }
-        all_msgs.deinit(core.getAllocator());
+        grouped.deinit();
     }
 
     for (req.seq_ranges) |sr| {
         const limit = if (sr.num > 0) sr.num else 100;
         const begin_seq = if (sr.begin > 0) sr.begin else 1;
         const end_seq = if (sr.end > 0) sr.end else std.math.maxInt(i64);
-
         const msgs = message_mod.getMessagesBySeqRange(sr.conversation_id, begin_seq, end_seq, limit, ascending) catch continue;
-        defer core.getAllocator().free(msgs);
-
+        defer allocator.free(msgs);
+        defer for (msgs) |m| freeMessage(allocator, m);
+        const gop = grouped.getOrPut(sr.conversation_id) catch {
+            sendWSError(client, req_id, msg_incr, model.WSDataError, "Out of memory", operation_id);
+            return;
+        };
+        if (!gop.found_existing) gop.value_ptr.* = std.ArrayList(sdkws.MsgData).empty;
         for (msgs) |msg| {
-            const session_type: i32 = switch (msg.session_type) {
-                .single => 1,
-                .group => 2,
-                .notification => 3,
+            const md = toMsgData(allocator, msg) catch continue;
+            gop.value_ptr.append(allocator, md) catch {
+                freeMsgData(allocator, md);
+                continue;
             };
-            const content_type: i32 = switch (msg.content_type) {
-                .text => 101,
-                .image => 102,
-                .audio => 103,
-                .video => 104,
-                .file => 105,
-                .at_text => 106,
-                .merge => 107,
-                .card => 108,
-                .location => 109,
-                .custom => 110,
-                .recall => 111,
-                .typing => 113,
-                .quote => 114,
-                .custom_face => 115,
-                .group_announcement => 116,
-                .group_call => 117,
-                .system_notification => 1000,
-                .read_receipt => 2200,
-            };
-            all_msgs.append(core.getAllocator(), sdkws.MsgData{
-                .send_id = core.getAllocator().dupe(u8, msg.sender_id) catch continue,
-                .recv_id = core.getAllocator().dupe(u8, msg.receiver_id) catch continue,
-                .group_id = core.getAllocator().dupe(u8, msg.group_id) catch continue,
-                .client_msg_id = core.getAllocator().dupe(u8, msg.client_msg_id) catch continue,
-                .server_msg_id = core.getAllocator().dupe(u8, msg.server_msg_id) catch continue,
-                .sender_platform_id = msg.sender_platform_id,
-                .sender_nickname = core.getAllocator().dupe(u8, msg.sender_nickname) catch continue,
-                .sender_face_url = core.getAllocator().dupe(u8, msg.sender_face_url) catch continue,
-                .session_type = session_type,
-                .msg_from = msg.msg_from,
-                .content_type = content_type,
-                .content = core.getAllocator().dupe(u8, msg.content) catch continue,
-                .seq = msg.seq,
-                .send_time = msg.send_time,
-                .create_time = msg.create_time,
-                .status = msg.status,
-                .is_read = msg.is_read,
-            }) catch continue;
         }
     }
 
-    const pull_msgs = sdkws.PullMsgs{ .msgs = all_msgs.items, .is_end = true, .end_seq = 0 };
-    const resp_bytes = pull_msgs.encode(core.getAllocator()) catch {
-        sendWSError(client, req_id, msg_incr, model.WSDataError, "Failed to encode PullMsgs", operation_id);
+    var entries = std.ArrayList(sdkws.PullMsgsEntry).empty;
+    defer entries.deinit(allocator);
+    var git = grouped.iterator();
+    while (git.next()) |entry| {
+        entries.append(allocator, .{
+            .conversation_id = entry.key_ptr.*,
+            .msgs = .{ .msgs = entry.value_ptr.items, .is_end = true, .end_seq = 0 },
+        }) catch {
+            sendWSError(client, req_id, msg_incr, model.WSDataError, "Out of memory", operation_id);
+            return;
+        };
+    }
+
+    const resp = sdkws.PullMessageBySeqsResp{ .msgs = entries.items };
+    const resp_bytes = resp.encode(allocator) catch {
+        sendWSError(client, req_id, msg_incr, model.WSDataError, "Failed to encode PullMessageBySeqsResp", operation_id);
         return;
     };
-    defer core.getAllocator().free(resp_bytes);
+    defer allocator.free(resp_bytes);
     sendWSResponse(client, req_id, msg_incr, operation_id, 0, "", resp_bytes);
 }
 
@@ -173,7 +254,7 @@ pub fn handleWSPullMsg(client: *WSClient, req_id: i32, msg_incr: []const u8, ope
             .group => 2,
             .notification => 3,
         };
-        const content_type: i32 = @backingInt(msg.content_type);
+        const content_type: i32 = @intCast(@backingInt(msg.content_type));
         found_msg = sdkws.MsgData{
             .send_id = core.getAllocator().dupe(u8, msg.sender_id) catch "",
             .recv_id = core.getAllocator().dupe(u8, msg.receiver_id) catch "",
@@ -222,8 +303,14 @@ pub fn handleWSSendMsg(client: *WSClient, req_id: i32, msg_incr: []const u8, ope
     else
         .text;
 
+    if (!std.mem.eql(u8, msg_data.send_id, client.user_id)) {
+        sendWSError(client, req_id, msg_incr, model.WSDataError, "sendID does not match connection", operation_id);
+        return;
+    }
+
     const msg = message_mod.sendMessage(.{
         .send_id = msg_data.send_id,
+        .client_msg_id = msg_data.client_msg_id,
         .recv_id = msg_data.recv_id,
         .group_id = msg_data.group_id,
         .session_type = session_type,
@@ -286,21 +373,15 @@ pub fn handleWSPullConvLastMessage(client: *WSClient, req_id: i32, msg_incr: []c
     };
 
     const allocator = core.getAllocator();
-    var results = std.ArrayList(sdkws.GetLastMessageResp).empty;
+    defer {
+        allocator.free(req.user_id);
+        for (req.conversation_ids) |id| allocator.free(id);
+        allocator.free(req.conversation_ids);
+    }
+    var results = std.ArrayList(sdkws.LastMessageEntry).empty;
     defer {
         for (results.items) |r| {
-            if (r.msg) |m| {
-                allocator.free(m.send_id);
-                allocator.free(m.recv_id);
-                allocator.free(m.group_id);
-                allocator.free(m.client_msg_id);
-                allocator.free(m.server_msg_id);
-                allocator.free(m.sender_nickname);
-                allocator.free(m.sender_face_url);
-                allocator.free(m.content);
-                allocator.free(m.attached_info);
-                allocator.free(m.ex);
-            }
+            if (r.msg) |m| freeMsgData(allocator, m);
         }
         results.deinit(allocator);
     }
@@ -308,34 +389,23 @@ pub fn handleWSPullConvLastMessage(client: *WSClient, req_id: i32, msg_incr: []c
     for (req.conversation_ids) |conv_id| {
         const conv = conversation_mod.getConversation(client.user_id, conv_id) catch null;
         if (conv) |c| {
-            if (c.latest_msg.len > 0) {
-                const msg = sdkws.MsgData{
-                    .send_id = allocator.dupe(u8, c.latest_msg_send_id) catch "",
-                    .recv_id = "",
-                    .group_id = allocator.dupe(u8, c.group_id) catch "",
-                    .client_msg_id = "",
-                    .server_msg_id = "",
-                    .sender_platform_id = 0,
-                    .sender_nickname = "",
-                    .sender_face_url = "",
-                    .session_type = @intCast(@backingInt(c.conversation_type)),
-                    .msg_from = 0,
-                    .content_type = c.latest_msg_content_type,
-                    .content = allocator.dupe(u8, c.latest_msg) catch "",
-                    .seq = c.max_seq,
-                    .send_time = c.latest_msg_send_time,
-                    .create_time = 0,
-                    .status = 0,
-                    .is_read = false,
-                    .at_user_id_list = &.{},
-                    .attached_info = "",
-                    .ex = "",
-                };
-                const resp_item = sdkws.GetLastMessageResp{
-                    .conversation_id = conv_id,
-                    .msg = msg,
-                };
-                results.append(allocator, resp_item) catch {
+            defer {
+                allocator.free(c.id);
+                allocator.free(c.owner_user_id);
+                allocator.free(c.conversation_id);
+                allocator.free(c.user_id);
+                allocator.free(c.group_id);
+                allocator.free(c.attached_info);
+                allocator.free(c.ex);
+                allocator.free(c.latest_msg);
+                allocator.free(c.latest_msg_send_id);
+            }
+            const latest = message_mod.getLatestMessage(conv_id) catch continue;
+            if (latest) |m| {
+                defer freeMessage(allocator, m);
+                const msg_data = toMsgData(allocator, m) catch continue;
+                results.append(allocator, .{ .conversation_id = conv_id, .msg = msg_data }) catch {
+                    freeMsgData(allocator, msg_data);
                     sendWSError(client, req_id, msg_incr, model.WSDataError, "Out of memory", operation_id);
                     return;
                 };
@@ -344,8 +414,8 @@ pub fn handleWSPullConvLastMessage(client: *WSClient, req_id: i32, msg_incr: []c
     }
 
     if (results.items.len > 0) {
-        const first = results.items[0];
-        const resp_bytes = first.encode(allocator) catch {
+        const resp = sdkws.GetLastMessageResp{ .msgs = results.items };
+        const resp_bytes = resp.encode(allocator) catch {
             sendWSError(client, req_id, msg_incr, model.WSDataError, "Failed to encode GetLastMessageResp", operation_id);
             return;
         };

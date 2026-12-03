@@ -114,17 +114,24 @@ class _ChatVoiceRecordLayoutState extends State<ChatVoiceRecordLayout> {
                   height: 124.h,
                   padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 6.h),
                   decoration: BoxDecoration(
-                    color: _isCancelSend ? Styles.c_FF381F_opacity70 : Styles.c_0C1C33_opacity60,
+                    color: _isCancelSend
+                        ? Styles.c_FF381F_opacity70
+                        : Styles.c_0C1C33_opacity60,
                     borderRadius: BorderRadius.circular(6.r),
                   ),
                   child: Column(
                     children: [
-                      IMUtils.seconds2HMS(sec).toText..style = Styles.ts_FFFFFF_12sp,
+                      IMUtils.seconds2HMS(sec).toText
+                        ..style = Styles.ts_FFFFFF_12sp,
                       Expanded(child: _lottieAnimWidget),
                       if (sec >= widget.maxRecordSec - 10)
-                        sprintf(StrRes.recordRemindHint, [widget.maxRecordSec - sec]).toText
+                        sprintf(StrRes.recordRemindHint,
+                            [widget.maxRecordSec - sec]).toText
                           ..style = Styles.ts_FF381F_12sp,
-                      (_isCancelSend ? StrRes.liftFingerToCancelSend : StrRes.releaseToSendSwipeUpToCancel).toText
+                      (_isCancelSend
+                              ? StrRes.liftFingerToCancelSend
+                              : StrRes.releaseToSendSwipeUpToCancel)
+                          .toText
                         ..style = Styles.ts_FFFFFF_12sp,
                     ],
                   ),

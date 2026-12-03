@@ -73,7 +73,8 @@ mixin IMCallback {
   final unreadMsgCountEventSubject = PublishSubject<int>();
 
   /// 好友申请列表变化（包含自己发出的以及收到的）
-  final friendApplicationChangedSubject = BehaviorSubject<FriendApplicationInfo>();
+  final friendApplicationChangedSubject =
+      BehaviorSubject<FriendApplicationInfo>();
 
   /// 新增好友
   final friendAddSubject = BehaviorSubject<FriendInfo>();
@@ -94,7 +95,8 @@ mixin IMCallback {
   final groupInfoUpdatedSubject = BehaviorSubject<GroupInfo>();
 
   /// 组申请列表变化（包含自己发出的以及收到的）
-  final groupApplicationChangedSubject = BehaviorSubject<GroupApplicationInfo>();
+  final groupApplicationChangedSubject =
+      BehaviorSubject<GroupApplicationInfo>();
 
   final initializedSubject = PublishSubject<bool>();
 
@@ -115,9 +117,11 @@ mixin IMCallback {
 
   final onKickedOfflineSubject = PublishSubject<KickoffType>();
 
-  final imSdkStatusSubject = ReplaySubject<({IMSdkStatus status, bool reInstall, int? progress})>();
+  final imSdkStatusSubject =
+      ReplaySubject<({IMSdkStatus status, bool reInstall, int? progress})>();
 
-  final imSdkStatusPublishSubject = PublishSubject<({IMSdkStatus status, bool reInstall, int? progress})>();
+  final imSdkStatusPublishSubject =
+      PublishSubject<({IMSdkStatus status, bool reInstall, int? progress})>();
 
   final momentsSubject = PublishSubject<WorkMomentsNotification>();
 
@@ -127,11 +131,15 @@ mixin IMCallback {
 
   // final meetingSteamChangedSubject = PublishSubject<dynamic>();
 
-  void imSdkStatus(IMSdkStatus status, {bool reInstall = false, int? progress}) {
-    Logger.print('imSdkStatus: $status, reinstall: $reInstall, progress: $progress');
+  void imSdkStatus(IMSdkStatus status,
+      {bool reInstall = false, int? progress}) {
+    Logger.print(
+        'imSdkStatus: $status, reinstall: $reInstall, progress: $progress');
 
-    imSdkStatusSubject.add((status: status, reInstall: reInstall, progress: progress));
-    imSdkStatusPublishSubject.add((status: status, reInstall: reInstall, progress: progress));
+    imSdkStatusSubject
+        .add((status: status, reInstall: reInstall, progress: progress));
+    imSdkStatusPublishSubject
+        .add((status: status, reInstall: reInstall, progress: progress));
   }
 
   void kickedOffline() {

@@ -116,7 +116,8 @@ class IMViews {
       List<SheetItem> items = const [],
       int quality = 80}) {
     bool allowSendImageTypeHelper(String? mimeType) {
-      final result = mimeType?.contains('png') == true || mimeType?.contains('jpeg') == true;
+      final result = mimeType?.contains('png') == true ||
+          mimeType?.contains('jpeg') == true;
 
       return result;
     }
@@ -135,23 +136,25 @@ class IMViews {
             SheetItem(
               label: StrRes.toolboxAlbum,
               onTap: () async {
-                final List<AssetEntity>? assets = await AssetPicker.pickAssets(Get.context!,
-                    pickerConfig: AssetPickerConfig(
-                        requestType: RequestType.image,
-                        maxAssets: 1,
-                        selectPredicate: (_, entity, isSelected) async {
-                          if (await allowSendImageType(entity)) {
-                            return true;
-                          }
+                final List<AssetEntity>? assets =
+                    await AssetPicker.pickAssets(Get.context!,
+                        pickerConfig: AssetPickerConfig(
+                            requestType: RequestType.image,
+                            maxAssets: 1,
+                            selectPredicate: (_, entity, isSelected) async {
+                              if (await allowSendImageType(entity)) {
+                                return true;
+                              }
 
-                          IMViews.showToast(StrRes.supportsTypeHint);
+                              IMViews.showToast(StrRes.supportsTypeHint);
 
-                          return false;
-                        }));
+                              return false;
+                            }));
                 final file = await assets?.firstOrNull?.file;
 
                 if (file?.path != null) {
-                  final map = await uCropPic(file!.path, crop: crop, toUrl: toUrl, quality: quality);
+                  final map = await uCropPic(file!.path,
+                      crop: crop, toUrl: toUrl, quality: quality);
                   onData?.call(map['path'], map['url']);
                 }
               },
@@ -178,7 +181,8 @@ class IMViews {
                 final file = await entity?.file;
 
                 if (file?.path != null) {
-                  final map = await uCropPic(file!.path, crop: crop, toUrl: toUrl, quality: quality);
+                  final map = await uCropPic(file!.path,
+                      crop: crop, toUrl: toUrl, quality: quality);
                   onData?.call(map['path'], map['url']);
                 }
               },
@@ -210,7 +214,9 @@ class IMViews {
       if (null != cropFile) {
         Logger.print('-----------crop path: ${cropFile.path}');
         result = await LoadingView.singleton.wrap(asyncFunction: () async {
-          final image = await IMUtils.compressImageAndGetFile(File(cropFile!.path), quality: quality);
+          final image = await IMUtils.compressImageAndGetFile(
+              File(cropFile!.path),
+              quality: quality);
 
           return OpenIM.iMManager.uploadFile(
             id: putID,
@@ -221,7 +227,8 @@ class IMViews {
       } else {
         Logger.print('-----------source path: $path');
         result = await LoadingView.singleton.wrap(asyncFunction: () async {
-          final image = await IMUtils.compressImageAndGetFile(File(path), quality: quality);
+          final image = await IMUtils.compressImageAndGetFile(File(path),
+              quality: quality);
 
           return OpenIM.iMManager.uploadFile(
             id: putID,

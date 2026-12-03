@@ -26,8 +26,10 @@ class GitHubOAuthConfig extends OAuthServiceConfig {
   }) : super(
           providerName: 'github',
           scopes: scopes ?? const ['user:email', 'read:user'],
-          authorizationEndpoint: authorizationEndpoint ?? 'https://github.com/login/oauth/authorize',
-          tokenEndpoint: tokenEndpoint ?? 'https://github.com/login/oauth/access_token',
+          authorizationEndpoint: authorizationEndpoint ??
+              'https://github.com/login/oauth/authorize',
+          tokenEndpoint:
+              tokenEndpoint ?? 'https://github.com/login/oauth/access_token',
           userInfoEndpoint: userInfoEndpoint ?? 'https://api.github.com/user',
           usePkce: usePkce ?? false, // GitHub doesn't require PKCE
           additionalParameters: additionalParameters ?? const {},
@@ -74,7 +76,8 @@ class GitHubOAuth2ClientService implements OAuthService {
   bool get supportsSilentSignIn => true;
 
   @override
-  bool get supportsTokenRefresh => false; // GitHub doesn't support token refresh
+  bool get supportsTokenRefresh =>
+      false; // GitHub doesn't support token refresh
 
   @override
   Future<AuthResult?> signIn() async {
@@ -121,7 +124,8 @@ class GitHubOAuth2ClientService implements OAuthService {
       );
     } catch (e) {
       debugPrint('GitHub OAuth2Client sign-in failed: $e');
-      if (e.toString().contains('User cancelled') || e.toString().contains('User denied')) {
+      if (e.toString().contains('User cancelled') ||
+          e.toString().contains('User denied')) {
         return AuthResult.cancelled(providerName);
       }
       return AuthResult.failure(
@@ -290,7 +294,8 @@ class GitHubOAuth2ClientService implements OAuthService {
         debugPrint('GitHub OAuth2Client: User info fetched successfully');
         return userInfo;
       } else {
-        debugPrint('GitHub OAuth2Client: Failed to fetch user info: ${response.statusCode}');
+        debugPrint(
+            'GitHub OAuth2Client: Failed to fetch user info: ${response.statusCode}');
         return null;
       }
     } catch (e) {

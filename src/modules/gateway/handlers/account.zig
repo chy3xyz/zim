@@ -8,6 +8,7 @@ const zmodu = @import("zmodu");
 const http = zmodu.http;
 const auth_mod = @import("../../auth.zig");
 const admin_mod = @import("../../admin.zig");
+const config_mod = @import("../../config.zig");
 const user_mod = @import("../../user.zig");
 const dto = @import("../dto.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
@@ -81,6 +82,12 @@ pub fn handleAccountRegister(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     if (req.user.password.len < 6) return sendFail(ctx, 400, "password too short");
     // Admin registration toggle (Phase 89): /user/allow_register PUT flips it.
     if (!admin_mod.getAllowRegister()) return sendFail(ctx, core.ErrorCode.forbidden, "registration is disabled");
+    if (req.user.phoneNumber != null or req.user.email != null) {
+        const code = req.verifyCode orelse return sendFail(ctx, 400, "verification code required");
+        if (!auth_mod.verifyCode(req.user.phoneNumber, req.user.email, req.user.areaCode, code)) {
+            return sendFail(ctx, core.ErrorCode.send_verification_code, "invalid or expired verification code");
+        }
+    }
     const user_id = req.user.account orelse req.user.phoneNumber orelse req.user.email orelse blk: {
         var bytes: [16]u8 = undefined;
         core.secureRandomBytes(&bytes);
@@ -118,6 +125,8 @@ pub fn handleChangePassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     const req = ctx.bindJson(ChangePwdReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
+    if (req.newPassword.len < 6) return sendFail(ctx, 400, "new password too short");
     const success = auth_mod.changePassword(req.userID, req.currentPassword, req.newPassword) catch |err| {
         return sendFail(ctx, core.ErrorCode.change_password, @errorName(err));
     };
@@ -127,12 +136,17 @@ pub fn handleChangePassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
 pub fn handleResetPassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const ResetPwdReq = struct {
         userID: []const u8,
+        currentPassword: []const u8,
         newPassword: []const u8,
     };
     const req = ctx.bindJson(ResetPwdReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const success = auth_mod.resetPassword(req.userID, req.newPassword) catch |err| {
+    // Password reset is an authenticated self-service operation. Requiring the
+    // current password prevents a stolen token from silently taking ownership.
+    try helpers.ensureRequestUser(ctx, req.userID);
+    if (req.newPassword.len < 6) return sendFail(ctx, 400, "new password too short");
+    const success = auth_mod.changePassword(req.userID, req.currentPassword, req.newPassword) catch |err| {
         return sendFail(ctx, core.ErrorCode.reset_password, @errorName(err));
     };
     return sendOk(ctx, .{ .success = success });
@@ -150,7 +164,22 @@ pub fn handleSendVerificationCode(ctx: *http.Context, _: *GatewayRoutes.State) a
     const code = auth_mod.sendVerificationCode(req.phoneNumber, req.email, req.areaCode) catch |err| {
         return sendFail(ctx, core.ErrorCode.send_verification_code, @errorName(err));
     };
-    return sendOk(ctx, .{ .code = code });
+    const auth_cfg = config_mod.getConfig().auth;
+    if (auth_cfg.expose_verification_code) {
+        return sendOk(ctx, .{ .success = true, .code = code });
+    }
+    // Production never leaks the code over HTTP. Deliver it through the
+    // configured SMS/email gateway; discard on failure so a stale code cannot
+    // become usable after a misleading success/failure sequence.
+    if (auth_cfg.code_delivery_url.len == 0) {
+        auth_mod.discardVerificationCode(req.phoneNumber, req.email, req.areaCode);
+        return sendFail(ctx, core.ErrorCode.send_verification_code, "verification delivery not configured");
+    }
+    auth_mod.deliverVerificationCode(code, req.phoneNumber, req.email, req.areaCode) catch |err| {
+        auth_mod.discardVerificationCode(req.phoneNumber, req.email, req.areaCode);
+        return sendFail(ctx, core.ErrorCode.send_verification_code, @errorName(err));
+    };
+    return sendOk(ctx, .{ .success = true });
 }
 
 pub fn handleVerifyCode(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {

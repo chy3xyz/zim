@@ -213,8 +213,14 @@ pub const Tx = struct {
     }
 
     pub fn commit(self: *Tx) !void {
-        defer self.finish();
-        _ = try self.execParams("COMMIT", &.{});
+        _ = self.execParams("COMMIT", &.{}) catch |err| {
+            // A failed COMMIT can leave the connection in an aborted transaction.
+            // Roll it back before returning the slot to the pool.
+            _ = self.execParams("ROLLBACK", &.{}) catch {};
+            self.finish();
+            return err;
+        };
+        self.finish();
     }
 
     pub fn rollback(self: *Tx) void {
@@ -232,7 +238,7 @@ pub const Tx = struct {
 /// Maximum concurrent connections in the pool. Queries run on different
 /// connections in parallel; each connection is owned by exactly one caller
 /// at a time (busy flags are the pool's lock).
-pub const MAX_POOL = 8;
+pub const MAX_POOL = 64;
 
 pub const PostgresClient = struct {
     allocator: std.mem.Allocator,
@@ -243,9 +249,11 @@ pub const PostgresClient = struct {
     connected: bool,
     /// Per-module runtime (bulkhead + circuit breaker), set by db_postgres/root.zig.
     runtime: ?*zmodu.ModuleRuntime = null,
-    /// Guards pool-wide state (connect/close/pool_size). Individual queries
-    /// acquire a private connection slot and do not hold this mutex.
+    /// Guards pool-wide state (connect/close/pool_size).
     mutex: std.atomic.Mutex = .unlocked,
+    /// Guards connection-slot ownership. Held only for the short acquire/release
+    /// critical section, never while a query is running.
+    slot_mutex: std.atomic.Mutex = .unlocked,
 
     pub fn init(allocator: std.mem.Allocator, conn_str: []const u8, pool_size: usize) PostgresClient {
         const size = @min(@max(pool_size, 1), MAX_POOL);
@@ -259,17 +267,23 @@ pub const PostgresClient = struct {
 
     fn acquire(self: *PostgresClient) usize {
         while (true) {
+            while (!self.slot_mutex.tryLock()) std.atomic.spinLoopHint();
+            defer self.slot_mutex.unlock();
             for (0..self.pool_size) |i| {
                 if (!self.conn_busy[i]) {
                     self.conn_busy[i] = true;
                     return i;
                 }
             }
-            std.atomic.spinLoopHint();
+            // Yield instead of burning a core while the pool is saturated;
+            // transactions hold a slot until commit/rollback.
+            std.Thread.yield() catch std.atomic.spinLoopHint();
         }
     }
 
     fn release(self: *PostgresClient, idx: usize) void {
+        while (!self.slot_mutex.tryLock()) std.atomic.spinLoopHint();
+        defer self.slot_mutex.unlock();
         self.conn_busy[idx] = false;
     }
 
@@ -403,10 +417,8 @@ pub const PostgresClient = struct {
     }
 
     pub fn exec(self: *PostgresClient, sql: []const u8) !usize {
-        while (!self.mutex.tryLock()) {
-            std.atomic.spinLoopHint();
-        }
-        defer self.mutex.unlock();
+        // No process-wide lock here: `acquire` owns a slot for the duration of
+        // the statement, so concurrent execs run on separate connections.
         if (self.runtime) |rt| {
             if (!rt.tryEnter()) return error.DatabaseBusy;
             defer rt.release();
@@ -453,8 +465,13 @@ pub const PostgresClient = struct {
         const idx = self.acquire();
         errdefer self.release(idx);
         const conn = try self.ensureHealthy(idx);
-        _ = c.PQexec(conn, "BEGIN");
-        if (c.PQstatus(conn) != c.CONNECTION_OK) return error.TxBeginFailed;
+        const begin_result = c.PQexec(conn, "BEGIN");
+        defer c.PQclear(begin_result);
+        if (begin_result == null or c.PQresultStatus(begin_result) != c.PGRES_COMMAND_OK) {
+            const rollback_result = c.PQexec(conn, "ROLLBACK");
+            if (rollback_result != null) c.PQclear(rollback_result);
+            return error.TxBeginFailed;
+        }
         return Tx{ .client = self, .idx = idx, .conn = conn };
     }
 

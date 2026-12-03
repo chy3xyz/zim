@@ -1,0 +1,222 @@
+# 部署与运维手册
+
+本文覆盖 zim 的生产部署：构建、配置、TLS、数据库、备份/恢复、滚动升级、回滚、容量与监控。
+
+## 1. 运行模型
+
+- **形态**：单进程 Modulith（18 个模块），HTTP `:10000` + WebSocket `:10001`。
+- **必需依赖**：PostgreSQL 14+（`pgcrypto` 用于 `gen_random_uuid()`）。
+- **可选**：PGMQ 扩展（离线推送队列；缺失时服务自动降级）、RustFS/S3（预签名上传）、FCM 网关（`[push] offline_url`）。
+- **状态**：业务状态全部在 PostgreSQL；进程内存只保留 WS 连接表和每 IP 握手限流窗口。
+
+> **扩容**：跨实例在线推送已通过 PostgreSQL `LISTEN/NOTIFY` 实现 fanout（消息只携带 serverMsgID，接收实例回查数据库后推送本地连接）。HTTP 与 WS 均可水平扩展；无需 sticky session。事件总线、2005 在线状态订阅仍是进程内的，见 §9。
+
+## 2. 构建
+
+```bash
+# 生产构建（ReleaseFast；登录吞吐约为 Debug 的 19 倍）
+cd src
+zig build -Doptimize=ReleaseFast --prefix /opt/zim
+```
+
+依赖 zmodu / zent 按 `build.zig.zon` 的路径解析（`../../../zig_ws/*`）。CI 使用固定 tag：
+
+- zmodu `v0.43.11`
+- zent `v0.97.6`
+- Zig `0.17.1`
+
+Docker 构建会自动 clone 这两个 tag（见 `Dockerfile` 的 `ZMODU_REF` / `ZENT_REF`）。
+
+## 3. 配置
+
+配置文件默认查找 `./config/config.yaml` 或 `../config/config.yaml`；生产用 `ZIM_CONFIG` 指定绝对路径：
+
+```bash
+export ZIM_CONFIG=/etc/zim/config.yaml
+```
+
+### 3.1 环境变量展开
+
+配置值支持 `${NAME}`（必需）与 `${?NAME}`（可选，缺失展开为空）。**必需变量缺失时启动失败**，不会静默使用默认值：
+
+```yaml
+[database]
+password: "${ZIM_DB_PASSWORD}"
+
+[jwt]
+secret: "${ZIM_JWT_SECRET}"
+require_strong_secret: true
+
+[metrics]
+token: "${?ZIM_METRICS_TOKEN}"
+```
+
+### 3.2 关键配置
+
+| 段 | 键 | 生产建议 |
+|----|----|----------|
+| `[database]` | `password` | 用 `${ZIM_DB_PASSWORD}`，不要落盘明文 |
+| | `max_conns` | 每实例 20（默认）；实际占用 = `max_conns` + zent 池（`max_conns/4`，4–16）。`(max_conns + zent) × 副本数` 应 < `max_connections` 的 70% |
+| `[jwt]` | `secret` | ≥32 字节随机值；`require_strong_secret: true`（默认已开启） |
+| | `expiry_hours` | 24 |
+| `[gateway]` | `login_policy` | 1 = 同端互踢（OpenIM 默认） |
+| | `instance_id` | 每个副本唯一；空则本进程生成 |
+| `[metrics]` | `token` | 非空时 `/metrics` 需要 `Authorization: Bearer` |
+| `[log]` | `file` | `/var/lib/zim/logs/zim.json`；`max_size` 控制轮转 |
+| `[webhook]` | `url` / `secret` | 开启前确认回调端幂等 |
+
+### 3.3 启动自检
+
+- 弱 JWT secret + `require_strong_secret: true` → **拒绝启动**。
+- 配置文件存在但解析失败 / 必需环境变量缺失 → **拒绝启动**（不再回退默认值）。
+- 配置热加载失败 → 保留旧配置并告警，不会切到默认值。
+
+## 4. TLS 与反向代理
+
+zim 只监听明文 HTTP/WS，TLS 由反向代理终止。`deploy/nginx/zim.conf` 提供完整示例：
+
+- `/` → `127.0.0.1:10000`，带 `X-Request-ID`
+- `/ws` → `127.0.0.1:10001/`，`Upgrade`/`Connection` 头与 1h 读超时
+- `/metrics` 仅内网网段可访问
+- 登录接口独立限流（5 r/s 每 IP）
+
+客户端地址：
+
+```text
+HTTP: https://chat.example.com
+WS:   wss://chat.example.com/ws
+```
+
+## 5. 数据库
+
+### 5.1 迁移
+
+启动时按 `migrations/*.sql` 文件名顺序自动应用，并记录在 `schema_migrations`。迁移是幂等的；升级前先备份（§6）。
+
+### 5.2 连接与健康
+
+- 连接池 8–50，`PQreset` 自动重连。
+- `/health`：进程 + 数据库状态（JSON，含每项检查）。
+- `/live`：仅进程存活（k8s livenessProbe）。
+- `/ready`：实际执行 `SELECT 1`（k8s readinessProbe / LB 健康检查）。
+
+### 5.3 数据保留
+
+- 消息默认保留 **30 天**（crontask 每小时清理）；撤回消息与过期 token 同步清理。
+- 增量版本日志保留 **7 天**，更旧的客户端自动 full-refresh。
+- 需要更长保留时，调大清理参数并评估 `messages` 表分区（当前单表 + `(conversation_id, seq)` 索引）。
+
+## 6. 备份与恢复
+
+```bash
+# 备份（校验 + 轮转 + 可选 S3）
+DATABASE_URL=postgres://zim:***@db:5432/zim \
+  BACKUP_DIR=/var/backups/zim RETENTION_DAYS=14 \
+  scripts/backup.sh
+
+# 恢复（会覆盖目标库）
+CONFIRM=yes DATABASE_URL=postgres://zim:***@db:5432/zim \
+  scripts/restore.sh /var/backups/zim/zim-20261202T030000Z.dump
+```
+
+建议：
+
+- 每日全量 + WAL 归档（PITR），RPO ≤ 5 分钟。
+- 备份与数据库分离存储（对象存储/另一可用区）。
+- 每季度做一次**恢复演练**，并记录恢复耗时。
+
+## 7. 部署
+
+### 7.1 systemd
+
+```bash
+useradd --system --home /var/lib/zim zim
+install -d -o zim -g zim /opt/zim /etc/zim /var/lib/zim/logs
+install -m 0755 zig-out/bin/zim /opt/zim/zim
+install -m 0644 config/config.yaml /etc/zim/config.yaml
+install -m 0600 deploy/systemd/zim.env /etc/zim/zim.env   # ZIM_DB_PASSWORD=...
+install -m 0644 deploy/systemd/zim.service /etc/systemd/system/zim.service
+systemctl daemon-reload && systemctl enable --now zim
+```
+
+### 7.2 Docker Compose
+
+```bash
+export POSTGRES_PASSWORD=... ZIM_JWT_SECRET=... ZIM_METRICS_TOKEN=...
+docker compose up -d --build
+docker compose ps          # healthy = /ready passed
+```
+
+## 8. 升级与回滚
+
+**滚动升级（单活拓扑）**
+
+1. `scripts/backup.sh`
+2. 构建新二进制（`ReleaseFast`）
+3. 停旧进程（SIGTERM，最多 40s 优雅停机；WS 客户端会自动重连）
+4. 启动新进程；迁移自动应用
+5. 验证 `/ready`、`/health`、一次登录 + 发消息 + WS 1001
+
+**回滚**
+
+- 代码：切回上一版二进制。
+- 数据：迁移只向前。若新版本已写入不兼容数据，用 `scripts/restore.sh` 回到升级前备份（会丢失升级后写入）。
+
+## 9. 容量与高可用
+
+| 部署 | 适用 | 说明 |
+|------|------|------|
+| 单实例 | 内网 / <1k 在线 | 最简单；重启期间 WS 断连自动重连 |
+| 单活 + LB 故障切换 | 1k–1w 在线 | 最简单；HTTP 可多副本 |
+| 多副本（任意路由） | ≥1k 在线 | 在线推送经 `pg_notify('zim_ws_push')` 跨实例投递，无需 sticky |
+
+跨副本机制：
+
+- 发送实例只向**本机没有连接**的接收者发布通知（单聊 1 个，群聊按 120 个用户 ID 分块，避开 NOTIFY 8KB 上限）。
+- 接收实例按 `server_msg_id` 回查 `messages`，只推给本机持有的连接。
+- 通知带 `origin`，发送实例跳过自己的回声。
+- 管理员封禁的踢线同样跨实例广播。
+- **crontask** 用 `zim_leases` 表做单实例选举：每次任务先抢 10 分钟租约，崩溃后租约过期由其他实例接管。
+- **2005 在线状态订阅**仍是进程内订阅；跨实例的在线状态通过 `user_online_status` 表读取（连接断开时更新）。
+- **离线推送队列**（PGMQ）是竞争消费：一个离线消息只会被一个实例投递，符合预期。
+- **文件上传**走对象存储预签名 URL，不经过 zim 进程，带宽不随副本数线性增长。
+
+## 10. 监控与告警
+
+| 指标 | 含义 | 建议告警 |
+|------|------|----------|
+| `zim_http_requests_total` | 请求量 | 5xx 比例 > 1% |
+| `zim_http_request_duration_seconds` | 延迟直方图 | p99 > 500ms |
+| `zim_ws_connections` | 在线 WS 连接 | 突降（实例掉线） |
+| `zim_messages_sent_total` | 发送量 | 突降 50% |
+| `zim_queue_depth` | PGMQ 堆积 | > 10k 持续 10 分钟 |
+| `zim_db_query_duration_seconds` | DB 延迟 | p99 > 100ms |
+
+日志：
+
+- 每请求一行 JSON（`event=http_request`，含 `request_id`），可经 nginx `X-Request-ID` 贯穿。
+- 慢查询 `event=db_slow_query`（≥200ms）。
+- 启动 `event=zim_startup`（版本 / 框架版本）。
+
+## 11. 故障排查
+
+| 现象 | 排查 |
+|------|------|
+| 启动即退出 | 看 stderr：弱 JWT secret、缺失 `${ENV}`、配置解析失败 |
+| `/ready` 503 | PostgreSQL 不可达 / 连接池耗尽（看 `db_conn_failed`） |
+| WS 握手 401/断开 | token 过期；反向代理未透传 `Upgrade`/`Connection` |
+| 登录慢 | PBKDF2 固有成本；确认使用 ReleaseFast，检查登录限流 |
+| 消息延迟 | `zim_queue_depth`、`db_slow_query`、连接池 `max_conns` |
+| 推送丢失（多副本） | 见 §9：跨实例在线推送尚未 fanout |
+
+## 12. 上线检查清单
+
+- [ ] `require_strong_secret: true` 且 secret 随机 ≥32 字节
+- [ ] `[metrics] token` 已设置，`/metrics` 仅内网可达
+- [ ] TLS 已启用，HTTP 强制跳转 HTTPS
+- [ ] 数据库密码来自环境变量，配置文件权限 0600
+- [ ] 备份任务 + 恢复演练完成
+- [ ] `/live` `/ready` 接入编排系统
+- [ ] 日志落盘 + 轮转 + 采集
+- [ ] 压测：目标在线数的 1.5 倍连接 + 24h soak
+- [ ] 升级/回滚演练完成

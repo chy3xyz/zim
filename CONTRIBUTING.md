@@ -4,12 +4,12 @@ Thanks for your interest in contributing! zim is a single-process rewrite of the
 
 ## Development setup
 
-Prerequisites: **Zig 0.17.0-dev.1970**, **PostgreSQL 15+** with libpq headers, and locally built `zmodu`/`zent` dependencies (see [README.md](README.md) for the dependency layout: `../../../zig_ws/zmodu` and `../../../zig_ws/zent` relative to `src/`).
+Prerequisites: **Zig 0.17.1 (latest stable)**, **PostgreSQL 15+** with libpq headers, and locally built `zmodu`/`zent` dependencies (see [README.md](README.md) for the dependency layout: `../../../zig_ws/zigmodu` and `../../../zig_ws/zent` relative to `src/`).
 
 ```bash
 cd src
 zig build            # build the server
-zig build test       # 40 tests — integration tests skip cleanly when PG is down
+zig build test       # 43 tests — integration tests skip cleanly when PG is down
 bash ../scripts/ci.sh  # full gate: build → test → fmt → audit → deadcode → smoke+WS
 ```
 

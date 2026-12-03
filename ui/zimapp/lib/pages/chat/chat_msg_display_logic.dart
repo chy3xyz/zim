@@ -3,7 +3,6 @@
 part of 'chat_logic.dart';
 
 mixin ChatMsgDisplayLogic on ChatLogicBase {
-
   bool isCurrentChat(Message message) {
     var senderId = message.sendID;
     var receiverId = message.recvID;
@@ -14,7 +13,8 @@ mixin ChatMsgDisplayLogic on ChatLogicBase {
         (senderId == userID ||
             // 其他端当前登录用户向uid发送的消息
             senderId == OpenIM.iMManager.userID && receiverId == userID);
-    var isCurGroupChat = message.isGroupChat && isGroupChat && groupID == groupId;
+    var isCurGroupChat =
+        message.isGroupChat && isGroupChat && groupID == groupId;
     return isCurSingleChat || isCurGroupChat;
   }
 
@@ -29,7 +29,8 @@ mixin ChatMsgDisplayLogic on ChatLogicBase {
   void formatQuoteMessage(String focusClientMsgID) {
     var quotes = messageList
         .where((element) =>
-            element.contentType == MessageType.quote && element.quoteMessage?.clientMsgID == focusClientMsgID)
+            element.contentType == MessageType.quote &&
+            element.quoteMessage?.clientMsgID == focusClientMsgID)
         .toList();
     quotes.forEach((element) {
       final textEelemt = element.quoteMessage?.textElem ?? TextElem();
@@ -287,7 +288,8 @@ mixin ChatMsgDisplayLogic on ChatLogicBase {
     }
   }
 
-  Message indexOfMessage(int index, {bool calculate = true}) => IMUtils.calChatTimeInterval(
+  Message indexOfMessage(int index, {bool calculate = true}) =>
+      IMUtils.calChatTimeInterval(
         messageList,
         calculate: calculate,
       ).reversed.elementAt(index);
@@ -295,8 +297,6 @@ mixin ChatMsgDisplayLogic on ChatLogicBase {
   ValueKey itemKey(Message message) => ValueKey(message.clientMsgID!);
 
   @override
-  
-
   void onClose() {
     messageCache.clear();
     _messageIds.clear();

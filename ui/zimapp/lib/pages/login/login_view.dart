@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -161,10 +159,13 @@ class LoginPage extends StatelessWidget {
           label: '',
           hintText: type.hintText,
           code: logic.areaCode.value,
-          onAreaCode: type == LoginType.phone ? logic.openCountryCodePicker : null,
+          onAreaCode:
+              type == LoginType.phone ? logic.openCountryCodePicker : null,
           controller: logic.phoneCtrl,
           focusNode: logic.accountFocus,
-          keyBoardType: type == LoginType.phone ? TextInputType.phone : TextInputType.text,
+          keyBoardType: type == LoginType.phone
+              ? TextInputType.phone
+              : TextInputType.text,
         ));
   }
 
@@ -224,7 +225,10 @@ class LoginPage extends StatelessWidget {
 
   /// Build toggle login type link
   Widget _buildToggleLoginTypeLink() {
-    return Obx(() => (logic.isPasswordLogin.value ? StrRes.verificationCodeLogin : StrRes.passwordLogin).toText
+    return Obx(() => (logic.isPasswordLogin.value
+            ? StrRes.verificationCodeLogin
+            : StrRes.passwordLogin)
+        .toText
       ..style = Styles.ts_0089FF_12sp
       ..onTap = logic.togglePasswordType);
   }
@@ -273,7 +277,8 @@ class LoginPage extends StatelessWidget {
           TextSpan(
             text: StrRes.registerNow,
             style: Styles.ts_0089FF_12sp,
-            recognizer: TapGestureRecognizer()..onTap = _showRegisterBottomSheet,
+            recognizer: TapGestureRecognizer()
+              ..onTap = _showRegisterBottomSheet,
           )
         ],
       ),
@@ -317,8 +322,12 @@ class LoginPage extends StatelessWidget {
   Widget _buildThirdPartyLogin() {
     return ThirdPartyLoginWidget(
       config: ThirdPartyLoginConfig.both(
-        googleClientId: Platform.isAndroid ? Config.googleAndroidClientId : Config.googleIosClientId,
-        googleRedirectUri: Platform.isAndroid ? Config.googleAndroidRedirectUri : Config.googleIosRedirectUri,
+        googleClientId: PlatformCaps.isAndroid
+            ? Config.googleAndroidClientId
+            : Config.googleIosClientId,
+        googleRedirectUri: PlatformCaps.isAndroid
+            ? Config.googleAndroidRedirectUri
+            : Config.googleIosRedirectUri,
         githubClientId: Config.githubClientId,
         githubRedirectUri: Config.githubRedirectUri,
         githubCustomScheme: Config.githubCustomScheme,
@@ -334,7 +343,8 @@ class LoginPage extends StatelessWidget {
     return Column(
       children: [
         32.verticalSpace,
-        Obx(() => logic.versionInfo.value.toText..style = Styles.ts_0C1C33_14sp),
+        Obx(() =>
+            logic.versionInfo.value.toText..style = Styles.ts_0C1C33_14sp),
         32.verticalSpace,
       ],
     );

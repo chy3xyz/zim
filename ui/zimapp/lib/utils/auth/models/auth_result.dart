@@ -178,7 +178,8 @@ class AuthResult {
       accessToken: json['accessToken'],
       refreshToken: json['refreshToken'],
       idToken: json['idToken'],
-      expiresAt: json['expiresAt'] != null ? DateTime.parse(json['expiresAt']) : null,
+      expiresAt:
+          json['expiresAt'] != null ? DateTime.parse(json['expiresAt']) : null,
       error: json['error'],
       errorDetails: json['errorDetails'],
       additionalData: json['additionalData'],

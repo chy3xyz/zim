@@ -4,7 +4,7 @@ export default {
 
   'pages.login': 'Login',
   'pages.login.and': 'and',
-  'pages.login.welcome': 'Welcome to OpenIM',
+  'pages.login.welcome': 'Welcome to ZIM',
   'pages.login.account': 'Account',
   'pages.login.account.required': 'Please enter your account!',
   'pages.login.password': 'Password',

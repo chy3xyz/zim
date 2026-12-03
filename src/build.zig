@@ -68,7 +68,7 @@ pub fn build(b: *std.Build) void {
     // Run step
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
-    // b.args removed in Zig 0.17-dev; args are passed via the run step directly.
+    // b.args removed in Zig 0.17; args are passed via the run step directly.
     const run_step = b.step("run", "Run the app");
     run_step.dependOn(&run_cmd.step);
 
@@ -104,6 +104,42 @@ pub fn build(b: *std.Build) void {
     run_tests.has_side_effects = true;
     test_step.dependOn(&run_proto.step);
     test_step.dependOn(&run_tests.step);
+
+    // GOB protocol probe — CI compressed-WebSocket smoke support.
+    const gob_probe = b.addExecutable(.{
+        .name = "gob_probe",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path("gob_probe.zig"),
+        }),
+    });
+    gob_probe.root_module.addImport("sdkws", sdkws_module);
+    b.installArtifact(gob_probe);
+
+    // Zig OpenIM SDK core + end-to-end smoke (login -> gzip GOB -> send -> push).
+    const sdk_smoke = b.addExecutable(.{
+        .name = "sdk_smoke",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path("sdk_smoke.zig"),
+        }),
+    });
+    sdk_smoke.root_module.addImport("sdkws", sdkws_module);
+    b.installArtifact(sdk_smoke);
+
+    // Cross-replica fanout smoke (two server instances, one PostgreSQL).
+    const sdk_cluster_smoke = b.addExecutable(.{
+        .name = "sdk_cluster_smoke",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path("sdk_cluster_smoke.zig"),
+        }),
+    });
+    sdk_cluster_smoke.root_module.addImport("sdkws", sdkws_module);
+    b.installArtifact(sdk_cluster_smoke);
 
     // Bench executable — in-process load benchmark (needs PostgreSQL)
     const bench_mod = b.createModule(.{

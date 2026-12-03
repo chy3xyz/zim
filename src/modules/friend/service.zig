@@ -2,6 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const event_bus_mod = @import("../event_bus.zig");
 const db_mod = @import("../db_postgres.zig");
+const webhook = @import("../third/webhook.zig");
 const persistence = @import("persistence.zig");
 const model = @import("model.zig");
 
@@ -21,6 +22,14 @@ pub const FriendService = struct {
     }
 
     pub fn sendFriendRequest(self: *FriendService, from_user_id: []const u8, to_user_id: []const u8, req_msg: []const u8) !model.FriendRequest {
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .fromUserID = from_user_id,
+            .toUserID = to_user_id,
+            .reqMsg = req_msg,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_add_friend", wh_payload);
+
         const req = try self.pers.addFriendRequest(from_user_id, to_user_id, req_msg);
         const eb = event_bus_mod.getEventBus();
         const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"from\":\"{s}\",\"to\":\"{s}\"}}", .{ from_user_id, to_user_id });
@@ -30,6 +39,15 @@ pub const FriendService = struct {
     }
 
     pub fn respondFriendRequest(self: *FriendService, from_user_id: []const u8, to_user_id: []const u8, accept: bool, handle_msg: []const u8) !void {
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .fromUserID = from_user_id,
+            .toUserID = to_user_id,
+            .accepted = accept,
+            .handleMsg = handle_msg,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore(if (accept) "before_add_friend_agree" else "before_refuse_friend", wh_payload);
+
         try self.pers.respondFriendRequest(from_user_id, to_user_id, accept, handle_msg);
         const eb = event_bus_mod.getEventBus();
         const event_type: event_bus_mod.EventType = if (accept) .friend_accepted else .friend_declined;
@@ -51,6 +69,10 @@ pub const FriendService = struct {
     }
 
     pub fn deleteFriend(self: *FriendService, owner_user_id: []const u8, friend_user_id: []const u8) !bool {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"ownerUserID\":\"{s}\",\"friendUserID\":\"{s}\"}}", .{ owner_user_id, friend_user_id });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_delete_friend", wh_payload);
+
         const result = try self.pers.deleteFriend(owner_user_id, friend_user_id);
         if (result) {
             const eb = event_bus_mod.getEventBus();
@@ -62,6 +84,10 @@ pub const FriendService = struct {
     }
 
     pub fn addBlack(self: *FriendService, owner_user_id: []const u8, block_user_id: []const u8) !void {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"ownerUserID\":\"{s}\",\"blockUserID\":\"{s}\"}}", .{ owner_user_id, block_user_id });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_add_black", wh_payload);
+
         try self.pers.addBlack(owner_user_id, block_user_id);
         const eb = event_bus_mod.getEventBus();
         const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"owner\":\"{s}\",\"block\":\"{s}\"}}", .{ owner_user_id, block_user_id });
@@ -72,6 +98,10 @@ pub const FriendService = struct {
     }
 
     pub fn removeBlack(self: *FriendService, owner_user_id: []const u8, block_user_id: []const u8) !bool {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"ownerUserID\":\"{s}\",\"blockUserID\":\"{s}\"}}", .{ owner_user_id, block_user_id });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_remove_black", wh_payload);
+
         const result = try self.pers.removeBlack(owner_user_id, block_user_id);
         if (result) {
             const eb = event_bus_mod.getEventBus();

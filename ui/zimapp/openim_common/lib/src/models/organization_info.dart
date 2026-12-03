@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-
 /// 组织信息
 class OrganizationInfo {
   /// 部门id

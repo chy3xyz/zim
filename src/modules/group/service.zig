@@ -1,6 +1,7 @@
 const std = @import("std");
 const core = @import("core");
 const event_bus_mod = @import("../event_bus.zig");
+const webhook = @import("../third/webhook.zig");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
 const zent = @import("zent");
@@ -22,6 +23,15 @@ pub const GroupService = struct {
     }
 
     pub fn createGroup(self: *GroupService, input: model.GroupCreateInput) !model.Group {
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .groupID = input.group_id orelse "",
+            .groupName = input.group_name,
+            .creatorUserID = input.creator_user_id,
+            .memberCount = input.member_user_ids.len,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_create_group", wh_payload);
+
         const group = try self.pers.create(input);
 
         const eb = event_bus_mod.getEventBus();
@@ -45,6 +55,10 @@ pub const GroupService = struct {
     }
 
     pub fn addMember(self: *GroupService, group_id: []const u8, user_id: []const u8, inviter: []const u8) !void {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\",\"userID\":\"{s}\",\"inviterUserID\":\"{s}\"}}", .{ group_id, user_id, inviter });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_members_join_group", wh_payload);
+
         try self.pers.addMember(group_id, user_id, inviter);
         const eb = event_bus_mod.getEventBus();
         const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"group_id\":\"{s}\",\"user_id\":\"{s}\"}}", .{ group_id, user_id });
@@ -55,6 +69,14 @@ pub const GroupService = struct {
     /// Batch-invite members in one transaction: all rows commit or none do.
     pub fn addMembers(self: *GroupService, group_id: []const u8, user_ids: []const []const u8, inviter: []const u8) !void {
         if (user_ids.len == 0) return;
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .groupID = group_id,
+            .invitedUserIDs = user_ids,
+            .inviterUserID = inviter,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_invite_join_group", wh_payload);
+
         if (zent_db.getDriver()) |drv| {
             var ztx = try zent.codegen.beginTxFromDriver(zent_db.schema_infos, drv, zent_db.getAllocator());
             defer ztx.deinit();
@@ -78,6 +100,10 @@ pub const GroupService = struct {
     }
 
     pub fn removeMember(self: *GroupService, group_id: []const u8, user_id: []const u8) !bool {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\",\"userID\":\"{s}\"}}", .{ group_id, user_id });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_quit_group", wh_payload);
+
         const result = try self.pers.removeMember(group_id, user_id);
         if (result) {
             const eb = event_bus_mod.getEventBus();
@@ -103,6 +129,9 @@ pub const GroupService = struct {
     /// may transfer, the new owner must be an existing member.
     pub fn transferOwner(self: *GroupService, group_id: []const u8, old_owner: []const u8, new_owner: []const u8) !void {
         if (std.mem.eql(u8, old_owner, new_owner)) return error.SameUser;
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\",\"oldOwnerUserID\":\"{s}\",\"newOwnerUserID\":\"{s}\"}}", .{ group_id, old_owner, new_owner });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_transfer_group_owner", wh_payload);
         const old = self.pers.getMember(group_id, old_owner) orelse return error.NotGroupMember;
         if (old.role_level != @backingInt(model.MemberRole.owner)) return error.NotOwner;
         _ = self.pers.getMember(group_id, new_owner) orelse return error.NewOwnerNotMember;
@@ -130,7 +159,11 @@ pub const GroupService = struct {
         }
     }
 
-    pub fn dismissGroup(self: *GroupService, group_id: []const u8) bool {
+    pub fn dismissGroup(self: *GroupService, group_id: []const u8) !bool {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\"}}", .{group_id});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_dismiss_group", wh_payload);
+
         const result = self.pers.dismiss(group_id);
         if (result) {
             const eb = event_bus_mod.getEventBus();
@@ -183,6 +216,9 @@ pub const GroupService = struct {
     }
 
     pub fn setGroupInfo(self: *GroupService, group_id: []const u8, group_name: ?[]const u8, notification: ?[]const u8, introduction: ?[]const u8, face_url: ?[]const u8) !?model.Group {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\"}}", .{group_id});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_set_group_info", wh_payload);
         return try self.pers.update(group_id, .{
             .group_name = group_name,
             .notification = notification,
@@ -192,6 +228,9 @@ pub const GroupService = struct {
     }
 
     pub fn setGroupInfoEx(self: *GroupService, group_id: []const u8, ex: []const u8) !?model.Group {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\"}}", .{group_id});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_set_group_info", wh_payload);
         return try self.pers.update(group_id, .{ .ex = ex });
     }
 
@@ -212,6 +251,9 @@ pub const GroupService = struct {
     }
 
     pub fn setGroupMemberInfo(self: *GroupService, group_id: []const u8, user_id: []const u8, nickname: ?[]const u8, face_url: ?[]const u8, role_level: ?i16, ex: ?[]const u8) !bool {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\",\"userID\":\"{s}\"}}", .{ group_id, user_id });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_set_group_member_info", wh_payload);
         return try self.pers.setMemberInfo(group_id, user_id, nickname, face_url, role_level, ex);
     }
 
@@ -220,6 +262,14 @@ pub const GroupService = struct {
     }
 
     pub fn joinGroup(self: *GroupService, user_id: []const u8, group_id: []const u8, req_msg: []const u8) !void {
+        const wh_payload = try std.json.Stringify.valueAlloc(core.getAllocator(), .{
+            .groupID = group_id,
+            .userID = user_id,
+            .reqMsg = req_msg,
+        }, .{});
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_join_group", wh_payload);
+
         const group = self.pers.get(group_id) orelse return error.GroupNotFound;
         switch (group.need_verification) {
             0 => {

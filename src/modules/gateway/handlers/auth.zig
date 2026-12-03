@@ -19,6 +19,7 @@ pub fn handleForceLogout(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     const req = ctx.bindJson(LogoutReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     auth_mod.forceLogout(req.userID);
     return sendOk(ctx, null);
 }
@@ -49,6 +50,9 @@ pub fn handleGetUserToken(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const req = ctx.bindJson(UserTokenReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    // This is an internal token-issuance endpoint, not a passwordless login.
+    // Require an existing caller token and forbid issuing one for another user.
+    try helpers.ensureRequestUser(ctx, req.userID);
     const token_info = auth_mod.login(.{ .user_id = req.userID, .platform_id = req.platformID }) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_user_token, @errorName(err));
     };

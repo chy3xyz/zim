@@ -25,7 +25,8 @@ class ChangePwdLogic extends GetxController {
       return;
     }
     if (!IMUtils.isValidPassword(newPwdCtrl.text)) {
-      IMViews.showToast('${StrRes.wrongPasswordFormat}(${StrRes.loginPwdFormat})');
+      IMViews.showToast(
+          '${StrRes.wrongPasswordFormat}(${StrRes.loginPwdFormat})');
       return;
     }
     if (newPwdCtrl.text.isEmpty) {

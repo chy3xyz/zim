@@ -13,7 +13,9 @@ class ChatHintTextView extends StatelessWidget {
     required this.onTapUserProfile,
   });
   final Message message;
-  final ValueChanged<({String userID, String name, String? faceURL, String? groupID})> onTapUserProfile;
+  final ValueChanged<
+          ({String userID, String name, String? faceURL, String? groupID})>
+      onTapUserProfile;
 
   @override
   Widget build(BuildContext context) {
@@ -110,10 +112,12 @@ class ChatHintTextView extends StatelessWidget {
             //     .join('、');
 
             if (ntf.inviterUser != null) {
-              aMap[ntf.inviterUser!.userID!] = IMUtils.getGroupMemberShowName(ntf.inviterUser!);
+              aMap[ntf.inviterUser!.userID!] =
+                  IMUtils.getGroupMemberShowName(ntf.inviterUser!);
               infoMap[ntf.inviterUser!.userID!] = ntf.inviterUser!;
             } else {
-              aMap[ntf.opUser!.userID!] = IMUtils.getGroupMemberShowName(ntf.opUser!);
+              aMap[ntf.opUser!.userID!] =
+                  IMUtils.getGroupMemberShowName(ntf.opUser!);
               infoMap[ntf.opUser!.userID!] = ntf.opUser!;
             }
 
@@ -149,7 +153,8 @@ class ChatHintTextView extends StatelessWidget {
                 return '';
               },
               onNonMatch: (text) {
-                children.add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
+                children
+                    .add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
                 return '';
               },
             );
@@ -172,7 +177,8 @@ class ChatHintTextView extends StatelessWidget {
             //     .toList()
             //     .join('、');
 
-            aMap[ntf.opUser!.userID!] = IMUtils.getGroupMemberShowName(ntf.opUser!);
+            aMap[ntf.opUser!.userID!] =
+                IMUtils.getGroupMemberShowName(ntf.opUser!);
             infoMap[ntf.opUser!.userID!] = ntf.opUser!;
 
             for (var user in ntf.kickedUserList!) {
@@ -207,7 +213,8 @@ class ChatHintTextView extends StatelessWidget {
                 return '';
               },
               onNonMatch: (text) {
-                children.add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
+                children
+                    .add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
                 return '';
               },
             );
@@ -280,7 +287,9 @@ class ChatHintTextView extends StatelessWidget {
               RegExp('($a|$b)'),
               onMatch: (match) {
                 final text = match[0]!;
-                final info = text == ntf.opUser!.userID ? ntf.opUser! : ntf.newGroupOwner!;
+                final info = text == ntf.opUser!.userID
+                    ? ntf.opUser!
+                    : ntf.newGroupOwner!;
                 children.add(TextSpan(
                   text: IMUtils.getGroupMemberShowName(info),
                   style: Styles.ts_0089FF_12sp,
@@ -295,7 +304,8 @@ class ChatHintTextView extends StatelessWidget {
                 return '';
               },
               onNonMatch: (text) {
-                children.add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
+                children
+                    .add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
                 return '';
               },
             );
@@ -317,7 +327,8 @@ class ChatHintTextView extends StatelessWidget {
               RegExp('($a|$b)'),
               onMatch: (match) {
                 final text = match[0]!;
-                final info = text == ntf.opUser!.userID ? ntf.opUser! : ntf.mutedUser!;
+                final info =
+                    text == ntf.opUser!.userID ? ntf.opUser! : ntf.mutedUser!;
                 children.add(TextSpan(
                   text: IMUtils.getGroupMemberShowName(info),
                   style: Styles.ts_0089FF_12sp,
@@ -332,7 +343,8 @@ class ChatHintTextView extends StatelessWidget {
                 return '';
               },
               onNonMatch: (text) {
-                children.add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
+                children
+                    .add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
                 return '';
               },
             );
@@ -353,7 +365,8 @@ class ChatHintTextView extends StatelessWidget {
               RegExp('($a|$b)'),
               onMatch: (match) {
                 final text = match[0]!;
-                final info = text == ntf.opUser!.userID ? ntf.opUser! : ntf.mutedUser!;
+                final info =
+                    text == ntf.opUser!.userID ? ntf.opUser! : ntf.mutedUser!;
                 children.add(TextSpan(
                   text: IMUtils.getGroupMemberShowName(info),
                   style: Styles.ts_0089FF_12sp,
@@ -368,7 +381,8 @@ class ChatHintTextView extends StatelessWidget {
                 return '';
               },
               onNonMatch: (text) {
-                children.add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
+                children
+                    .add(TextSpan(text: text, style: Styles.ts_8E9AB0_12sp));
                 return '';
               },
             );
@@ -437,7 +451,10 @@ class ChatHintTextView extends StatelessWidget {
           {
             final ntf = BurnAfterReadingNotification.fromJson(map);
             // 开启私聊/关闭私聊
-            return (ntf.isPrivate == true ? StrRes.openPrivateChatNtf : StrRes.closePrivateChatNtf).toText
+            return (ntf.isPrivate == true
+                    ? StrRes.openPrivateChatNtf
+                    : StrRes.closePrivateChatNtf)
+                .toText
               ..style = Styles.ts_8E9AB0_12sp;
           }
         case MessageType.groupMemberInfoChangedNotification:
@@ -479,7 +496,8 @@ class ChatHintTextView extends StatelessWidget {
                     )),
               children: [
                 TextSpan(
-                  text: sprintf(StrRes.whoModifyGroupName, ['', ntf.group?.groupName ?? ""]),
+                  text: sprintf(StrRes.whoModifyGroupName,
+                      ['', ntf.group?.groupName ?? ""]),
                   style: Styles.ts_8E9AB0_12sp,
                 ),
               ],

@@ -17,5 +17,6 @@ pub const Tx = persistence.Tx;
 // Re-export root API
 pub const initDatabase = root.initDatabase;
 pub const getClient = root.getClient;
+pub const getConnString = root.getConnString;
 pub const isInitialized = root.isInitialized;
 pub const deinitDatabase = root.deinitDatabase;

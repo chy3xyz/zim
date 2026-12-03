@@ -96,7 +96,8 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
                           ..overflow = TextOverflow.ellipsis,
                       ),
                     10.horizontalSpace,
-                    if (null != logic.imSdkStatus && (!logic.reInstall || logic.isFailedSdkStatus))
+                    if (null != logic.imSdkStatus &&
+                        (!logic.reInstall || logic.isFailedSdkStatus))
                       Flexible(
                           child: SyncStatusView(
                         isFailed: logic.isFailedSdkStatus,
@@ -147,6 +148,10 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
                     onLoading: logic.onLoadMore,
                     child: ListView.builder(
                       itemExtent: 68,
+                      // Rows are rebuilt from ConversationInfo, so keeping them
+                      // alive off-screen is pure memory overhead.
+                      addAutomaticKeepAlives: false,
+                      cacheExtent: 400,
                       itemCount: logic.list.length,
                       controller: logic.scrollController,
                       itemBuilder: (_, index) => AutoScrollTag(
@@ -169,14 +174,18 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
   Widget _buildConversationItemView(ConversationInfo info) => Slidable(
         endActionPane: ActionPane(
           motion: const ScrollMotion(),
-          extentRatio: logic.existUnreadMsg(info) ? 0.7 : (logic.isPinned(info) ? 0.5 : 0.4),
+          extentRatio: logic.existUnreadMsg(info)
+              ? 0.7
+              : (logic.isPinned(info) ? 0.5 : 0.4),
           children: [
             CustomSlidableAction(
               onPressed: (_) => logic.pinConversation(info),
               flex: logic.isPinned(info) ? 3 : 2,
               backgroundColor: Styles.c_0089FF,
               padding: const EdgeInsets.all(1),
-              child: (logic.isPinned(info) ? StrRes.cancelTop : StrRes.top).toText..style = Styles.ts_FFFFFF_14sp,
+              child:
+                  (logic.isPinned(info) ? StrRes.cancelTop : StrRes.top).toText
+                    ..style = Styles.ts_FFFFFF_14sp,
             ),
             if (logic.existUnreadMsg(info))
               CustomSlidableAction(
@@ -243,7 +252,8 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
                                   ..overflow = TextOverflow.ellipsis,
                               ),
                               const Spacer(),
-                              logic.getTime(info).toText..style = Styles.ts_8E9AB0_12sp,
+                              logic.getTime(info).toText
+                                ..style = Styles.ts_8E9AB0_12sp,
                             ],
                           ),
                           3.verticalSpace,
@@ -257,9 +267,12 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
                                 prefixSpan: TextSpan(
                                   text: '',
                                   children: [
-                                    if (logic.isNotDisturb(info) && logic.getUnreadCount(info) > 0)
+                                    if (logic.isNotDisturb(info) &&
+                                        logic.getUnreadCount(info) > 0)
                                       TextSpan(
-                                        text: '[${sprintf(StrRes.nPieces, [logic.getUnreadCount(info)])}] ',
+                                        text: '[${sprintf(StrRes.nPieces, [
+                                              logic.getUnreadCount(info)
+                                            ])}] ',
                                         style: Styles.ts_8E9AB0_14sp,
                                       ),
                                     TextSpan(
@@ -285,7 +298,8 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
                                   ..width = 13.63.w
                                   ..height = 14.07.h
                               else
-                                UnreadCountView(count: logic.getUnreadCount(info)),
+                                UnreadCountView(
+                                    count: logic.getUnreadCount(info)),
                             ],
                           ),
                         ],

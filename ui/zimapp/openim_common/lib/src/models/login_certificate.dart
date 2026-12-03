@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 class LoginCertificate {
   String userID;
   String imToken; // im的
@@ -20,6 +18,6 @@ class LoginCertificate {
 
   @override
   String toString() {
-    return jsonEncode(this);
+    return 'LoginCertificate(userID: $userID, tokens: <redacted>)';
   }
 }

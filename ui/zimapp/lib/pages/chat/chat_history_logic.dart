@@ -3,7 +3,6 @@
 part of 'chat_logic.dart';
 
 mixin ChatHistoryLogic on ChatLogicBase {
-
   void didChangeMetrics() {
     super.didChangeMetrics();
     // Update shrinkWrap in real time as the keyboard pops up or closes.
@@ -13,7 +12,8 @@ mixin ChatHistoryLogic on ChatLogicBase {
   void _setupScrollObserver() {
     WidgetsBinding.instance.addObserver(this);
     scrollController.addListener(scrollControllerListener);
-    observerController = ListObserverController(controller: scrollController)..cacheJumpIndexOffset = false;
+    observerController = ListObserverController(controller: scrollController)
+      ..cacheJumpIndexOffset = false;
 
     chatObserver = ChatScrollObserver(observerController)
       ..fixedPositionOffset = 5
@@ -50,7 +50,8 @@ mixin ChatHistoryLogic on ChatLogicBase {
     const threshold = 2.0;
     if (scrollController.hasClients &&
         scrollController.positions.length == 1 &&
-        (scrollController.offset >= scrollController.position.maxScrollExtent - threshold)) {
+        (scrollController.offset >=
+            scrollController.position.maxScrollExtent - threshold)) {
       _loadMoreHistory();
     } else if (_isLocateQuoteMsg &&
         scrollController.hasClients &&
@@ -88,7 +89,8 @@ mixin ChatHistoryLogic on ChatLogicBase {
       return;
     }
 
-    bool isAllIncluded = _messagesBeforeLocate.every((m) => messageList.value.contains(m));
+    bool isAllIncluded =
+        _messagesBeforeLocate.every((m) => messageList.value.contains(m));
 
     if (!isAllIncluded) {
       messageCache.assignMessages(_messagesBeforeLocate);
@@ -190,7 +192,9 @@ mixin ChatHistoryLogic on ChatLogicBase {
     final filtered = msgs.where((msg) => !_isBeDeleteMessage(msg)).toList();
     _formatQuoteRevokeMessage(filtered);
     final offset =
-        (scrollController.hasClients && scrollController.positions.length == 1) ? scrollController.offset : 0.0;
+        (scrollController.hasClients && scrollController.positions.length == 1)
+            ? scrollController.offset
+            : 0.0;
 
     // Use lock to prevent concurrent modification
     await _messageListLock.synchronized(() {

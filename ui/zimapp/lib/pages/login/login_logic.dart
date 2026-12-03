@@ -73,9 +73,12 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
   final isPasswordLogin = true.obs;
   final versionInfo = ''.obs;
   final loginType = LoginType.phone.obs;
-  String? get email => loginType.value == LoginType.email ? phoneCtrl.text.trim() : null;
-  String? get phone => loginType.value == LoginType.phone ? phoneCtrl.text.trim() : null;
-  String? get account => loginType.value == LoginType.account ? phoneCtrl.text.trim() : null;
+  String? get email =>
+      loginType.value == LoginType.email ? phoneCtrl.text.trim() : null;
+  String? get phone =>
+      loginType.value == LoginType.phone ? phoneCtrl.text.trim() : null;
+  String? get account =>
+      loginType.value == LoginType.account ? phoneCtrl.text.trim() : null;
   LoginType operateType = LoginType.phone;
 
   FocusNode? accountFocus = FocusNode();
@@ -130,10 +133,15 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
 
   void _onChanged() {
     if (loginType.value == LoginType.account) {
-      enabled.value = phoneCtrl.text.trim().isNotEmpty && pwdCtrl.text.trim().isNotEmpty;
+      enabled.value =
+          phoneCtrl.text.trim().isNotEmpty && pwdCtrl.text.trim().isNotEmpty;
     } else {
-      enabled.value = isPasswordLogin.value && phoneCtrl.text.trim().isNotEmpty && pwdCtrl.text.trim().isNotEmpty ||
-          !isPasswordLogin.value && phoneCtrl.text.trim().isNotEmpty && verificationCodeCtrl.text.trim().isNotEmpty;
+      enabled.value = isPasswordLogin.value &&
+              phoneCtrl.text.trim().isNotEmpty &&
+              pwdCtrl.text.trim().isNotEmpty ||
+          !isPasswordLogin.value &&
+              phoneCtrl.text.trim().isNotEmpty &&
+              verificationCodeCtrl.text.trim().isNotEmpty;
     }
   }
 
@@ -157,7 +165,8 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
   Future<bool> _login() async {
     try {
       if (loginType.value == LoginType.phone) {
-        if (phone?.isNotEmpty == true && !IMUtils.isMobile(areaCode.value, phoneCtrl.text)) {
+        if (phone?.isNotEmpty == true &&
+            !IMUtils.isMobile(areaCode.value, phoneCtrl.text)) {
           IMViews.showToast(StrRes.plsEnterRightPhone);
           return false;
         }
@@ -179,7 +188,9 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
         phoneNumber: phone,
         account: this.account,
         email: email,
-        password: isPasswordLogin.value || loginType.value == LoginType.account ? password : null,
+        password: isPasswordLogin.value || loginType.value == LoginType.account
+            ? password
+            : null,
         verificationCode: isPasswordLogin.value ? null : code,
       );
       final account = {
@@ -189,14 +200,17 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
       };
       await DataSp.putLoginCertificate(data);
       await DataSp.putLoginAccount(account);
-      Logger.print('login : ${data.userID}, token: ${data.imToken}');
+      Logger.print('login : ${data.userID}');
       await imLogic.login(data.userID, data.imToken);
       Logger.print('im login success');
       pushController.login(
         data.userID,
         onTokenRefresh: (token) {
           OpenIM.iMManager.updateFcmToken(
-              fcmToken: token, expireTime: DateTime.now().add(Duration(days: 90)).millisecondsSinceEpoch);
+              fcmToken: token,
+              expireTime: DateTime.now()
+                  .add(Duration(days: 90))
+                  .millisecondsSinceEpoch);
         },
       );
       Logger.print('push login success');
@@ -222,7 +236,8 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
   }
 
   Future<bool> getVerificationCode() async {
-    if (phone?.isNotEmpty == true && !IMUtils.isMobile(areaCode.value, phoneCtrl.text)) {
+    if (phone?.isNotEmpty == true &&
+        !IMUtils.isMobile(areaCode.value, phoneCtrl.text)) {
       IMViews.showToast(StrRes.plsEnterRightPhone);
       return false;
     }
@@ -261,10 +276,9 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
   void getPackageInfo() async {
     PackageInfo packageInfo = await PackageInfo.fromPlatform();
     final version = packageInfo.version;
-    final appName = packageInfo.appName;
     final buildNumber = packageInfo.buildNumber;
 
-    versionInfo.value = '$appName $version+$buildNumber SDK: ${OpenIM.version}';
+    versionInfo.value = 'ZIM $version+$buildNumber SDK: ${OpenIM.version}';
   }
 
   Future<void> handleThirdPartyLogin(AuthResult result) async {
@@ -285,7 +299,10 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
         loginResult.userID,
         onTokenRefresh: (token) {
           OpenIM.iMManager.updateFcmToken(
-              fcmToken: token, expireTime: DateTime.now().add(Duration(days: 90)).millisecondsSinceEpoch);
+              fcmToken: token,
+              expireTime: DateTime.now()
+                  .add(Duration(days: 90))
+                  .millisecondsSinceEpoch);
         },
       );
       Logger.print('push login success');

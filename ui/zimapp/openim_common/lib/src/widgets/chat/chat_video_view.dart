@@ -43,7 +43,7 @@ class _ChatVideoViewState extends State<ChatVideoView> {
     _trulyWidth = pictureWidth;
     _trulyHeight = _trulyWidth * h / w;
 
-    if (Platform.isIOS) {
+    if (PlatformCaps.isIOS) {
       if (_snapshotPath?.contains('/Library/Caches/') == true) {
         getApplicationCacheDirectory().then((value) {
           final path = _snapshotPath!.split('/Library/Caches').last;
@@ -64,7 +64,7 @@ class _ChatVideoViewState extends State<ChatVideoView> {
     if (!valid) {
       return false;
     }
-    if (Platform.isIOS) {
+    if (PlatformCaps.isIOS) {
       final exist = File(_snapshotPath!).existsSync();
       valid = valid && exist;
     } else {

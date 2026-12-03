@@ -1,6 +1,5 @@
 import 'dart:async';
 
-
 import 'package:zim_sdk/zim_sdk.dart';
 
 class FriendshipManager {
@@ -61,7 +60,8 @@ class FriendshipManager {
               'req': req?.toJson() ?? {},
               "operationID": Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toList(value, (v) => FriendApplicationInfo.fromJson(v)));
+        .then((value) =>
+            Utils.toList(value, (v) => FriendApplicationInfo.fromJson(v)));
   }
 
   /// Get Friend Requests Sent by Me
@@ -77,7 +77,8 @@ class FriendshipManager {
               'req': req?.toJson() ?? {},
               "operationID": Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toList(value, (v) => FriendApplicationInfo.fromJson(v)));
+        .then((value) =>
+            Utils.toList(value, (v) => FriendApplicationInfo.fromJson(v)));
   }
 
   /// Get Friend List, including friends who have been put into the blacklist
@@ -201,7 +202,8 @@ class FriendshipManager {
                 'userIDList': userIDList,
                 "operationID": Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (v) => FriendshipInfo.fromJson(v)));
+          .then((value) =>
+              Utils.toList(value, (v) => FriendshipInfo.fromJson(v)));
 
   /// Delete Friend
   /// [userID] User ID
@@ -272,7 +274,8 @@ class FriendshipManager {
                 },
                 'operationID': Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (map) => SearchFriendsInfo.fromJson(map)));
+          .then((value) =>
+              Utils.toList(value, (map) => SearchFriendsInfo.fromJson(map)));
 
   @Deprecated('Use [updateFriends] instead')
   Future setFriendsEx(
@@ -313,15 +316,19 @@ class FriendshipManager {
         }));
   }
 
-  Future<int> getFriendApplicationUnhandledCount(GetFriendApplicationUnhandledCountReq req, {String? operationID}) =>
-      _channel
-          .invokeMethod(
-              'getFriendApplicationUnhandledCount',
-              _buildParam({
-                'req': req.toJson(),
-                'operationID': Utils.checkOperationID(operationID),
-              }))
-          .then((value) => int.parse(value));
+  Future<int> getFriendApplicationUnhandledCount(
+    GetFriendApplicationUnhandledCountReq req, {
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getFriendApplicationUnhandledCount',
+      _buildParam({
+        'req': req.toJson(),
+        'operationID': Utils.checkOperationID(operationID),
+      }),
+    );
+    return value is int ? value : int.tryParse('$value') ?? 0;
+  }
 
   static Map _buildParam(Map<String, dynamic> param) {
     param["ManagerName"] = "friendshipManager";

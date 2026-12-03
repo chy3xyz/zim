@@ -59,6 +59,9 @@ pub const Event = struct {
     source_module: []const u8,
     target_module: ?[]const u8,
     payload: []const u8,
+    /// True only when emit() allocated a global copy that must be released
+    /// after delivery. Caller-constructed events keep borrowed payloads.
+    payload_owned: bool = false,
     timestamp: i64,
 };
 
@@ -101,9 +104,9 @@ fn dispatchAsync(event: Event) void {
             if (subscriptionMatches(sub, event)) sub.handler(event);
         }
     }
-    // Payloads are duplicated into global memory by emit(); the async worker
-    // is the last consumer, so release the copy here.
-    if (event.payload.len > 0) {
+    // Payloads duplicated by emit() are released once the async worker (the
+    // last consumer) finishes. Borrowed payloads are never freed here.
+    if (event.payload_owned) {
         g_allocator.free(event.payload);
     }
 }
@@ -148,16 +151,22 @@ pub const EventBusService = struct {
 
     pub fn emit(_: *EventBusService, event_type: EventType, source_module: []const u8, payload: []const u8) void {
         // Copy payload into global memory: async (WorkerPool) subscribers run
-        // after the publishing request's arena has been reclaimed.
-        const payload_copy = g_allocator.dupe(u8, payload) catch payload;
+        // after the publishing request's arena has been reclaimed. On OOM, keep
+        // the borrowed payload but mark it unowned so nobody frees caller memory.
+        const payload_copy = g_allocator.dupe(u8, payload) catch null;
         const event = Event{
             .type = event_type,
             .source_module = source_module,
             .target_module = null,
-            .payload = payload_copy,
+            .payload = payload_copy orelse payload,
+            .payload_owned = payload_copy != null,
             .timestamp = zmodu.time.monotonicNowSeconds(),
         };
+        const has_async = g_async_init and g_async_subscriptions.items.len > 0;
         g_event_bus_instance.publish(event);
+        // With async subscribers, dispatchAsync owns the final free. Without
+        // them, synchronous publish has completed and emit() can release it.
+        if (!has_async and payload_copy != null) g_allocator.free(payload_copy.?);
     }
 
     pub fn getEventCount(_: *EventBusService) usize {

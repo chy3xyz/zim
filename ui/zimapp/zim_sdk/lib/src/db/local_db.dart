@@ -1,7 +1,10 @@
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
 class ZimLocalDB {
   static final ZimLocalDB _instance = ZimLocalDB._internal();
@@ -12,8 +15,16 @@ class ZimLocalDB {
 
   Future<void> init() async {
     if (_db != null) return;
-    final dir = await getApplicationDocumentsDirectory();
-    final path = join(dir.path, 'zim_sdk.db');
+    final String path;
+    if (kIsWeb) {
+      // Browsers persist the database in IndexedDB; there is no filesystem
+      // path from path_provider.
+      databaseFactory = databaseFactoryFfiWeb;
+      path = 'zim_sdk.db';
+    } else {
+      final dir = await getApplicationDocumentsDirectory();
+      path = join(dir.path, 'zim_sdk.db');
+    }
     _db = await openDatabase(
       path,
       version: 1,
@@ -46,9 +57,12 @@ class ZimLocalDB {
             sync_offset_t INTEGER DEFAULT 0
           )
         ''');
-        await db.execute('CREATE INDEX idx_conv_time ON conversations(latest_msg_send_time DESC)');
-        await db.execute('CREATE INDEX idx_conv_user ON conversations(user_id)');
-        await db.execute('CREATE INDEX idx_conv_group ON conversations(group_id)');
+        await db.execute(
+            'CREATE INDEX idx_conv_time ON conversations(latest_msg_send_time DESC)');
+        await db
+            .execute('CREATE INDEX idx_conv_user ON conversations(user_id)');
+        await db
+            .execute('CREATE INDEX idx_conv_group ON conversations(group_id)');
 
         await db.execute('''
           CREATE TABLE IF NOT EXISTS messages (
@@ -74,13 +88,17 @@ class ZimLocalDB {
             has_reaction INTEGER DEFAULT 0
           )
         ''');
-        await db.execute('CREATE INDEX idx_msg_send_time ON messages(send_time DESC)');
+        await db.execute(
+            'CREATE INDEX idx_msg_send_time ON messages(send_time DESC)');
         await db.execute('CREATE INDEX idx_msg_send_id ON messages(send_id)');
         await db.execute('CREATE INDEX idx_msg_recv_id ON messages(recv_id)');
         await db.execute('CREATE INDEX idx_msg_group ON messages(group_id)');
-        await db.execute('CREATE INDEX idx_msg_session ON messages(session_type)');
-        await db.execute('CREATE INDEX idx_msg_content_type ON messages(content_type)');
-        await db.execute('CREATE INDEX idx_msg_server ON messages(server_msg_id)');
+        await db
+            .execute('CREATE INDEX idx_msg_session ON messages(session_type)');
+        await db.execute(
+            'CREATE INDEX idx_msg_content_type ON messages(content_type)');
+        await db
+            .execute('CREATE INDEX idx_msg_server ON messages(server_msg_id)');
 
         await db.execute('''
           CREATE TABLE IF NOT EXISTS friends (
@@ -96,7 +114,8 @@ class ZimLocalDB {
             attached_info TEXT
           )
         ''');
-        await db.execute('CREATE INDEX idx_friend_nickname ON friends(nickname)');
+        await db
+            .execute('CREATE INDEX idx_friend_nickname ON friends(nickname)');
 
         await db.execute('''
           CREATE TABLE IF NOT EXISTS groups (
@@ -139,9 +158,12 @@ class ZimLocalDB {
             PRIMARY KEY (group_id, user_id)
           )
         ''');
-        await db.execute('CREATE INDEX idx_member_group ON group_members(group_id)');
-        await db.execute('CREATE INDEX idx_member_user ON group_members(user_id)');
-        await db.execute('CREATE INDEX idx_member_nickname ON group_members(nickname)');
+        await db.execute(
+            'CREATE INDEX idx_member_group ON group_members(group_id)');
+        await db
+            .execute('CREATE INDEX idx_member_user ON group_members(user_id)');
+        await db.execute(
+            'CREATE INDEX idx_member_nickname ON group_members(nickname)');
       },
     );
   }
@@ -178,7 +200,12 @@ class ZimLocalDB {
     final out = <String, dynamic>{};
     for (final e in data.entries) {
       final v = e.value;
-      out[_toSnake(e.key)] = (v is Map || v is List) ? jsonEncode(v) : v;
+      if (v is bool) {
+        // sqflite only binds num/String/Uint8List; bool columns are INTEGER.
+        out[_toSnake(e.key)] = v ? 1 : 0;
+      } else {
+        out[_toSnake(e.key)] = (v is Map || v is List) ? jsonEncode(v) : v;
+      }
     }
     return out;
   }
@@ -193,10 +220,10 @@ class ZimLocalDB {
     return cols;
   }
 
-  Future<Map<String, dynamic>> _forInsert(String table, Map<String, dynamic> data) async {
+  Future<Map<String, dynamic>> _forInsert(
+      String table, Map<String, dynamic> data) async {
     final cols = await _columns(table);
-    return _serialize(data)
-      ..removeWhere((k, v) => !cols.contains(k));
+    return _serialize(data)..removeWhere((k, v) => !cols.contains(k));
   }
 
   Map<String, dynamic> _deserialize(Map<String, dynamic> row) {
@@ -216,13 +243,15 @@ class ZimLocalDB {
 
   // ─── Conversations ───
   Future<void> insertConversation(Map<String, dynamic> data) async {
-    await db.insert('conversations', await _forInsert('conversations', data), conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert('conversations', await _forInsert('conversations', data),
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertConversations(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('conversations', await _forInsert('conversations', data), conflictAlgorithm: ConflictAlgorithm.replace);
+      batch.insert('conversations', await _forInsert('conversations', data),
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
   }
@@ -232,12 +261,14 @@ class ZimLocalDB {
   }
 
   Future<Map<String, dynamic>?> getConversation(String conversationID) async {
-    final list = await db.query('conversations', where: 'conversation_id = ?', whereArgs: [conversationID]);
+    final list = await db.query('conversations',
+        where: 'conversation_id = ?', whereArgs: [conversationID]);
     return list.isNotEmpty ? list.first : null;
   }
 
   Future<void> deleteConversation(String conversationID) async {
-    await db.delete('conversations', where: 'conversation_id = ?', whereArgs: [conversationID]);
+    await db.delete('conversations',
+        where: 'conversation_id = ?', whereArgs: [conversationID]);
   }
 
   Future<void> clearAllConversations() async {
@@ -246,13 +277,15 @@ class ZimLocalDB {
 
   // ─── Messages ───
   Future<void> insertMessage(Map<String, dynamic> data) async {
-    await db.insert('messages', await _forInsert('messages', data), conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert('messages', await _forInsert('messages', data),
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertMessages(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('messages', await _forInsert('messages', data), conflictAlgorithm: ConflictAlgorithm.replace);
+      batch.insert('messages', await _forInsert('messages', data),
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
   }
@@ -300,7 +333,8 @@ class ZimLocalDB {
     );
   }
 
-  Future<List<Map<String, dynamic>>> searchMessages(String keyword, {int limit = 100}) async {
+  Future<List<Map<String, dynamic>>> searchMessages(String keyword,
+      {int limit = 100}) async {
     return db.query(
       'messages',
       where: 'content LIKE ?',
@@ -311,10 +345,12 @@ class ZimLocalDB {
   }
 
   Future<void> deleteMessage(String clientMsgID) async {
-    await db.delete('messages', where: 'client_msg_id = ?', whereArgs: [clientMsgID]);
+    await db.delete('messages',
+        where: 'client_msg_id = ?', whereArgs: [clientMsgID]);
   }
 
-  Future<void> deleteMessagesByConversation(String sendID, String recvID) async {
+  Future<void> deleteMessagesByConversation(
+      String sendID, String recvID) async {
     await db.delete(
       'messages',
       where: '(send_id = ? AND recv_id = ?) OR (send_id = ? AND recv_id = ?)',
@@ -333,13 +369,15 @@ class ZimLocalDB {
 
   // ─── Friends ───
   Future<void> insertFriend(Map<String, dynamic> data) async {
-    await db.insert('friends', data, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert('friends', data,
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertFriends(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('friends', data, conflictAlgorithm: ConflictAlgorithm.replace);
+      batch.insert('friends', data,
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
   }
@@ -366,13 +404,15 @@ class ZimLocalDB {
 
   // ─── Groups ───
   Future<void> insertGroup(Map<String, dynamic> data) async {
-    await db.insert('groups', data, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert('groups', data,
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertGroups(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('groups', data, conflictAlgorithm: ConflictAlgorithm.replace);
+      batch.insert('groups', data,
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
   }
@@ -382,7 +422,8 @@ class ZimLocalDB {
   }
 
   Future<Map<String, dynamic>?> getGroup(String groupID) async {
-    final list = await db.query('groups', where: 'group_id = ?', whereArgs: [groupID]);
+    final list =
+        await db.query('groups', where: 'group_id = ?', whereArgs: [groupID]);
     return list.isNotEmpty ? list.first : null;
   }
 
@@ -392,26 +433,31 @@ class ZimLocalDB {
 
   // ─── Group members ───
   Future<void> insertGroupMember(Map<String, dynamic> data) async {
-    await db.insert('group_members', data, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert('group_members', data,
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertGroupMembers(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('group_members', data, conflictAlgorithm: ConflictAlgorithm.replace);
+      batch.insert('group_members', data,
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
   }
 
   Future<List<Map<String, dynamic>>> getGroupMembers(String groupID) async {
-    return db.query('group_members', where: 'group_id = ?', whereArgs: [groupID]);
+    return db
+        .query('group_members', where: 'group_id = ?', whereArgs: [groupID]);
   }
 
   Future<void> deleteGroupMember(String groupID, String userID) async {
-    await db.delete('group_members', where: 'group_id = ? AND user_id = ?', whereArgs: [groupID, userID]);
+    await db.delete('group_members',
+        where: 'group_id = ? AND user_id = ?', whereArgs: [groupID, userID]);
   }
 
   Future<void> deleteGroupMembers(String groupID) async {
-    await db.delete('group_members', where: 'group_id = ?', whereArgs: [groupID]);
+    await db
+        .delete('group_members', where: 'group_id = ?', whereArgs: [groupID]);
   }
 }

@@ -26,7 +26,8 @@ class ChatFileIconView extends StatelessWidget {
     if (message.isFileType) {
       final uploadProgress = message.attachedInfoElem?.uploadProgress;
       if (uploadProgress != null) {
-        progress = ((uploadProgress.save! / uploadProgress.total!) * 100).toInt();
+        progress =
+            ((uploadProgress.save! / uploadProgress.total!) * 100).toInt();
       }
     }
 

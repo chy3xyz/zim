@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -66,20 +64,23 @@ class Permissions {
 
   /// Request storage permission (automatically selects appropriate permission based on Android version)
   static Future<void> storage(VoidCallback? onGranted) async {
-    if (!Platform.isAndroid) {
+    if (!PlatformCaps.isAndroid) {
       onGranted?.call();
       return;
     }
 
     final info = await androidInfo;
-    final permission = info.version.sdkInt <= 32 ? Permission.storage : Permission.manageExternalStorage;
+    final permission = info.version.sdkInt <= 32
+        ? Permission.storage
+        : Permission.manageExternalStorage;
 
     await _requestPermission(permission, onGranted: onGranted);
   }
 
   /// Request manage external storage permission
   static Future<void> manageExternalStorage(VoidCallback? onGranted) async {
-    await _requestPermission(Permission.manageExternalStorage, onGranted: onGranted);
+    await _requestPermission(Permission.manageExternalStorage,
+        onGranted: onGranted);
   }
 
   /// Request microphone permission
@@ -99,7 +100,7 @@ class Permissions {
 
   /// Request photos/gallery permission (automatically selects appropriate permission based on platform and Android version)
   static Future<void> photos(VoidCallback? onGranted) async {
-    if (Platform.isAndroid) {
+    if (PlatformCaps.isAndroid) {
       final info = await androidInfo;
       if (info.version.sdkInt <= 32) {
         // Android 12 and below use storage permission
@@ -140,7 +141,8 @@ class Permissions {
   }
 
   /// Request ignore battery optimizations permission
-  static Future<void> ignoreBatteryOptimizations(VoidCallback? onGranted) async {
+  static Future<void> ignoreBatteryOptimizations(
+      VoidCallback? onGranted) async {
     final status = await Permission.ignoreBatteryOptimizations.request();
 
     if (status.isGranted) {
@@ -199,9 +201,10 @@ class Permissions {
     final permissions = [Permission.camera, Permission.microphone];
 
     // Add storage permission based on platform and Android version
-    if (Platform.isAndroid) {
+    if (PlatformCaps.isAndroid) {
       final info = await androidInfo;
-      permissions.add(info.version.sdkInt <= 32 ? Permission.storage : Permission.photos);
+      permissions.add(
+          info.version.sdkInt <= 32 ? Permission.storage : Permission.photos);
     } else {
       permissions.add(Permission.photos);
     }
@@ -216,9 +219,11 @@ class Permissions {
   static Future<void> storageAndMicrophone(VoidCallback? onGranted) async {
     final permissions = [Permission.microphone];
 
-    if (Platform.isAndroid) {
+    if (PlatformCaps.isAndroid) {
       final info = await androidInfo;
-      permissions.add(info.version.sdkInt <= 32 ? Permission.storage : Permission.manageExternalStorage);
+      permissions.add(info.version.sdkInt <= 32
+          ? Permission.storage
+          : Permission.manageExternalStorage);
     }
 
     await _requestMultiplePermissions(permissions, onGranted: onGranted);

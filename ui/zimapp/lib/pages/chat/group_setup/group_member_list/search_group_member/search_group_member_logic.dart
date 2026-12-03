@@ -21,23 +21,23 @@ class _SearchConstants {
 class SearchGroupMemberLogic extends GetxController {
   // Dependencies
   final _imLogic = Get.find<IMController>();
-  
+
   // Controllers and UI components
   final refreshController = RefreshController();
   final searchFocusNode = FocusNode();
   final searchController = TextEditingController();
-  
+
   // Observable data
   final searchResults = <GroupMembersInfo>[].obs;
   final isSearching = false.obs;
-  
+
   // Configuration
   late GroupInfo groupInfo;
   late GroupMemberOpType operationType;
-  
+
   // Subscriptions
   late StreamSubscription _memberInfoSubscription;
-  
+
   // Search debounce timer
   Timer? _searchDebounceTimer;
 
@@ -48,22 +48,23 @@ class SearchGroupMemberLogic extends GetxController {
     _setupSubscriptions();
     super.onInit();
   }
-  
+
   /// Initialize controller with route arguments
   void _initializeFromArguments() {
     final arguments = Get.arguments as Map<String, dynamic>;
     groupInfo = arguments['groupInfo'] as GroupInfo;
     operationType = arguments['opType'] as GroupMemberOpType;
   }
-  
+
   /// Setup search input listener with debounce
   void _setupSearchListener() {
     searchController.addListener(_onSearchTextChanged);
   }
-  
+
   /// Setup event subscriptions
   void _setupSubscriptions() {
-    _memberInfoSubscription = _imLogic.memberInfoChangedSubject.listen(_handleMemberInfoChanged);
+    _memberInfoSubscription =
+        _imLogic.memberInfoChangedSubject.listen(_handleMemberInfoChanged);
   }
 
   @override
@@ -77,35 +78,36 @@ class SearchGroupMemberLogic extends GetxController {
 
   /// Check if search has no results
   bool get hasNoSearchResults =>
-      searchController.text.trim().isNotEmpty && searchResults.isEmpty && !isSearching.value;
-  
+      searchController.text.trim().isNotEmpty &&
+      searchResults.isEmpty &&
+      !isSearching.value;
+
   /// Get current search keyword
   String get searchKeyword => searchController.text.trim();
-  
+
   /// Handle search text changes with debounce
   void _onSearchTextChanged() {
     _searchDebounceTimer?.cancel();
-    
+
     if (searchKeyword.isEmpty) {
       searchResults.clear();
       refreshController.resetNoData();
       return;
     }
-    
+
     _searchDebounceTimer = Timer(
       Duration(milliseconds: _SearchConstants.searchDelayMs),
       () => performSearch(),
     );
   }
-  
+
   /// Handle member info changes from stream
   void _handleMemberInfoChanged(GroupMembersInfo updatedMember) {
     if (updatedMember.groupID != groupInfo.groupID) return;
-    
-    final existingMemberIndex = searchResults.indexWhere(
-      (member) => member.userID == updatedMember.userID
-    );
-    
+
+    final existingMemberIndex = searchResults
+        .indexWhere((member) => member.userID == updatedMember.userID);
+
     if (existingMemberIndex != -1) {
       final existingMember = searchResults[existingMemberIndex];
       if (updatedMember.roleLevel != existingMember.roleLevel) {
@@ -141,17 +143,17 @@ class SearchGroupMemberLogic extends GetxController {
       searchResults.clear();
       return;
     }
-    
+
     isSearching.value = true;
-    
+
     try {
       final results = await _searchGroupMembers(
         keyword: searchKeyword,
         offset: 0,
       );
-      
+
       searchResults.assignAll(results);
-      
+
       // Update refresh controller state
       if (results.length < _SearchConstants.pageSize) {
         refreshController.loadNoData();
@@ -177,7 +179,7 @@ class SearchGroupMemberLogic extends GetxController {
         keyword: searchKeyword,
         offset: searchResults.length,
       );
-      
+
       searchResults.addAll(moreResults);
 
       if (moreResults.length < _SearchConstants.pageSize) {
@@ -198,31 +200,31 @@ class SearchGroupMemberLogic extends GetxController {
       case GroupMemberOpType.call:
         // Hide current user for these operations
         return member.userID == OpenIM.iMManager.userID;
-        
+
       case GroupMemberOpType.del:
         return _shouldHideMemberForDeletion(member);
-        
+
       case GroupMemberOpType.view:
         return false;
     }
   }
-  
+
   /// Check if member should be hidden for deletion operation
   bool _shouldHideMemberForDeletion(GroupMembersInfo member) {
     try {
       final groupSetupLogic = Get.find<GroupSetupLogic>();
-      
+
       // Admin cannot delete other admins or owners
       if (groupSetupLogic.isAdmin) {
-        return member.roleLevel == GroupRoleLevel.admin || 
-               member.roleLevel == GroupRoleLevel.owner;
+        return member.roleLevel == GroupRoleLevel.admin ||
+            member.roleLevel == GroupRoleLevel.owner;
       }
-      
+
       // Owner cannot delete other owners
       if (groupSetupLogic.isOwner) {
         return member.roleLevel == GroupRoleLevel.owner;
       }
-      
+
       // Regular members cannot delete anyone
       return true;
     } catch (e) {
@@ -237,13 +239,13 @@ class SearchGroupMemberLogic extends GetxController {
       case GroupMemberOpType.transferRight:
         await _handleTransferGroupOwnership(member);
         break;
-        
+
       case GroupMemberOpType.at:
       case GroupMemberOpType.call:
       case GroupMemberOpType.del:
         Get.back(result: member);
         break;
-        
+
       case GroupMemberOpType.view:
         _viewMemberProfile(member);
         break;
@@ -258,7 +260,7 @@ class SearchGroupMemberLogic extends GetxController {
         title: sprintf(StrRes.confirmTransferGroupToUser, [member.nickname]),
       ),
     );
-    
+
     if (confirmed == true) {
       Get.back(result: member);
     }
@@ -273,14 +275,14 @@ class SearchGroupMemberLogic extends GetxController {
       faceURL: member.faceURL,
     );
   }
-  
+
   /// Clear search results and reset state
   void clearSearch() {
     searchController.clear();
     searchResults.clear();
     refreshController.resetNoData();
   }
-  
+
   /// Focus on search input
   void focusSearch() {
     searchFocusNode.requestFocus();
@@ -294,7 +296,7 @@ extension SearchGroupMemberLogicCompat on SearchGroupMemberLogic {
   RefreshController get controller => refreshController;
   RxList<GroupMembersInfo> get memberList => searchResults;
   bool get isSearchNotResult => hasNoSearchResults;
-  
+
   Future<void> search() => performSearch();
   Future<void> load() => loadMoreResults();
   bool hiddenMembers(GroupMembersInfo member) => shouldHideMember(member);

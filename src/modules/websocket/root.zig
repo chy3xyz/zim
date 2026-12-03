@@ -3,9 +3,11 @@ const zmodu = @import("zmodu");
 const core = @import("core");
 const config_mod = @import("../config.zig");
 const auth_mod = @import("../auth.zig");
+const user_mod = @import("../user.zig");
 const event_bus_mod = @import("../event_bus.zig");
 const sdkws = @import("sdkws");
 const gob = @import("../gob.zig");
+const gzip_codec = @import("gzip.zig");
 const model = @import("model.zig");
 const service = @import("service.zig");
 
@@ -66,8 +68,9 @@ var g_clients_mutex: std.atomic.Mutex = .unlocked;
 var g_clients: std.StringHashMap(std.ArrayList(*WSClient)) = undefined;
 var g_initialized = false;
 
-// Per-IP handshake rate limit (anti connection-flood)
-const MAX_HANDSHAKES_PER_IP_WINDOW: u32 = 30; // per second
+// Per-IP handshake rate limit (anti connection-flood). Configurable because a
+// corporate NAT can legitimately exceed 30 handshakes/s.
+const DEFAULT_HANDSHAKES_PER_IP_WINDOW: u32 = 30; // per second
 const HandshakeWindow = struct { count: u32, window: i64 };
 var g_hs_windows: std.StringHashMap(HandshakeWindow) = undefined;
 var g_hs_init = false;
@@ -92,7 +95,9 @@ pub fn allowHandshake(ip: []const u8) bool {
         gop.value_ptr.count = 0;
     }
     gop.value_ptr.count += 1;
-    return gop.value_ptr.count <= MAX_HANDSHAKES_PER_IP_WINDOW;
+    const configured = config_mod.getConfig().gateway.ws_handshake_rate;
+    const limit = if (configured == 0) DEFAULT_HANDSHAKES_PER_IP_WINDOW else configured;
+    return gop.value_ptr.count <= limit;
 }
 
 pub fn setIo(io: std.Io) void {
@@ -181,7 +186,73 @@ pub fn startServer(io: std.Io, allocator: std.mem.Allocator, port: u16) !void {
     std.log.info("WebSocket server started on ws://0.0.0.0:{d} (zmodu ws_routes)", .{port});
 }
 
-/// Handshake auth: `ws://host:port/?sendID=xxx&token=xxx&platformID=n`
+/// Handshake credentials. OpenIM clients use three shapes:
+///   - `?v=<base64url(JSON{userID,token,platformID,compression,...})>` (v3 SDK)
+///   - `?userID=...&token=...&platformID=n` (older official clients)
+///   - `?sendID=...&token=...&platformID=n` (legacy zim SDK)
+const Handshake = struct {
+    token: []u8,
+    user_id: []u8,
+    platform_id: i32,
+    compression: []u8,
+
+    fn deinit(self: Handshake, allocator: std.mem.Allocator) void {
+        allocator.free(self.token);
+        allocator.free(self.user_id);
+        allocator.free(self.compression);
+    }
+};
+
+fn parseHandshake(allocator: std.mem.Allocator, ctx: *zmodu.http.Context) ?Handshake {
+    if (ctx.queryParam("v")) |v| {
+        const decoded_len = std.base64.url_safe_no_pad.Decoder.calcSizeForSlice(v) catch |e| {
+            std.log.warn("[WebSocket] v calc failed: {s} len={d} head={s}", .{ @errorName(e), v.len, v[0..@min(v.len, 24)] });
+            return null;
+        };
+        const decoded = allocator.alloc(u8, decoded_len) catch return null;
+        defer allocator.free(decoded);
+        std.base64.url_safe_no_pad.Decoder.decode(decoded, v) catch |e| {
+            std.log.warn("[WebSocket] v decode failed: {s}", .{@errorName(e)});
+            return null;
+        };
+        var parsed = std.json.parseFromSlice(std.json.Value, allocator, decoded, .{}) catch |e| {
+            std.log.warn("[WebSocket] v json failed: {s} body={s}", .{ @errorName(e), decoded[0..@min(decoded.len, 200)] });
+            return null;
+        };
+        defer parsed.deinit();
+        if (parsed.value != .object) return null;
+        const obj = parsed.value.object;
+        const token = if (obj.get("token")) |t| t.string else return null;
+        const user_id = if (obj.get("userID")) |u| u.string else if (obj.get("sendID")) |s| s.string else return null;
+        const platform_id: i32 = if (obj.get("platformID")) |p| switch (p) {
+            .integer => |i| @intCast(i),
+            .float => |f| @intFromFloat(f),
+            else => 0,
+        } else 0;
+        const compression = if (obj.get("compression")) |c| c.string else "";
+        return .{
+            .token = allocator.dupe(u8, token) catch return null,
+            .user_id = allocator.dupe(u8, user_id) catch return null,
+            .platform_id = platform_id,
+            .compression = allocator.dupe(u8, compression) catch return null,
+        };
+    }
+
+    const token = ctx.queryParam("token") orelse return null;
+    const user_id = ctx.queryParam("sendID") orelse ctx.queryParam("userID") orelse return null;
+    const platform_id: i32 = if (ctx.queryParam("platformID")) |p|
+        std.fmt.parseInt(i32, p, 10) catch 0
+    else
+        0;
+    const compression = ctx.queryParam("compression") orelse ctx.header("compression") orelse "";
+    return .{
+        .token = allocator.dupe(u8, token) catch return null,
+        .user_id = allocator.dupe(u8, user_id) catch return null,
+        .platform_id = platform_id,
+        .compression = allocator.dupe(u8, compression) catch return null,
+    };
+}
+
 /// Creates a heap-allocated WSClient (destroyed in onClose) and registers it
 /// in the global client registry. Returns the client as the session pointer.
 fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
@@ -191,25 +262,43 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
         std.log.warn("[WebSocket] Handshake rate-limited for {s}", .{client_ip});
         return null;
     }
-    const stream = ctx.stream orelse return null;
-    const token = ctx.queryParam("token") orelse return null;
-    const send_id = ctx.queryParam("sendID") orelse return null;
-    const claims = auth_mod.parseToken(token) catch return null;
+    const stream = ctx.stream orelse {
+        std.log.warn("[WebSocket] handshake without stream", .{});
+        return null;
+    };
+    const handshake = parseHandshake(core.getAllocator(), ctx) orelse {
+        std.log.warn("[WebSocket] handshake missing credentials (v/sendID/userID + token)", .{});
+        return null;
+    };
+    defer handshake.deinit(core.getAllocator());
+
+    const claims = auth_mod.parseToken(handshake.token) catch |e| {
+        std.log.warn("[WebSocket] handshake token rejected: {s}", .{@errorName(e)});
+        return null;
+    };
     defer {
         core.getAllocator().free(claims.token);
         core.getAllocator().free(claims.user_id);
     }
-    if (!std.mem.eql(u8, claims.user_id, send_id)) return null;
-    const platform_id: i32 = if (ctx.queryParam("platformID")) |p|
-        std.fmt.parseInt(i32, p, 10) catch 0
-    else
-        0;
+    if (!std.mem.eql(u8, claims.user_id, handshake.user_id)) {
+        std.log.warn("[WebSocket] handshake identity mismatch: token={s} query={s}", .{ claims.user_id, handshake.user_id });
+        return null;
+    }
+    const platform_id = handshake.platform_id;
+    const compression = handshake.compression;
+    const send_id = handshake.user_id;
 
     const client = core.getAllocator().create(WSClient) catch return null;
     client.* = .{
         .stream = stream,
         .framer = framer,
         .platform_id = platform_id,
+        .compression_gzip = std.mem.eql(u8, compression, "gzip"),
+        // `compression=gzip` is the official SDK's GOB transport. Marking it
+        // at handshake time matters because server-initiated frames (2100
+        // ServerConfig, 2001 pushes) can arrive before the client sends its
+        // first binary request — a passive connection must still get GOB.
+        .is_gob_client = std.mem.eql(u8, compression, "gzip"),
     };
 
     const user_id_copy = core.getAllocator().dupe(u8, send_id) catch {
@@ -301,31 +390,53 @@ fn onMessage(session: ?*anyopaque, msg: []const u8, kind: zmodu.im.WsFrameKind) 
             }
         },
         .binary => {
+            if (!client.is_authenticated) {
+                model.sendError(client, "Unauthorized");
+                return;
+            }
             client.is_gob_client = true;
             if (core.getModuleRuntime("websocket")) |rt| {
                 if (!rt.tryEnter()) return;
                 defer rt.release();
             }
-            handleClientMessageBinary(client, msg);
+            var payload = msg;
+            var decompressed: ?[]u8 = null;
+            defer if (decompressed) |d| core.getAllocator().free(d);
+            if (client.compression_gzip) {
+                decompressed = gzip_codec.decompress(core.getAllocator(), msg) catch {
+                    model.sendError(client, "Invalid gzip payload");
+                    return;
+                };
+                payload = decompressed.?;
+            }
+            handleClientMessageBinary(client, payload);
         },
     }
 }
 
 fn onClose(session: ?*anyopaque) void {
     const client: *WSClient = @ptrCast(@alignCast(session orelse return));
+    var last_connection = false;
     if (client.is_authenticated and client.user_id.len > 0) {
-        lockMutex();
-        defer g_clients_mutex.unlock();
-        if (g_clients.getPtr(client.user_id)) |clients| {
-            for (clients.items, 0..) |c, i| {
-                if (c == client) {
-                    _ = clients.orderedRemove(i);
-                    core.metricWsConnectionDelta(-1);
-                    break;
+        {
+            lockMutex();
+            defer g_clients_mutex.unlock();
+            if (g_clients.getPtr(client.user_id)) |clients| {
+                for (clients.items, 0..) |c, i| {
+                    if (c == client) {
+                        _ = clients.orderedRemove(i);
+                        core.metricWsConnectionDelta(-1);
+                        break;
+                    }
                 }
+                last_connection = clients.items.len == 0;
             }
         }
-        emitUserStatus(false, client.user_id);
+        if (last_connection) {
+            // Persist offline + emit status only after the registry lock is
+            // released (setOnline fans out through the event bus).
+            user_mod.setOnline(client.user_id, false);
+        }
         client.is_authenticated = false;
     }
     std.log.info("[WebSocket] Client disconnected", .{});
@@ -343,6 +454,11 @@ fn handleClientMessage(client: *WSClient, message: []const u8) void {
     defer parsed.deinit();
 
     const root_val = parsed.value;
+    const is_login = if (root_val.object.get("reqFuncName")) |name| std.mem.eql(u8, name.string, "Login") else false;
+    if (!client.is_authenticated and !is_login) {
+        model.sendError(client, "Unauthorized");
+        return;
+    }
 
     if (root_val.object.get("reqIdentifier")) |req_id_val| {
         const req_id = switch (req_id_val) {
@@ -398,13 +514,8 @@ fn handleClientMessageBinary(client: *WSClient, message: []const u8) void {
         client.sendBinary(encoded) catch {};
         return;
     };
-    defer {
-        core.getAllocator().free(req.token);
-        core.getAllocator().free(req.send_id);
-        core.getAllocator().free(req.operation_id);
-        core.getAllocator().free(req.msg_incr);
-        core.getAllocator().free(req.data);
-    }
+    // GOB string fields borrow the input frame; only `data` is owned.
+    defer gob.freeReq(req, core.getAllocator());
 
     std.log.info("[WebSocket] GOB req identifier={d} send_id={s} operation_id={s}", .{ req.req_identifier, req.send_id, req.operation_id });
     handleReqMessageDirect(client, req.req_identifier, req.token, req.send_id, req.operation_id, req.msg_incr, req.data);
@@ -415,7 +526,7 @@ fn handleReqMessage(client: *WSClient, req_id: i32, token: []const u8, send_id: 
     var data_buf: [65536]u8 = undefined;
     const data_bytes = blk: {
         if (data_b64.len == 0) break :blk &[_]u8{};
-        const decoder = std.base64.url_safe.Decoder;
+        const decoder = std.base64.standard.Decoder;
         const decoded_len = decoder.calcSizeForSlice(data_b64) catch {
             model.sendWSError(client, req_id, msg_incr, model.WSDataError, "Invalid base64 data", operation_id);
             return;
@@ -520,22 +631,23 @@ fn handleWSSendSignalMsg(client: *WSClient, req_id: i32, msg_incr: []const u8, o
 fn handleWSLogout(client: *WSClient, req_id: i32, msg_incr: []const u8, operation_id: []const u8, data_bytes: []const u8) void {
     _ = data_bytes;
 
+    var last_connection = false;
     if (client.is_authenticated and client.user_id.len > 0) {
-        lockMutex();
-        defer g_clients_mutex.unlock();
-
-        if (g_clients.getPtr(client.user_id)) |clients| {
-            for (clients.items, 0..) |c, i| {
-                if (c == client) {
-                    _ = clients.orderedRemove(i);
-                    core.metricWsConnectionDelta(-1);
-                    break;
+        {
+            lockMutex();
+            defer g_clients_mutex.unlock();
+            if (g_clients.getPtr(client.user_id)) |clients| {
+                for (clients.items, 0..) |c, i| {
+                    if (c == client) {
+                        _ = clients.orderedRemove(i);
+                        core.metricWsConnectionDelta(-1);
+                        break;
+                    }
                 }
+                last_connection = clients.items.len == 0;
             }
         }
-
-        emitUserStatus(false, client.user_id);
-
+        if (last_connection) user_mod.setOnline(client.user_id, false);
         client.is_authenticated = false;
     }
 
@@ -543,6 +655,10 @@ fn handleWSLogout(client: *WSClient, req_id: i32, msg_incr: []const u8, operatio
 }
 
 fn sendServerConfig(client: *WSClient) void {
+    // The official Go/Flutter SDK's binary message switch has no case for
+    // 2100 and closes the connection with 10203 "Message type not supported".
+    // Only legacy JSON clients (which tolerate unknown identifiers) get it.
+    if (client.is_gob_client) return;
     const allocator = core.getAllocator();
     const config = sdkws.ServerConfig{ .is_encryption = false };
     const pb_bytes = config.encode(allocator) catch return;
@@ -561,7 +677,7 @@ fn sendServerConfig(client: *WSClient) void {
         defer allocator.free(encoded);
         client.sendBinary(encoded) catch {};
     } else {
-        const encoder = std.base64.url_safe.Encoder;
+        const encoder = std.base64.standard.Encoder;
         var b64_buf: [4096]u8 = undefined;
         const b64_data = encoder.encode(&b64_buf, pb_bytes);
 
@@ -818,7 +934,16 @@ pub fn broadcast(message: []const u8) void {
     }
 }
 
-pub fn pushMsgProtobuf(user_id: []const u8, msg_data: sdkws.MsgData) void {
+/// Cheap presence probe for cross-replica fanout: does this process hold a
+/// live connection for `user_id`?
+pub fn hasLocalClient(user_id: []const u8) bool {
+    lockMutex();
+    defer g_clients_mutex.unlock();
+    if (g_clients.get(user_id)) |list| return list.items.len > 0;
+    return false;
+}
+
+pub fn pushMsgProtobuf(user_id: []const u8, conversation_id: []const u8, msg_data: sdkws.MsgData) void {
     const allocator = core.getAllocator();
 
     const pull_msgs = sdkws.PullMsgs{
@@ -827,9 +952,11 @@ pub fn pushMsgProtobuf(user_id: []const u8, msg_data: sdkws.MsgData) void {
         .end_seq = msg_data.seq,
     };
 
+    // Upstream shape: msgs is map<string, PullMsgs> keyed by conversation ID.
+    const entries = [_]sdkws.PushMsgsEntry{.{ .conversation_id = conversation_id, .pull = pull_msgs }};
     const push_msgs = sdkws.PushMessages{
-        .msgs = pull_msgs,
-        .notification_msgs = .{},
+        .msgs = &entries,
+        .notification_msgs = &.{},
     };
 
     const pb_bytes = push_msgs.encode(allocator) catch |e| {
@@ -854,9 +981,9 @@ fn pushMsgProtobufBytes(user_id: []const u8, pb_bytes: []const u8, seq: i64) voi
     }
 }
 
-pub fn pushMsgProtobufToUsers(user_ids: []const []const u8, msg_data: sdkws.MsgData) void {
+pub fn pushMsgProtobufToUsers(user_ids: []const []const u8, conversation_id: []const u8, msg_data: sdkws.MsgData) void {
     for (user_ids) |user_id| {
-        pushMsgProtobuf(user_id, msg_data);
+        pushMsgProtobuf(user_id, conversation_id, msg_data);
     }
 }
 

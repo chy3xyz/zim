@@ -51,8 +51,9 @@ class AccountSetupLogic extends GetxController {
 
   void toggleNotDisturbMode() async {
     var status = isGlobalNotDisturb ? 0 : 2;
-    await LoadingView.singleton
-        .wrap(asyncFunction: () => OpenIM.iMManager.userManager.setGlobalRecvMessageOpt(status: status));
+    await LoadingView.singleton.wrap(
+        asyncFunction: () => OpenIM.iMManager.userManager
+            .setGlobalRecvMessageOpt(status: status));
     imLogic.userInfo.update((val) {
       val?.globalRecvMsgOpt = status;
     });
@@ -143,7 +144,8 @@ class AccountSetupLogic extends GetxController {
     ));
     if (confirm == true) {
       try {
-        await LoadingView.singleton.wrap(asyncFunction: () => Apis.deleteAccount([OpenIM.iMManager.userID]));
+        await LoadingView.singleton.wrap(
+            asyncFunction: () => Apis.deleteAccount([OpenIM.iMManager.userID]));
         Get.find<MineLogic>().logoutHelper();
       } catch (e) {
         Logger.print('Failed to delete account: $e');

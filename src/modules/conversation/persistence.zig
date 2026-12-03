@@ -149,7 +149,7 @@ pub const ConversationPersistence = struct {
     /// Typed upsert shared by the direct (pooled client) and transactional
     /// (TxClient client view) zent paths. GREATEST keeps max_seq/group_at_type
     /// monotonic; the caller-provided UUID pk is preserved on conflict.
-    fn upsertWithLatestOnClient(client: zent_db.ClientType, owner_user_id: []const u8, conversation_id: []const u8, conversation_type: i16, user_id: []const u8, group_id: []const u8, latest_msg: []const u8, latest_send_time: i64, latest_send_id: []const u8, latest_content_type: i16, max_seq: i64, group_at_type: i16) !void {
+    fn upsertWithLatestOnClient(client: zent_db.ClientType, owner_user_id: []const u8, conversation_id: []const u8, conversation_type: i16, user_id: []const u8, group_id: []const u8, latest_msg: []const u8, latest_send_time: i64, latest_send_id: []const u8, latest_content_type: i16, max_seq: i64, group_at_type: i16, has_read_seq: i64) !void {
         var b = try client.conversation.Create();
         defer b.deinit();
         // zent v0.84+ requires a caller-provided text pk; generate a v4
@@ -168,12 +168,14 @@ pub const ConversationPersistence = struct {
         _ = try b.setFieldValue("latest_msg_content_type", @as(i64, latest_content_type));
         _ = try b.setFieldValue("max_seq", max_seq);
         _ = try b.setFieldValue("group_at_type", @as(i64, group_at_type));
+        _ = try b.setFieldValue("has_read_seq", has_read_seq);
         var created = try b.SaveOrUpdateOnWith(
             &.{ "owner_user_id", "conversation_id" },
             &.{
                 .{ .column = "id", .expr = "{t:id}" },
                 .{ .column = "max_seq", .expr = "GREATEST({t:max_seq}, {x:max_seq})" },
                 .{ .column = "group_at_type", .expr = "GREATEST({t:group_at_type}, {x:group_at_type})" },
+                .{ .column = "has_read_seq", .expr = "GREATEST({t:has_read_seq}, {x:has_read_seq})" },
                 .{ .column = "update_time", .expr = "NOW()" },
             },
         );
@@ -191,26 +193,27 @@ pub const ConversationPersistence = struct {
     /// a legacy `*Tx` must stay on the legacy branch — the zent pool holds a
     /// different connection, and mixing them would break the send
     /// transaction's atomicity.
-    pub fn upsertWithLatest(self: *ConversationPersistence, exec: anytype, owner_user_id: []const u8, conversation_id: []const u8, conversation_type: i16, user_id: []const u8, group_id: []const u8, latest_msg: []const u8, latest_send_time: i64, latest_send_id: []const u8, latest_content_type: i16, max_seq: i64, group_at_type: i16) !void {
+    pub fn upsertWithLatest(self: *ConversationPersistence, exec: anytype, owner_user_id: []const u8, conversation_id: []const u8, conversation_type: i16, user_id: []const u8, group_id: []const u8, latest_msg: []const u8, latest_send_time: i64, latest_send_id: []const u8, latest_content_type: i16, max_seq: i64, group_at_type: i16, has_read_seq: i64) !void {
         _ = self;
         // Inside a zent transaction the caller passes the TxClient's typed
         // client view — the upsert rides the transaction connection via the
         // typed builder (Phase 86 activates this branch from sendInTx).
         if (@TypeOf(exec) == zent_db.ClientType) {
-            try upsertWithLatestOnClient(exec, owner_user_id, conversation_id, conversation_type, user_id, group_id, latest_msg, latest_send_time, latest_send_id, latest_content_type, max_seq, group_at_type);
+            try upsertWithLatestOnClient(exec, owner_user_id, conversation_id, conversation_type, user_id, group_id, latest_msg, latest_send_time, latest_send_id, latest_content_type, max_seq, group_at_type, has_read_seq);
             return;
         }
         if (zent_db.getClient() != null and @TypeOf(exec) == *db_mod.PostgresClient) {
-            try upsertWithLatestOnClient(zent_db.getClient().?.*, owner_user_id, conversation_id, conversation_type, user_id, group_id, latest_msg, latest_send_time, latest_send_id, latest_content_type, max_seq, group_at_type);
+            try upsertWithLatestOnClient(zent_db.getClient().?.*, owner_user_id, conversation_id, conversation_type, user_id, group_id, latest_msg, latest_send_time, latest_send_id, latest_content_type, max_seq, group_at_type, has_read_seq);
             return;
         }
         const sql = "INSERT INTO conversations (owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt, is_pinned, is_private_chat, burn_duration, attached_info, ex, max_seq, min_seq, has_read_seq, latest_msg, latest_msg_send_time, latest_msg_send_id, latest_msg_content_type, group_at_type, create_time, update_time) " ++
-            "VALUES ($1, $2, $3, $4, $5, 0, FALSE, FALSE, 0, '', '', $6, 0, 0, $7, $8, $9, $10, $11, NOW(), NOW()) " ++
+            "VALUES ($1, $2, $3, $4, $5, 0, FALSE, FALSE, 0, '', '', $6, 0, $12, $7, $8, $9, $10, $11, NOW(), NOW()) " ++
             "ON CONFLICT (owner_user_id, conversation_id) DO UPDATE SET " ++
             "latest_msg = EXCLUDED.latest_msg, latest_msg_send_time = EXCLUDED.latest_msg_send_time, " ++
             "latest_msg_send_id = EXCLUDED.latest_msg_send_id, latest_msg_content_type = EXCLUDED.latest_msg_content_type, " ++
             "max_seq = GREATEST(conversations.max_seq, EXCLUDED.max_seq), " ++
-            "group_at_type = GREATEST(conversations.group_at_type, EXCLUDED.group_at_type), update_time = NOW()";
+            "group_at_type = GREATEST(conversations.group_at_type, EXCLUDED.group_at_type), " ++
+            "has_read_seq = GREATEST(conversations.has_read_seq, EXCLUDED.has_read_seq), update_time = NOW()";
         const params = &[_]db_mod.QueryParam{
             .{ .string = owner_user_id },
             .{ .string = conversation_id },
@@ -223,6 +226,7 @@ pub const ConversationPersistence = struct {
             .{ .string = latest_send_id },
             .{ .smallint = latest_content_type },
             .{ .smallint = group_at_type },
+            .{ .bigint = has_read_seq },
         };
         _ = try exec.execParams(sql, params);
     }
@@ -240,6 +244,7 @@ pub const ConversationPersistence = struct {
         latest_content_type: i16,
         max_seq: i64,
         group_at_type: i16,
+        has_read_seq: i64 = 0,
     };
 
     /// Bulk upsert for group-message fan-out: one multi-row INSERT instead of
@@ -258,7 +263,7 @@ pub const ConversationPersistence = struct {
     }
 
     fn upsertChunk(self: *ConversationPersistence, exec: anytype, items: []const UpsertItem) !void {
-        const per = 11; // parameters per row
+        const per = 12; // parameters per row
         var sql_builder = std.ArrayList(u8).empty;
         defer sql_builder.deinit(self.allocator);
         try sql_builder.appendSlice(self.allocator, "INSERT INTO conversations (owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt, is_pinned, is_private_chat, burn_duration, attached_info, ex, max_seq, min_seq, has_read_seq, latest_msg, latest_msg_send_time, latest_msg_send_id, latest_msg_content_type, group_at_type, create_time, update_time) VALUES ");
@@ -270,8 +275,8 @@ pub const ConversationPersistence = struct {
             var buf: [256]u8 = undefined;
             const row = try std.fmt.bufPrint(
                 &buf,
-                "(${d}, ${d}, ${d}, ${d}, ${d}, 0, FALSE, FALSE, 0, '', '', ${d}, 0, 0, ${d}, ${d}, ${d}, ${d}, ${d}, NOW(), NOW())",
-                .{ base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 7, base + 8, base + 9, base + 10, base + 11 },
+                "(${d}, ${d}, ${d}, ${d}, ${d}, 0, FALSE, FALSE, 0, '', '', ${d}, 0, ${d}, ${d}, ${d}, ${d}, ${d}, ${d}, NOW(), NOW())",
+                .{ base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 12, base + 7, base + 8, base + 9, base + 10, base + 11 },
             );
             try sql_builder.appendSlice(self.allocator, row);
             try params.append(self.allocator, .{ .string = it.owner_user_id });
@@ -285,8 +290,9 @@ pub const ConversationPersistence = struct {
             try params.append(self.allocator, .{ .string = it.latest_send_id });
             try params.append(self.allocator, .{ .smallint = it.latest_content_type });
             try params.append(self.allocator, .{ .smallint = it.group_at_type });
+            try params.append(self.allocator, .{ .bigint = it.has_read_seq });
         }
-        try sql_builder.appendSlice(self.allocator, " ON CONFLICT (owner_user_id, conversation_id) DO UPDATE SET latest_msg = EXCLUDED.latest_msg, latest_msg_send_time = EXCLUDED.latest_msg_send_time, latest_msg_send_id = EXCLUDED.latest_msg_send_id, latest_msg_content_type = EXCLUDED.latest_msg_content_type, max_seq = GREATEST(conversations.max_seq, EXCLUDED.max_seq), group_at_type = GREATEST(conversations.group_at_type, EXCLUDED.group_at_type), update_time = NOW()");
+        try sql_builder.appendSlice(self.allocator, " ON CONFLICT (owner_user_id, conversation_id) DO UPDATE SET latest_msg = EXCLUDED.latest_msg, latest_msg_send_time = EXCLUDED.latest_msg_send_time, latest_msg_send_id = EXCLUDED.latest_msg_send_id, latest_msg_content_type = EXCLUDED.latest_msg_content_type, max_seq = GREATEST(conversations.max_seq, EXCLUDED.max_seq), group_at_type = GREATEST(conversations.group_at_type, EXCLUDED.group_at_type), has_read_seq = GREATEST(conversations.has_read_seq, EXCLUDED.has_read_seq), update_time = NOW()");
         const sql = try sql_builder.toOwnedSlice(self.allocator);
         defer self.allocator.free(sql);
         _ = try exec.execParams(sql, params.items);
@@ -305,7 +311,7 @@ pub const ConversationPersistence = struct {
     }
 
     fn upsertChunkZent(self: *ConversationPersistence, tx: zent.sql_driver.Tx, items: []const UpsertItem) !void {
-        const per = 11;
+        const per = 12;
         var sql_builder = std.ArrayList(u8).empty;
         defer sql_builder.deinit(self.allocator);
         try sql_builder.appendSlice(self.allocator, "INSERT INTO conversations (owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt, is_pinned, is_private_chat, burn_duration, attached_info, ex, max_seq, min_seq, has_read_seq, latest_msg, latest_msg_send_time, latest_msg_send_id, latest_msg_content_type, group_at_type, create_time, update_time) VALUES ");
@@ -317,8 +323,8 @@ pub const ConversationPersistence = struct {
             var buf: [256]u8 = undefined;
             const row = try std.fmt.bufPrint(
                 &buf,
-                "(${d}, ${d}, ${d}, ${d}, ${d}, 0, FALSE, FALSE, 0, '', '', ${d}, 0, 0, ${d}, ${d}, ${d}, ${d}, ${d}, NOW(), NOW())",
-                .{ base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 7, base + 8, base + 9, base + 10, base + 11 },
+                "(${d}, ${d}, ${d}, ${d}, ${d}, 0, FALSE, FALSE, 0, '', '', ${d}, 0, ${d}, ${d}, ${d}, ${d}, ${d}, ${d}, NOW(), NOW())",
+                .{ base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 12, base + 7, base + 8, base + 9, base + 10, base + 11 },
             );
             try sql_builder.appendSlice(self.allocator, row);
             try args.appendSlice(self.allocator, &.{
@@ -333,9 +339,10 @@ pub const ConversationPersistence = struct {
                 .{ .string = it.latest_send_id },
                 .{ .int = it.latest_content_type },
                 .{ .int = it.group_at_type },
+                .{ .int = it.has_read_seq },
             });
         }
-        try sql_builder.appendSlice(self.allocator, " ON CONFLICT (owner_user_id, conversation_id) DO UPDATE SET latest_msg = EXCLUDED.latest_msg, latest_msg_send_time = EXCLUDED.latest_msg_send_time, latest_msg_send_id = EXCLUDED.latest_msg_send_id, latest_msg_content_type = EXCLUDED.latest_msg_content_type, max_seq = GREATEST(conversations.max_seq, EXCLUDED.max_seq), group_at_type = GREATEST(conversations.group_at_type, EXCLUDED.group_at_type), update_time = NOW()");
+        try sql_builder.appendSlice(self.allocator, " ON CONFLICT (owner_user_id, conversation_id) DO UPDATE SET latest_msg = EXCLUDED.latest_msg, latest_msg_send_time = EXCLUDED.latest_msg_send_time, latest_msg_send_id = EXCLUDED.latest_msg_send_id, latest_msg_content_type = EXCLUDED.latest_msg_content_type, max_seq = GREATEST(conversations.max_seq, EXCLUDED.max_seq), group_at_type = GREATEST(conversations.group_at_type, EXCLUDED.group_at_type), has_read_seq = GREATEST(conversations.has_read_seq, EXCLUDED.has_read_seq), update_time = NOW()");
         const sql = try sql_builder.toOwnedSlice(self.allocator);
         defer self.allocator.free(sql);
         _ = try tx.exec(sql, args.items);

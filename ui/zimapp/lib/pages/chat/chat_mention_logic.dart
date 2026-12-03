@@ -3,7 +3,6 @@
 part of 'chat_logic.dart';
 
 mixin ChatMentionLogic on ChatLogicBase {
-
   void clearCurAtMap() {
     // curMsgAtUser.removeWhere((uid) => !inputCtrl.text.contains('@$uid '));
   }

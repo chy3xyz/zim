@@ -27,6 +27,7 @@ pub fn handleBatchSendMsg(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const req = ctx.bindJson(BatchReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.sendID);
     const session_type = switch (req.sessionType) {
         1 => message_mod.SessionType.single,
         2 => message_mod.SessionType.group,
@@ -67,6 +68,10 @@ pub fn handleClearConversationMsg(ctx: *http.Context, _: *GatewayRoutes.State) a
     const req = ctx.bindJson(ClearReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (conversation_mod.getConversation(caller, req.conversationID) catch null == null) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "not a conversation participant");
+    }
     message_mod.clearConversationMessages(req.conversationID) catch |err| {
         return sendFail(ctx, core.ErrorCode.clear_conversation_msg, @errorName(err));
     };
@@ -81,7 +86,11 @@ pub fn handleDeleteMsgPhysical(ctx: *http.Context, _: *GatewayRoutes.State) anye
     const req = ctx.bindJson(DeleteReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const count = message_mod.deleteMsgPhysical(req.conversationID, req.msgIDs) catch |err| {
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (conversation_mod.getConversation(caller, req.conversationID) catch null == null) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "not a conversation participant");
+    }
+    const count = message_mod.deleteMsgPhysical(req.conversationID, req.msgIDs, caller) catch |err| {
         return sendFail(ctx, core.ErrorCode.delete_msg_physical, @errorName(err));
     };
     return sendOk(ctx, .{ .deletedCount = count });
@@ -95,6 +104,10 @@ pub fn handleDeleteMsgPhysicalBySeq(ctx: *http.Context, _: *GatewayRoutes.State)
     const req = ctx.bindJson(DelReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (conversation_mod.getConversation(caller, req.conversationID) catch null == null) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "not a conversation participant");
+    }
     var msg_ids = std.ArrayList([]const u8).empty;
     defer msg_ids.deinit(core.getAllocator());
     for (req.seqs) |seq| {
@@ -102,7 +115,7 @@ pub fn handleDeleteMsgPhysicalBySeq(ctx: *http.Context, _: *GatewayRoutes.State)
             try msg_ids.append(core.getAllocator(), msg_id);
         }
     }
-    const count = message_mod.deleteMsgPhysical(req.conversationID, msg_ids.items) catch |err| {
+    const count = message_mod.deleteMsgPhysical(req.conversationID, msg_ids.items, caller) catch |err| {
         return sendFail(ctx, core.ErrorCode.delete_msg_physical_by_seq, @errorName(err));
     };
     return sendOk(ctx, .{ .deletedCount = count });
@@ -117,6 +130,7 @@ pub fn handleDeleteMsgs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
     const req = ctx.bindJson(DeleteMsgsReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const count = message_mod.deleteMessages(req.conversationID, req.seqs, req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.delete_msgs, @errorName(err));
     };
@@ -131,6 +145,7 @@ pub fn handleGetConversationsHasReadAndMaxSeq(ctx: *http.Context, _: *GatewayRou
     const req = ctx.bindJson(GetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     var results = std.ArrayList(struct { conversationID: []const u8, hasReadSeq: i64, maxSeq: i64 }).empty;
     defer results.deinit(core.getAllocator());
     for (req.conversationIDs) |cid| {
@@ -150,6 +165,7 @@ pub fn handleGetGroupMessageHasRead(ctx: *http.Context, _: *GatewayRoutes.State)
     const req = ctx.bindJson(ReadReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     const has_read = message_mod.getGroupMessageHasRead(req.conversationID, req.clientMsgID, req.userID);
     return sendOk(ctx, .{ .hasRead = has_read });
 }
@@ -191,6 +207,7 @@ pub fn handleMarkConversationAsRead(ctx: *http.Context, _: *GatewayRoutes.State)
     const req = ctx.bindJson(ReadReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     _ = conversation_mod.updateConversation(req.ownerUserID, req.conversationID, .{ .has_read_seq = req.hasReadSeq }) catch |err| {
         return sendFail(ctx, core.ErrorCode.mark_conversation_as_read, @errorName(err));
     };
@@ -206,6 +223,7 @@ pub fn handleMarkConversationRead(ctx: *http.Context, _: *GatewayRoutes.State) a
     const req = ctx.bindJson(ReadReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     _ = conversation_mod.updateConversation(req.ownerUserID, req.conversationID, .{ .has_read_seq = req.hasReadSeq }) catch |err| {
         return sendFail(ctx, core.ErrorCode.mark_conversation_read, @errorName(err));
     };
@@ -221,6 +239,7 @@ pub fn handleMarkGroupMessageRead(ctx: *http.Context, _: *GatewayRoutes.State) a
     const req = ctx.bindJson(ReadReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     message_mod.trackGroupMessageRead(req.conversationID, req.clientMsgID, req.userID);
     return sendOk(ctx, null);
 }
@@ -288,6 +307,7 @@ pub fn handleModifyMessage(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
     const req = ctx.bindJson(ModifyReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     _ = message_mod.modifyMessage(req.conversationID, req.seq, req.userID, req.newContent) catch |err| {
         return sendFail(ctx, core.ErrorCode.modify_message, @errorName(err));
     };
@@ -324,6 +344,7 @@ pub fn handleRevokeMsg(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     const req = ctx.bindJson(RevokeReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     _ = message_mod.recallMessage(req.conversationID, req.seq, req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.revoke_msg, @errorName(err));
     };
@@ -373,6 +394,7 @@ pub fn handleSendBusinessNotification(ctx: *http.Context, _: *GatewayRoutes.Stat
 pub fn handleSendMessage(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const SendMsgReq = struct {
         sendID: []const u8,
+        clientMsgID: ?[]const u8 = null,
         recvID: ?[]const u8 = null,
         groupID: ?[]const u8 = null,
         senderPlatformID: i16 = 1,
@@ -397,6 +419,7 @@ pub fn handleSendMessage(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     const req = ctx.bindJson(SendMsgReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.sendID);
     core.metricMessageSent();
     const session_type = switch (req.sessionType) {
         1 => message_mod.SessionType.single,
@@ -426,6 +449,7 @@ pub fn handleSendMessage(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     };
     const msg = message_mod.sendMessage(.{
         .send_id = req.sendID,
+        .client_msg_id = req.clientMsgID,
         .recv_id = req.recvID orelse "",
         .group_id = req.groupID orelse "",
         .sender_platform_id = req.senderPlatformID,
@@ -467,6 +491,7 @@ pub fn handleSetConversationHasReadSeq(ctx: *http.Context, _: *GatewayRoutes.Sta
     const req = ctx.bindJson(SetReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.ownerUserID);
     _ = conversation_mod.updateConversation(req.ownerUserID, req.conversationID, .{ .has_read_seq = req.hasReadSeq }) catch |err| {
         return sendFail(ctx, core.ErrorCode.set_conversation_has_read_seq, @errorName(err));
     };
@@ -480,6 +505,7 @@ pub fn handleUserClearAllMsg(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     const req = ctx.bindJson(ClearReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    try helpers.ensureRequestUser(ctx, req.userID);
     message_mod.clearAllMessages(req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.user_clear_all_msg, @errorName(err));
     };

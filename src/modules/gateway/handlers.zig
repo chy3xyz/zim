@@ -38,7 +38,7 @@ pub const GatewayRoutes = struct {
 
     const auth_routes = [_]http.RouteSpec(State){
         // Auth
-        .{ .method = .POST, .path = "/auth/get_user_token", .handler = auth_h.handleGetUserToken, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "/auth/get_user_token", .handler = auth_h.handleGetUserToken, .meta = .{} },
         .{ .method = .POST, .path = "/auth/get_admin_token", .handler = auth_h.handleGetAdminToken, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "/auth/parse_token", .handler = auth_h.handleParseToken, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "/auth/force_logout", .handler = auth_h.handleForceLogout, .meta = .{} },
@@ -50,7 +50,7 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/account/register", .handler = account_h.handleAccountRegister, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "/account/code/send", .handler = account_h.handleSendVerificationCode, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "/account/code/verify", .handler = account_h.handleVerifyCode, .meta = .{ .auth = .public } },
-        .{ .method = .POST, .path = "/account/password/reset", .handler = account_h.handleResetPassword, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "/account/password/reset", .handler = account_h.handleResetPassword, .meta = .{} },
         .{ .method = .POST, .path = "/account/password/change", .handler = account_h.handleChangePassword, .meta = .{} },
         .{ .method = .POST, .path = "/account/info", .handler = account_h.handleAccountInfo, .meta = .{} },
     };
@@ -58,11 +58,13 @@ pub const GatewayRoutes = struct {
     const health_routes = [_]http.RouteSpec(State){
         // Health
         .{ .method = .GET, .path = "/health", .handler = health_h.handleHealth, .meta = .{ .auth = .public } },
+        .{ .method = .GET, .path = "/live", .handler = health_h.handleLive, .meta = .{ .auth = .public } },
+        .{ .method = .GET, .path = "/ready", .handler = health_h.handleReady, .meta = .{ .auth = .public } },
     };
 
     const user_routes = [_]http.RouteSpec(State){
         // User
-        .{ .method = .POST, .path = "/user/user_register", .handler = user_h.handleUserRegister, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "/user/user_register", .handler = user_h.handleUserRegister, .meta = .{} },
         .{ .method = .POST, .path = "/user/unregister_user", .handler = user_h.handleUnregisterUser, .meta = .{} },
         .{ .method = .POST, .path = "/user/update_user_info", .handler = user_h.handleUpdateUserInfo, .meta = .{} },
         .{ .method = .POST, .path = "/user/update_user_info_ex", .handler = user_h.handleUpdateUserInfoEx, .meta = .{} },

@@ -5,7 +5,6 @@
 part of 'chat_logic.dart';
 
 mixin ChatSendLogic on ChatLogicBase {
-
   void sendTextMsg() async {
     var content = IMUtils.safeTrim(inputCtrl.text);
     if (content.isEmpty) return;
@@ -65,7 +64,8 @@ mixin ChatSendLogic on ChatLogicBase {
         Logger.print('Compressed file does not exist, using original file');
         // 如果压缩文件不存在，尝试使用原始文件
         if (await originalFile.exists()) {
-          final message = await OpenIM.iMManager.messageManager.createImageMessageFromFullPath(
+          final message = await OpenIM.iMManager.messageManager
+              .createImageMessageFromFullPath(
             imagePath: originalFile.path,
           );
 
@@ -79,7 +79,8 @@ mixin ChatSendLogic on ChatLogicBase {
           return;
         }
       } else {
-        var message = await OpenIM.iMManager.messageManager.createImageMessageFromFullPath(
+        var message = await OpenIM.iMManager.messageManager
+            .createImageMessageFromFullPath(
           imagePath: file.path,
         );
 
@@ -90,7 +91,7 @@ mixin ChatSendLogic on ChatLogicBase {
         }
       }
 
-      if (Platform.isIOS) {
+      if (PlatformCaps.isIOS) {
         originalFile.deleteSync();
       }
     } catch (e, stackTrace) {
@@ -101,7 +102,8 @@ mixin ChatSendLogic on ChatLogicBase {
   }
 
   void sendVoice(int duration, String path) async {
-    var message = await OpenIM.iMManager.messageManager.createSoundMessageFromFullPath(
+    var message =
+        await OpenIM.iMManager.messageManager.createSoundMessageFromFullPath(
       soundPath: path,
       duration: duration,
     );
@@ -116,7 +118,8 @@ mixin ChatSendLogic on ChatLogicBase {
       bool sendNow = true}) async {
     // 插件有bug，有些视频长度*1000
     var d = duration > 1000.0 ? duration / 1000.0 : duration;
-    var message = await OpenIM.iMManager.messageManager.createVideoMessageFromFullPath(
+    var message =
+        await OpenIM.iMManager.messageManager.createVideoMessageFromFullPath(
       videoPath: videoPath,
       videoType: mimeType,
       duration: d.toInt(),
@@ -131,7 +134,8 @@ mixin ChatSendLogic on ChatLogicBase {
   }
 
   void sendFile({required String filePath, required String fileName}) async {
-    var message = await OpenIM.iMManager.messageManager.createFileMessageFromFullPath(
+    var message =
+        await OpenIM.iMManager.messageManager.createFileMessageFromFullPath(
       filePath: filePath,
       fileName: fileName,
     );
@@ -200,8 +204,8 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void sendTypingMsg({bool focus = false}) async {
     if (isSingleChat) {
-      OpenIM.iMManager.conversationManager
-          .changeInputStates(conversationID: conversationInfo.conversationID, focus: focus);
+      OpenIM.iMManager.conversationManager.changeInputStates(
+          conversationID: conversationInfo.conversationID, focus: focus);
     }
   }
 
@@ -258,7 +262,8 @@ mixin ChatSendLogic on ChatLogicBase {
     bool useOuterValue = null != userId || null != groupId;
 
     if (directionalUsers.isNotEmpty) {
-      message.dstUserIDs = directionalUsers.value.map((e) => e.userID!).toList();
+      message.dstUserIDs =
+          directionalUsers.value.map((e) => e.userID!).toList();
     }
 
     final recvUserID = useOuterValue ? userId : userID;
@@ -275,7 +280,8 @@ mixin ChatSendLogic on ChatLogicBase {
             offlinePushInfo: Config.offlinePushInfo,
           )
           .then((value) => _sendSucceeded(message, value))
-          .catchError((error, _) => _senFailed(message, groupId, userId, error, _))
+          .catchError(
+              (error, _) => _senFailed(message, groupId, userId, error, _))
           .whenComplete(() => _completed());
     } else {
       return OpenIM.iMManager.messageManager
@@ -286,7 +292,8 @@ mixin ChatSendLogic on ChatLogicBase {
             offlinePushInfo: Config.offlinePushInfo,
           )
           .then((value) => _sendSucceeded(message, value))
-          .catchError((error, _) => _senFailed(message, groupId, userId, error, _))
+          .catchError(
+              (error, _) => _senFailed(message, groupId, userId, error, _))
           .whenComplete(() => _completed());
     }
   }
@@ -301,8 +308,10 @@ mixin ChatSendLogic on ChatLogicBase {
     ));
   }
 
-  void _senFailed(Message message, String? groupId, String? userId, error, stack) async {
-    Logger.print('message send failed userID: $userId groupId:$groupId, catch error :$error  $stack');
+  void _senFailed(
+      Message message, String? groupId, String? userId, error, stack) async {
+    Logger.print(
+        'message send failed userID: $userId groupId:$groupId, catch error :$error  $stack');
     message.status = MessageStatus.failed;
     sendStatusSub.addSafely(MsgStreamEv<bool>(
       id: message.clientMsgID!,
@@ -318,7 +327,8 @@ mixin ChatSendLogic on ChatLogicBase {
           customType = CustomMessageType.deletedByFriend;
         }
         if (null != customType) {
-          final hintMessage = (await OpenIM.iMManager.messageManager.createFailedHintMessage(type: customType))
+          final hintMessage = (await OpenIM.iMManager.messageManager
+              .createFailedHintMessage(type: customType))
             ..status = 2
             ..isRead = true;
           if (userId != null) {
@@ -335,10 +345,15 @@ mixin ChatSendLogic on ChatLogicBase {
           );
         }
       } else {
-        if ((code == SDKErrorCode.userIsNotInGroup || code == SDKErrorCode.groupDisbanded) && null == groupId) {
+        if ((code == SDKErrorCode.userIsNotInGroup ||
+                code == SDKErrorCode.groupDisbanded) &&
+            null == groupId) {
           final status = groupInfo?.status;
-          final hintMessage = (await OpenIM.iMManager.messageManager.createFailedHintMessage(
-              type: status == 2 ? CustomMessageType.groupDisbanded : CustomMessageType.removedFromGroup))
+          final hintMessage = (await OpenIM.iMManager.messageManager
+              .createFailedHintMessage(
+                  type: status == 2
+                      ? CustomMessageType.groupDisbanded
+                      : CustomMessageType.removedFromGroup))
             ..status = 2
             ..isRead = true;
           _addMessage(hintMessage);
@@ -408,7 +423,8 @@ mixin ChatSendLogic on ChatLogicBase {
     closeMultiSelMode();
   }
 
-  Future _deleteMessages({required List<String> clientMsgIDs, bool isSync = false}) async {
+  Future _deleteMessages(
+      {required List<String> clientMsgIDs, bool isSync = false}) async {
     for (final clientMsgID in clientMsgIDs) {
       Logger.print('Deleting message with clientMsgID: $clientMsgID');
 
@@ -417,10 +433,12 @@ mixin ChatSendLogic on ChatLogicBase {
             conversationID: conversationInfo.conversationID,
             clientMsgID: clientMsgID,
           )
-          .then((value) => privateMessageList.removeWhere((message) => clientMsgIDs.contains(message.clientMsgID)))
+          .then((value) => privateMessageList.removeWhere(
+              (message) => clientMsgIDs.contains(message.clientMsgID)))
           .then((value) {
         chatObserver.standby(isRemove: true);
-        messageList.removeWhere((message) => clientMsgIDs.contains(message.clientMsgID));
+        messageList.removeWhere(
+            (message) => clientMsgIDs.contains(message.clientMsgID));
         _formatQuoteRevokeMessage(messageList.value);
         messageCache.removeMessages(clientMsgIDs);
 
@@ -435,7 +453,9 @@ mixin ChatSendLogic on ChatLogicBase {
   void forward(Message? message) async {
     final result = await AppNavigator.startSelectContacts(
       action: SelAction.forward,
-      ex: null != message ? IMUtils.parseMsg(message) : sprintf(StrRes.mergeForwardHint, [multiSelList.length]),
+      ex: null != message
+          ? IMUtils.parseMsg(message)
+          : sprintf(StrRes.mergeForwardHint, [multiSelList.length]),
     );
     if (null != result) {
       final customEx = result['customEx'];
@@ -459,16 +479,16 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void _getInputState() async {
     if (conversationInfo.isSingleChat) {
-      final result =
-          await OpenIM.iMManager.conversationManager.getInputStates(conversationInfo.conversationID, userID!);
+      final result = await OpenIM.iMManager.conversationManager
+          .getInputStates(conversationInfo.conversationID, userID!);
       typing.value = result?.isNotEmpty == true;
     }
   }
 
   void _changeInputStatus(bool focus) async {
     if (conversationInfo.isSingleChat) {
-      await OpenIM.iMManager.conversationManager
-          .changeInputStates(conversationID: conversationInfo.conversationID, focus: focus);
+      await OpenIM.iMManager.conversationManager.changeInputStates(
+          conversationID: conversationInfo.conversationID, focus: focus);
     }
   }
 
@@ -516,7 +536,10 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void onTapLocation() async {
     var location = await Get.to(
-      ChatWebViewMap(host: Config.locationHost, webKey: Config.webKey, webServerKey: Config.webServerKey),
+      ChatWebViewMap(
+          host: Config.locationHost,
+          webKey: Config.webKey,
+          webServerKey: Config.webServerKey),
       transition: Transition.cupertino,
       popGesture: true,
     );
@@ -555,7 +578,8 @@ mixin ChatSendLogic on ChatLogicBase {
               }
               // 视频限制5分钟的时长
               if (entity.videoDuration > const Duration(seconds: 5 * 60)) {
-                IMViews.showToast(sprintf(StrRes.selectVideoLimit, [5]) + StrRes.minute);
+                IMViews.showToast(
+                    sprintf(StrRes.selectVideoLimit, [5]) + StrRes.minute);
                 return false;
               }
               return true;
@@ -586,8 +610,10 @@ mixin ChatSendLogic on ChatLogicBase {
     }
   }
 
-  Future _addAssetsToView(List<AssetEntity> assets, {bool sendNow = false}) async {
-    await Future.forEach(assets, (asset) => _handleAssets(asset, sendNow: sendNow));
+  Future _addAssetsToView(List<AssetEntity> assets,
+      {bool sendNow = false}) async {
+    await Future.forEach(
+        assets, (asset) => _handleAssets(asset, sendNow: sendNow));
   }
 
   void onTapFile() async {
@@ -609,7 +635,8 @@ mixin ChatSendLogic on ChatLogicBase {
             try {
               final videoPath = file.path!;
               final mediaInfo = await IMUtils.getMediaInfo(videoPath);
-              var thumbnailFile = await IMUtils.getVideoThumbnail(File(videoPath));
+              var thumbnailFile =
+                  await IMUtils.getVideoThumbnail(File(videoPath));
 
               sendVideo(
                 videoPath: videoPath,
@@ -645,10 +672,13 @@ mixin ChatSendLogic on ChatLogicBase {
 
   Future _handleAssets(AssetEntity? asset, {bool sendNow = true}) async {
     if (null != asset) {
-      Logger.print('--------assets type-----${asset.type} create time: ${asset.createDateTime}');
+      Logger.print(
+          '--------assets type-----${asset.type} create time: ${asset.createDateTime}');
       final originalFile = await asset.file;
       final originalPath = originalFile!.path;
-      var path = originalPath.toLowerCase().endsWith('.gif') ? originalPath : originalFile.path;
+      var path = originalPath.toLowerCase().endsWith('.gif')
+          ? originalPath
+          : originalFile.path;
       Logger.print('--------assets path-----$path');
       switch (asset.type) {
         case AssetType.image:
@@ -767,7 +797,11 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void onDeleteEmoji() {
     final input = inputCtrl.text;
-    final regexEmoji = emojiFaces.keys.toList().join('|').replaceAll('[', '\\[').replaceAll(']', '\\]');
+    final regexEmoji = emojiFaces.keys
+        .toList()
+        .join('|')
+        .replaceAll('[', '\\[')
+        .replaceAll(']', '\\]');
     final list = [regexAt, regexEmoji];
     final pattern = '(${list.toList().join('|')})';
     final atReg = RegExp(regexAt);

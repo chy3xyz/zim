@@ -16,7 +16,8 @@ class AppThemes {
           selectedItemColor: Color(0xFF0089FF),
           unselectedItemColor: Color(0xFF8E9AB0),
         ),
-        textSelectionTheme: const TextSelectionThemeData().copyWith(cursorColor: Colors.blue),
+        textSelectionTheme:
+            const TextSelectionThemeData().copyWith(cursorColor: Colors.blue),
         checkboxTheme: const CheckboxThemeData().copyWith(
           checkColor: WidgetStateProperty.all(Colors.white),
           fillColor: WidgetStateProperty.resolveWith((states) {
@@ -52,22 +53,31 @@ class AppThemes {
             foregroundColor: const WidgetStatePropertyAll(Colors.black),
           ),
         ),
-        progressIndicatorTheme: const ProgressIndicatorThemeData()
-            .copyWith(color: Colors.white, linearTrackColor: Colors.grey[300], circularTrackColor: Colors.grey[300]),
+        progressIndicatorTheme: const ProgressIndicatorThemeData().copyWith(
+            color: Colors.white,
+            linearTrackColor: Colors.grey[300],
+            circularTrackColor: Colors.grey[300]),
         cupertinoOverrideTheme: CupertinoThemeData(
           brightness: Brightness.light,
           primaryColor: CupertinoColors.systemBlue,
           barBackgroundColor: Colors.white,
           applyThemeToAll: true,
           textTheme: const CupertinoTextThemeData().copyWith(
-            navActionTextStyle: TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
-            actionTextStyle: TextStyle(color: CupertinoColors.systemBlue, fontSize: 17.sp),
+            navActionTextStyle:
+                TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
+            actionTextStyle:
+                TextStyle(color: CupertinoColors.systemBlue, fontSize: 17.sp),
             textStyle: TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
-            navLargeTitleTextStyle: TextStyle(color: CupertinoColors.label, fontSize: 20.sp),
-            navTitleTextStyle: TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
-            pickerTextStyle: TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
-            tabLabelTextStyle: TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
-            dateTimePickerTextStyle: TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
+            navLargeTitleTextStyle:
+                TextStyle(color: CupertinoColors.label, fontSize: 20.sp),
+            navTitleTextStyle:
+                TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
+            pickerTextStyle:
+                TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
+            tabLabelTextStyle:
+                TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
+            dateTimePickerTextStyle:
+                TextStyle(color: CupertinoColors.label, fontSize: 17.sp),
           ),
         ),
       );
@@ -82,7 +92,8 @@ class AppThemes {
           selectedItemColor: Color(0xFF0089FF),
           unselectedItemColor: Color(0xFFB0B0B0),
         ),
-        textSelectionTheme: const TextSelectionThemeData().copyWith(cursorColor: Colors.blue),
+        textSelectionTheme:
+            const TextSelectionThemeData().copyWith(cursorColor: Colors.blue),
         checkboxTheme: const CheckboxThemeData().copyWith(
           checkColor: WidgetStateProperty.all(Colors.white),
           fillColor: WidgetStateProperty.resolveWith((states) {
@@ -119,22 +130,31 @@ class AppThemes {
             foregroundColor: const WidgetStatePropertyAll(Colors.white),
           ),
         ),
-        progressIndicatorTheme: const ProgressIndicatorThemeData()
-            .copyWith(color: Colors.white, linearTrackColor: Colors.grey[800], circularTrackColor: Colors.grey[800]),
+        progressIndicatorTheme: const ProgressIndicatorThemeData().copyWith(
+            color: Colors.white,
+            linearTrackColor: Colors.grey[800],
+            circularTrackColor: Colors.grey[800]),
         cupertinoOverrideTheme: CupertinoThemeData(
           brightness: Brightness.dark,
           primaryColor: CupertinoColors.systemBlue,
           barBackgroundColor: const Color(0xFF1E1E1E),
           applyThemeToAll: true,
           textTheme: const CupertinoTextThemeData().copyWith(
-            navActionTextStyle: TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
-            actionTextStyle: TextStyle(color: CupertinoColors.systemBlue, fontSize: 17.sp),
+            navActionTextStyle:
+                TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
+            actionTextStyle:
+                TextStyle(color: CupertinoColors.systemBlue, fontSize: 17.sp),
             textStyle: TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
-            navLargeTitleTextStyle: TextStyle(color: CupertinoColors.white, fontSize: 20.sp),
-            navTitleTextStyle: TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
-            pickerTextStyle: TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
-            tabLabelTextStyle: TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
-            dateTimePickerTextStyle: TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
+            navLargeTitleTextStyle:
+                TextStyle(color: CupertinoColors.white, fontSize: 20.sp),
+            navTitleTextStyle:
+                TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
+            pickerTextStyle:
+                TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
+            tabLabelTextStyle:
+                TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
+            dateTimePickerTextStyle:
+                TextStyle(color: CupertinoColors.white, fontSize: 17.sp),
           ),
         ),
       );

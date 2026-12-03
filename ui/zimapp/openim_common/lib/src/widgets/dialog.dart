@@ -76,11 +76,13 @@ class _CustomDialogState extends State<CustomDialog> {
                 if (widget.title != null)
                   Container(
                     width: double.infinity,
-                    padding: EdgeInsets.fromLTRB(24.w, 24.h, 24.w, widget.content != null ? 16.h : 24.h),
+                    padding: EdgeInsets.fromLTRB(
+                        24.w, 24.h, 24.w, widget.content != null ? 16.h : 24.h),
                     alignment: widget.alignment ?? Alignment.center,
                     child: Text(
                       widget.title!,
-                      textAlign: _getTextAlign(widget.alignment ?? Alignment.center),
+                      textAlign:
+                          _getTextAlign(widget.alignment ?? Alignment.center),
                       style: Styles.ts_0C1C33_17sp.copyWith(
                         fontWeight: FontWeight.w500,
                       ),
@@ -92,11 +94,15 @@ class _CustomDialogState extends State<CustomDialog> {
                   Container(
                     width: double.infinity,
                     padding: EdgeInsets.fromLTRB(
-                        24.w, widget.title != null ? 0 : 24.h, 24.w, widget.showCheckbox ? 16.h : 24.h),
+                        24.w,
+                        widget.title != null ? 0 : 24.h,
+                        24.w,
+                        widget.showCheckbox ? 16.h : 24.h),
                     alignment: widget.alignment ?? Alignment.center,
                     child: Text(
                       widget.content!,
-                      textAlign: _getTextAlign(widget.alignment ?? Alignment.center),
+                      textAlign:
+                          _getTextAlign(widget.alignment ?? Alignment.center),
                       style: Styles.ts_0C1C33_17sp.copyWith(
                         color: const Color(0xFF666666),
                       ),
@@ -110,8 +116,11 @@ class _CustomDialogState extends State<CustomDialog> {
                     padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 20.h),
                     alignment: widget.alignment ?? Alignment.centerLeft,
                     child: Row(
-                      mainAxisSize: widget.alignment == Alignment.center ? MainAxisSize.min : MainAxisSize.max,
-                      mainAxisAlignment: _getMainAxisAlignment(widget.alignment ?? Alignment.centerLeft),
+                      mainAxisSize: widget.alignment == Alignment.center
+                          ? MainAxisSize.min
+                          : MainAxisSize.max,
+                      mainAxisAlignment: _getMainAxisAlignment(
+                          widget.alignment ?? Alignment.centerLeft),
                       children: [
                         Checkbox(
                           value: _isChecked,
@@ -123,7 +132,8 @@ class _CustomDialogState extends State<CustomDialog> {
                           },
                           activeColor: Styles.c_0089FF,
                           checkColor: Colors.white,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
                           visualDensity: VisualDensity.compact,
                         ),
                         8.horizontalSpace,
@@ -186,7 +196,9 @@ class _CustomDialogState extends State<CustomDialog> {
 
   /// 根据Alignment获取对应的TextAlign
   TextAlign _getTextAlign(Alignment alignment) {
-    if (alignment == Alignment.centerLeft || alignment == Alignment.topLeft || alignment == Alignment.bottomLeft) {
+    if (alignment == Alignment.centerLeft ||
+        alignment == Alignment.topLeft ||
+        alignment == Alignment.bottomLeft) {
       return TextAlign.left;
     } else if (alignment == Alignment.centerRight ||
         alignment == Alignment.topRight ||
@@ -199,7 +211,9 @@ class _CustomDialogState extends State<CustomDialog> {
 
   /// 根据Alignment获取对应的MainAxisAlignment
   MainAxisAlignment _getMainAxisAlignment(Alignment alignment) {
-    if (alignment == Alignment.centerLeft || alignment == Alignment.topLeft || alignment == Alignment.bottomLeft) {
+    if (alignment == Alignment.centerLeft ||
+        alignment == Alignment.topLeft ||
+        alignment == Alignment.bottomLeft) {
       return MainAxisAlignment.start;
     } else if (alignment == Alignment.centerRight ||
         alignment == Alignment.topRight ||
@@ -263,7 +277,8 @@ class ForwardHintDialog extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                (list.length == 1 ? StrRes.sentTo : StrRes.sentSeparatelyTo).toText
+                (list.length == 1 ? StrRes.sentTo : StrRes.sentSeparatelyTo)
+                    .toText
                   ..style = Styles.ts_0C1C33_17sp_medium,
                 5.verticalSpace,
                 list.length == 1
@@ -285,7 +300,8 @@ class ForwardHintDialog extends StatelessWidget {
                     : ConstrainedBox(
                         constraints: BoxConstraints(maxHeight: 120.h),
                         child: GridView.builder(
-                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 5,
                             crossAxisSpacing: 10.w,
                             mainAxisSpacing: 0,
