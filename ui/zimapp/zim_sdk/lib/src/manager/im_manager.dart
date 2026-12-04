@@ -6,9 +6,11 @@ import 'package:zim_sdk/src/client/method_channel.dart';
 import 'package:zim_sdk/src/enum/login_status.dart';
 import 'package:zim_sdk/src/listener/connect_listener.dart';
 import 'package:zim_sdk/src/listener/listener_for_service.dart';
+import 'package:zim_sdk/src/listener/rtc_signal_listener.dart';
 import 'package:zim_sdk/src/listener/upload_file_listener.dart';
 import 'package:zim_sdk/src/logger.dart';
 import 'package:zim_sdk/src/models/init_config.dart';
+import 'package:zim_sdk/src/models/rtc_signal.dart';
 import 'package:zim_sdk/src/models/user_info.dart';
 import 'package:zim_sdk/src/utils.dart';
 
@@ -293,6 +295,25 @@ class IMManager {
       throw UnsupportedError("only supprot android platform");
     }
   }
+
+  /// Registers the global RTC signal listener (1004 `SignalResp`, legacy
+  /// `rtc_*` frames and `rtc_*` 2001 business notifications).
+  ///
+  /// Can be called before [initSDK]; the listener survives reconnects.
+  Future setRtcSignalListener(OnRtcSignalListener listener) {
+    return _channel.invokeMethod(
+      'setRtcSignalListener',
+      _buildParam({'listener': listener}),
+    );
+  }
+
+  /// Removes the RTC signal listener. Does nothing when none is registered.
+  Future removeRtcSignalListener() {
+    return _channel.invokeMethod('removeRtcSignalListener', _buildParam({}));
+  }
+
+  /// Broadcast stream alternative to [setRtcSignalListener].
+  Stream<RtcSignal> get rtcSignalStream => _channel.rtcSignalStream;
 
   ZimSdkMethodChannel get channel => _channel;
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../enum/message_status.dart';
 import '../models/message.dart';
+import '../models/rtc_signal.dart';
 
 /// Decodes the base64 protobuf payload carried by a 2001 PushMsg envelope.
 ///
@@ -83,6 +84,64 @@ class PushCodec {
       }
     }
     return PushPayload(messages: messages, notifications: notifications);
+  }
+
+  /// Decodes the base64 protobuf `SignalResp` carried by a 1004 frame.
+  ///
+  /// Shape (mirrors `src/proto/sdkws.zig`):
+  ///   SignalResp { string room_id = 1; int32 signal_type = 2;
+  ///                string user_id = 3; bytes data = 4; }
+  static RtcSignal? decodeRtcSignal(String base64Data) {
+    if (base64Data.isEmpty) return null;
+    try {
+      final reader = _PbReader(base64Decode(base64Data));
+      var roomID = '';
+      var signalType = 0;
+      var fromUserID = '';
+      var data = '';
+      while (!reader.eof) {
+        final tag = reader.readTag();
+        switch (tag.field) {
+          case 1:
+            roomID = reader.readString();
+          case 2:
+            signalType = reader.readVarint();
+          case 3:
+            fromUserID = reader.readString();
+          case 4:
+            data = reader.readString();
+          default:
+            reader.skip(tag.wire);
+        }
+      }
+      if (roomID.isEmpty) return null;
+      return RtcSignal(
+        roomID: roomID,
+        signalType: signalType,
+        fromUserID: fromUserID,
+        data: data,
+        event: _eventForSignalType(signalType),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _eventForSignalType(int signalType) {
+    switch (signalType) {
+      case RtcSignalType.invite:
+        return 'rtc_invite';
+      case RtcSignalType.accept:
+        return 'rtc_accept';
+      case RtcSignalType.reject:
+        return 'rtc_reject';
+      case RtcSignalType.hangUp:
+        return 'rtc_hangup';
+      case RtcSignalType.cancel:
+        return 'rtc_cancel';
+      default:
+        return null;
+    }
   }
 
   static List<Message> _decodeEntry(Uint8List bytes) {

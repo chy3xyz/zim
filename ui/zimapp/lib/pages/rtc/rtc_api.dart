@@ -113,14 +113,27 @@ abstract class RtcApiClient {
     required String userID,
   });
 
+  Future<void> rejectMeeting({
+    required String roomID,
+    required String userID,
+  });
+
+  /// Caller-side cancel while the call is still ringing. Fans out a 1004
+  /// `signalType=5` to participants/invitees and closes the room; prefer this
+  /// over [leaveMeeting] when nobody has answered yet.
+  Future<void> cancelMeeting({required String roomID});
+
   Future<void> closeMeeting({
     required String roomID,
     required String userID,
   });
 
+  /// Rings [userIDs]. [video] must reflect the call kind so the callee's
+  /// overlay renders voice or video UI (`false` = voice).
   Future<void> inviteToMeeting({
     required String roomID,
     required List<String> userIDs,
+    required bool video,
   });
 
   Future<void> kickFromMeeting({
@@ -242,6 +255,19 @@ class HttpRtcApiClient implements RtcApiClient {
   }
 
   @override
+  Future<void> rejectMeeting({
+    required String roomID,
+    required String userID,
+  }) async {
+    await Apis.rtcRejectMeeting(roomID: roomID, userID: userID);
+  }
+
+  @override
+  Future<void> cancelMeeting({required String roomID}) async {
+    await Apis.rtcCancelMeeting(roomID: roomID);
+  }
+
+  @override
   Future<void> closeMeeting({
     required String roomID,
     required String userID,
@@ -253,9 +279,14 @@ class HttpRtcApiClient implements RtcApiClient {
   Future<void> inviteToMeeting({
     required String roomID,
     required List<String> userIDs,
+    required bool video,
   }) async {
     if (userIDs.isEmpty) return;
-    await Apis.rtcInviteToMeeting(roomID: roomID, userIDs: userIDs);
+    await Apis.rtcInviteToMeeting(
+      roomID: roomID,
+      userIDs: userIDs,
+      video: video,
+    );
   }
 
   @override

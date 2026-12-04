@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:zim_sdk/zim_sdk.dart' show OfflinePushInfo, OpenIM;
+import 'package:zim_sdk/zim_sdk.dart' show OfflinePushInfo, OpenIM, RtcSignal;
 
 import 'rtc_api.dart';
 import 'rtc_call_args.dart';
@@ -94,9 +94,14 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   /// platform channel has no handler under flutter_tester).
   final bool manageAudioSession;
 
+  /// Call-control signal feed (1004 / legacy `rtc_*`). Defaults to the SDK
+  /// broadcast stream; tests inject their own controller.
+  final Stream<RtcSignal>? signalStream;
+
   /// Send a clickable meeting card into the originating chat after creating
-  /// the room. This is what makes an invite actionable for the recipient
-  /// until WS 1004 ringing is surfaced by the SDK.
+  /// the room. The `/rtc-meeting/invite` call in [_inviteSilently] is the
+  /// real-time ring (the SDK surfaces the `rtc_invite` frame / 1004 signal);
+  /// the card remains the fallback entry point when the app is not running.
   final bool sendMeetingCard;
 
   RtcCallLogic({
@@ -107,6 +112,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     RtcPermissionRequester? permissionRequester,
     this.manageAudioSession = true,
     this.sendMeetingCard = true,
+    this.signalStream,
   })  : _api = api ?? const HttpRtcApiClient(),
         _media = media ?? RtcMediaServiceFactory.create(),
         _profileResolver = profileResolver,
@@ -131,12 +137,20 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   final localScreenTrack = Rxn<RtcTrackRef>();
   final remoteScreenTrack = Rxn<RtcTrackRef>();
 
+  /// Set when the call page must close itself because the peer rejected or
+  /// cancelled the call (1004 signalType 3 / 5).
+  final dismissRequested = false.obs;
+
+  /// Human-readable reason for [dismissRequested] (toast text).
+  final peerEndReason = ''.obs;
+
   final _profiles = <String, String>{};
   final _profileAttempts = <String>{};
   final _serverMuted = <String>{};
   final _kicked = <String>{};
 
   Timer? _timer;
+  StreamSubscription<RtcSignal>? _signalSub;
   bool _started = false;
   bool _leaving = false;
   bool _reconnecting = false;
@@ -146,9 +160,26 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   bool _cameraPausedByLifecycle = false;
   bool _syncing = false;
 
+  /// True once a remote participant has been observed (media plane) or the
+  /// call otherwise reached the peer. Cleared for every new outgoing call.
+  bool _answered = false;
+
   bool get isBusy =>
       status.value == RtcCallStatus.preparing ||
       status.value == RtcCallStatus.connecting;
+
+  /// Outgoing call is still ringing: the room was created by us and no remote
+  /// participant has appeared yet. Leaving in this state calls
+  /// `/rtc-meeting/cancel` so invitees stop ringing and the room is closed.
+  bool get isRinging => !args.isJoin && !_answered;
+
+  /// Media kind announced by `/rtc-meeting/invite`: 1:1 calls follow
+  /// [RtcCallArgs.video], group meetings are always video.
+  bool get inviteVideo {
+    final groupID = args.groupID;
+    if (groupID != null && groupID.isNotEmpty) return true;
+    return args.video;
+  }
 
   bool get hasMediaPlane => status.value == RtcCallStatus.connected;
 
@@ -230,6 +261,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   Future<void> start() async {
     if (_started || _shutdown) return;
     _started = true;
+    _attachSignalListener();
     _attachMediaListeners();
     await _activateAudioSession();
 
@@ -267,6 +299,20 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
       _syncMedia();
       _rebuildParticipants();
 
+      // The user cancelled while create/join was in flight. In create mode
+      // the room now exists even though `leave()` ran with an empty roomID;
+      // cancel it so the ringing room is not orphaned.
+      if (_leaving) {
+        if (!args.isJoin) {
+          try {
+            await _api.cancelMeeting(roomID: room);
+          } catch (e) {
+            Logger.print('RTC cancel after early leave failed: $e');
+          }
+        }
+        return;
+      }
+
       if (!args.isJoin && sendMeetingCard) {
         unawaited(_sendMeetingCard(room));
       }
@@ -281,6 +327,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   }
 
   Future<void> _joinAndConnect() async {
+    if (_leaving) return;
     status.value = RtcCallStatus.connecting;
     connectingMessage.value = '正在加入会议…';
 
@@ -490,7 +537,11 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
         .toList(growable: false);
     if (targets.isEmpty || roomID.value.isEmpty) return;
     try {
-      await _api.inviteToMeeting(roomID: roomID.value, userIDs: targets);
+      await _api.inviteToMeeting(
+        roomID: roomID.value,
+        userIDs: targets,
+        video: inviteVideo,
+      );
       _toast('已发送会议邀请');
     } catch (e) {
       _toast(_messageOf(e));
@@ -547,6 +598,11 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
 
   /// Leaves the meeting. Hosts can pass [endMeeting] to close the room for
   /// everyone (the backend validates ownership).
+  ///
+  /// For an outgoing call that is still ringing (no remote participant has
+  /// answered), leave means cancel: `/rtc-meeting/cancel` rings out every
+  /// invitee and closes the room instead of leaving an orphan that keeps
+  /// ringing on callee devices.
   Future<void> leave({bool endMeeting = false}) async {
     if (_leaving) return;
     _leaving = true;
@@ -555,6 +611,8 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
       try {
         if (endMeeting) {
           await _api.closeMeeting(roomID: roomID.value, userID: myUserID);
+        } else if (isRinging) {
+          await _api.cancelMeeting(roomID: roomID.value);
         } else {
           await _api.leaveMeeting(roomID: roomID.value, userID: myUserID);
         }
@@ -621,12 +679,92 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
       _observerAdded = false;
     }
     _detachMediaListeners();
+    _detachSignalListener();
     try {
       await _media.dispose();
     } catch (e) {
       Logger.print('RTC media dispose failed: $e');
     }
     await _deactivateAudioSession();
+  }
+
+  void _attachSignalListener() {
+    if (_signalSub != null || _shutdown) return;
+    Stream<RtcSignal>? stream = signalStream;
+    if (stream == null) {
+      try {
+        stream = OpenIM.iMManager.rtcSignalStream;
+      } catch (e) {
+        Logger.print('RTC signal stream unavailable: $e');
+        return;
+      }
+    }
+    try {
+      _signalSub = stream.listen(
+        _onRtcSignal,
+        onError: (Object e) => Logger.print('RTC signal stream error: $e'),
+      );
+    } catch (e) {
+      Logger.print('RTC signal subscribe failed: $e');
+    }
+  }
+
+  void _detachSignalListener() {
+    final sub = _signalSub;
+    _signalSub = null;
+    if (sub != null) unawaited(sub.cancel());
+  }
+
+  /// Call-control surface for the outgoing page: a reject (3) or cancel (5)
+  /// for our room ends the call locally and asks the page to dismiss.
+  void _onRtcSignal(RtcSignal signal) {
+    if (_shutdown || _leaving || status.value == RtcCallStatus.ended) return;
+    final room = roomID.value;
+    if (room.isEmpty || signal.roomID != room) return;
+    final self = myUserID;
+    if (self.isNotEmpty && signal.fromUserID == self) return;
+    if (signal.isReject) {
+      // A group invitee declining must not tear down a call that somebody
+      // else already answered; it only stops a still-ringing outgoing call.
+      if (!isRinging) return;
+      _endFromPeer('对方已拒绝');
+      // The backend reject handler only notifies the host; close the room
+      // here so it does not linger (and other invitees stop ringing).
+      _cancelRingingRoom();
+    } else if (signal.isCancel) {
+      _endFromPeer('对方已取消');
+    }
+  }
+
+  void _cancelRingingRoom() {
+    final room = roomID.value;
+    if (room.isEmpty) return;
+    unawaited(() async {
+      try {
+        await _api.cancelMeeting(roomID: room);
+      } catch (e) {
+        Logger.print('RTC cancel after reject failed: $e');
+      }
+    }());
+  }
+
+  void _endFromPeer(String message) {
+    if (_shutdown || _leaving || status.value == RtcCallStatus.ended) return;
+    _leaving = true;
+    _stopTimer();
+    peerEndReason.value = message;
+    status.value = RtcCallStatus.ended;
+    participants.clear();
+    dismissRequested.value = true;
+    _toast(message);
+    unawaited(() async {
+      try {
+        await _media.disconnect();
+      } catch (e) {
+        Logger.print('RTC peer-ended media disconnect failed: $e');
+      }
+      await _deactivateAudioSession();
+    }());
   }
 
   void _attachMediaListeners() {
@@ -668,6 +806,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     try {
       final localMedia = _media.localParticipant.value;
       final remoteMedia = _media.participants.value;
+      if (remoteMedia.isNotEmpty) _answered = true;
       final list = <RtcCallParticipant>[
         RtcCallParticipant(
           userID: myUserID,
@@ -776,6 +915,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
       await _api.inviteToMeeting(
         roomID: roomID.value,
         userIDs: userIDs,
+        video: inviteVideo,
       );
     } catch (e) {
       Logger.print('RTC auto-invite failed: $e');
@@ -783,8 +923,9 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   }
 
   /// Posts a clickable meeting card to the originating 1:1 chat or group.
-  /// The card is the actionable invite path for recipients while the Dart WS
-  /// client does not surface 1004 ring signals.
+  /// The card is the fallback entry point when the recipient's app is not
+  /// running; live invites are delivered by [_inviteSilently] through
+  /// `/rtc-meeting/invite` and surfaced by the SDK RTC signal listener.
   Future<void> _sendMeetingCard(String room) async {
     final groupID = args.groupID;
     final hasGroup = groupID != null && groupID.isNotEmpty;

@@ -14,8 +14,10 @@ class RtcCallArgs {
   /// Start with the local camera on (video call / video meeting).
   final bool video;
 
-  /// Users invited right after the meeting is created. The backend pushes a
-  /// WS `rtc_invite` event through `/rtc-meeting/invite`.
+  /// Users invited right after the meeting is created. The backend
+  /// `/rtc-meeting/invite` endpoint pushes an `rtc_invite` WS frame (and a
+  /// 1004 signal for room participants) that the SDK surfaces to the
+  /// incoming-call overlay.
   final List<String> inviteeIDs;
 
   /// Group this meeting belongs to (used for display / future group binding).

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:openim/pages/rtc/rtc_api.dart';
 import 'package:openim/pages/rtc/rtc_call_args.dart';
 import 'package:openim/pages/rtc/rtc_call_logic.dart';
 import 'package:openim/pages/rtc/rtc_media_service.dart';
+import 'package:zim_sdk/zim_sdk.dart' show RtcSignal;
 
 class FakeTrackRef extends RtcTrackRef {
   const FakeTrackRef(this.name);
@@ -30,9 +33,14 @@ class FakeRtcApiClient implements RtcApiClient {
   int createCalls = 0;
   int joinCalls = 0;
   int leaveCalls = 0;
+  int rejectCalls = 0;
+  int cancelCalls = 0;
   int closeCalls = 0;
   int listCalls = 0;
+  int infoCalls = 0;
   final inviteCalls = <List<String>>[];
+  final inviteVideoCalls = <bool>[];
+  final cancelRoomIDs = <String>[];
   final kickCalls = <String>[];
   final muteCalls = <String>[];
   final unmuteCalls = <String>[];
@@ -45,6 +53,10 @@ class FakeRtcApiClient implements RtcApiClient {
   String? lastCreateName;
   String? lastCreateHost;
 
+  /// When set, [createMeeting] waits for this before returning. Used to
+  /// exercise cancelling while room creation is still in flight.
+  Completer<void>? createGate;
+
   @override
   Future<RtcMeeting> createMeeting({
     required String meetingName,
@@ -54,6 +66,8 @@ class FakeRtcApiClient implements RtcApiClient {
     createCalls++;
     lastCreateName = meetingName;
     lastCreateHost = hostUserID;
+    final gate = createGate;
+    if (gate != null) await gate.future;
     if (createError != null) throw createError!;
     return RtcMeeting(
       roomID: roomID ?? createdRoomID,
@@ -74,6 +88,7 @@ class FakeRtcApiClient implements RtcApiClient {
 
   @override
   Future<RtcMeeting?> meetingInfo(String roomID) async {
+    infoCalls++;
     if (infoError != null) throw infoError!;
     return meetingInfoResult;
   }
@@ -93,6 +108,20 @@ class FakeRtcApiClient implements RtcApiClient {
   }
 
   @override
+  Future<void> rejectMeeting({
+    required String roomID,
+    required String userID,
+  }) async {
+    rejectCalls++;
+  }
+
+  @override
+  Future<void> cancelMeeting({required String roomID}) async {
+    cancelCalls++;
+    cancelRoomIDs.add(roomID);
+  }
+
+  @override
   Future<void> closeMeeting({
     required String roomID,
     required String userID,
@@ -104,8 +133,10 @@ class FakeRtcApiClient implements RtcApiClient {
   Future<void> inviteToMeeting({
     required String roomID,
     required List<String> userIDs,
+    required bool video,
   }) async {
     inviteCalls.add(userIDs);
+    inviteVideoCalls.add(video);
   }
 
   @override
@@ -298,6 +329,7 @@ RtcCallLogic buildTestLogic({
   FakeRtcApiClient? api,
   FakeRtcMediaService? media,
   RtcProfileResolver? profileResolver,
+  Stream<RtcSignal>? signalStream,
 }) {
   final apiClient = api ?? FakeRtcApiClient();
   final mediaService = media ?? FakeRtcMediaService();
@@ -317,6 +349,7 @@ RtcCallLogic buildTestLogic({
         (microphone: true, camera: true),
     manageAudioSession: false,
     sendMeetingCard: false,
+    signalStream: signalStream,
   );
 }
 

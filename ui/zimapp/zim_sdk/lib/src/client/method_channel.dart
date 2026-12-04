@@ -14,10 +14,12 @@ import '../listener/connect_listener.dart';
 import '../listener/conversation_listener.dart';
 import '../listener/friendship_listener.dart';
 import '../listener/group_listener.dart';
+import '../listener/rtc_signal_listener.dart';
 import '../listener/upload_file_listener.dart';
 import '../models/conversation_info.dart';
 import '../models/group_info.dart';
 import '../models/message.dart';
+import '../models/rtc_signal.dart';
 import '../models/user_info.dart';
 import 'http_client.dart';
 import 'media_message_uploader.dart';
@@ -67,6 +69,8 @@ class ZimSdkMethodChannel {
 
   StreamSubscription? _wsSub;
   OnConnectListener? _connectListener;
+  OnRtcSignalListener? _rtcSignalListener;
+  final _rtcSignalController = StreamController<RtcSignal>.broadcast();
   OnAdvancedMsgListener? _advancedMsgListener;
   OnConversationListener? _conversationListener;
   OnFriendshipListener? _friendshipListener;
@@ -210,6 +214,14 @@ class ZimSdkMethodChannel {
 
       case 'setUploadFileListener':
         _uploadFileListener = args['listener'] as OnUploadFileListener?;
+        return null;
+
+      case 'setRtcSignalListener':
+        _rtcSignalListener = args['listener'] as OnRtcSignalListener?;
+        return null;
+
+      case 'removeRtcSignalListener':
+        _rtcSignalListener = null;
         return null;
 
       case 'cancelUpload':
@@ -1621,7 +1633,21 @@ class ZimSdkMethodChannel {
   /// without a live socket.
   Future<void> handlePush(Map<String, dynamic> data) => _handleWsPush(data);
 
+  /// Broadcast stream of every RTC signal (1004 / legacy `rtc_*` / 2001
+  /// business notification) after it has been decoded.
+  Stream<RtcSignal> get rtcSignalStream => _rtcSignalController.stream;
+
   Future<void> _handleWsPush(Map<String, dynamic> data) async {
+    // `/rtc-meeting/invite` and the other RTC endpoints push bare JSON frames
+    // (`{"event":"rtc_invite","roomID":"..."}`) without a reqIdentifier
+    // wrapper. Surface them before the normal envelope switch.
+    final event = data['event'];
+    if (event is String && event.startsWith('rtc_')) {
+      final signal = _rtcSignalFromEvent(data, event);
+      if (signal != null) _dispatchRtcSignal(signal);
+      return;
+    }
+
     final reqId = data['reqIdentifier'] as int? ?? 0;
     switch (reqId) {
       case 0:
@@ -1632,6 +1658,11 @@ class ZimSdkMethodChannel {
             payload['userID'] is String) {
           _connectListener?.connectSuccess();
         }
+      case 1004:
+        final raw = data['data'];
+        if (raw is! String || raw.isEmpty) return;
+        final signal = PushCodec.decodeRtcSignal(raw);
+        if (signal != null) _dispatchRtcSignal(signal);
       case 2001:
         final raw = data['data'];
         if (raw is! String || raw.isEmpty) return;
@@ -1669,6 +1700,85 @@ class ZimSdkMethodChannel {
     }
   }
 
+  /// Builds a signal from a bare JSON frame pushed by the RTC HTTP handlers
+  /// (`{"event":"rtc_invite","roomID":"..."}` / `rtc_signal` / `rtc_reject`).
+  RtcSignal? _rtcSignalFromEvent(Map<String, dynamic> data, String event) {
+    final roomID = '${data['roomID'] ?? data['roomId'] ?? ''}';
+    if (roomID.isEmpty) return null;
+    final fromUserID =
+        '${data['fromUserID'] ?? data['userID'] ?? data['sendID'] ?? ''}';
+    var signalType = RtcSignalType.fromEvent(event) ?? RtcSignalType.state;
+    var payload = jsonEncode(data);
+    if (event == 'rtc_signal') {
+      final signal = data['signal'];
+      if (signal is String && signal.isNotEmpty) payload = signal;
+    }
+    // The HTTP `/rtc-meeting/signal` endpoint carries an opaque string that
+    // may itself be JSON with a `signalType` field.
+    final payloadMap = RtcSignal(
+      roomID: roomID,
+      signalType: signalType,
+      fromUserID: fromUserID,
+      data: payload,
+      event: event,
+    ).dataJson;
+    final payloadType = payloadMap['signalType'];
+    if (payloadType is num) signalType = payloadType.toInt();
+    return RtcSignal(
+      roomID: roomID,
+      signalType: signalType,
+      fromUserID: fromUserID,
+      data: payload,
+      event: event,
+    );
+  }
+
+  /// Builds a signal from an `rtc_*` business notification (contentType 2001)
+  /// pushed by the SFU webhook bridge.
+  RtcSignal? _rtcSignalFromNotification(Message msg) {
+    if (msg.contentType != MessageType.businessNotification) return null;
+    final content = msg.notificationElem?.detail ?? '';
+    final decoded = RtcSignal(
+      roomID: '',
+      signalType: RtcSignalType.state,
+      fromUserID: '',
+      data: content,
+    ).dataJson;
+    final event = decoded['event'];
+    if (event is! String || !event.startsWith('rtc_')) return null;
+
+    var roomID = '${decoded['roomID'] ?? decoded['roomId'] ?? ''}';
+    if (roomID.isEmpty) {
+      final conversationID = msg.conversationID ?? '';
+      if (conversationID.startsWith('n_')) {
+        roomID = conversationID.substring(2);
+      }
+    }
+    if (roomID.isEmpty) return null;
+    final fromUserID =
+        '${decoded['userID'] ?? decoded['fromUserID'] ?? msg.sendID ?? ''}';
+    return RtcSignal(
+      roomID: roomID,
+      signalType: RtcSignalType.fromEvent(event) ?? RtcSignalType.state,
+      fromUserID: fromUserID,
+      data: content,
+      event: event,
+    );
+  }
+
+  void _dispatchRtcSignal(RtcSignal signal) {
+    if (!_rtcSignalController.isClosed) {
+      _rtcSignalController.add(signal);
+    }
+    final listener = _rtcSignalListener;
+    if (listener == null) return;
+    try {
+      listener.rtcSignal(signal);
+    } catch (e) {
+      log('RTC signal listener failed: $e');
+    }
+  }
+
   Future<void> _ingestMessage(Message msg) async {
     msg.conversationID ??= _conversationIDForMessage(msg);
     try {
@@ -1683,6 +1793,14 @@ class ZimSdkMethodChannel {
   }
 
   Future<void> _ingestNotification(Message msg) async {
+    // RTC control notifications (`rtc_invite`, `rtc_room_finished`, ...) are
+    // signalling, not chat content: surface them on the RTC stream/listener
+    // and skip the notification conversation cache.
+    final rtcSignal = _rtcSignalFromNotification(msg);
+    if (rtcSignal != null) {
+      _dispatchRtcSignal(rtcSignal);
+      return;
+    }
     msg.conversationID ??= _conversationIDForMessage(msg);
     try {
       await _localDB.insertMessage(msg.toJson());
@@ -1802,10 +1920,11 @@ class ZimSdkMethodChannel {
       sourceMessageSendID: sendID,
       sourceMessageSenderNickname:
           original?['sender_nickname'] as String? ?? fetched?.senderNickname,
-      sessionType: '${original?['group_id'] ?? fetched?.groupID ?? ''}'.isNotEmpty ||
-              conversationID.startsWith('sg_')
-          ? ConversationType.superGroup
-          : ConversationType.single,
+      sessionType:
+          '${original?['group_id'] ?? fetched?.groupID ?? ''}'.isNotEmpty ||
+                  conversationID.startsWith('sg_')
+              ? ConversationType.superGroup
+              : ConversationType.single,
     );
     await _emitRevoked(info);
   }
@@ -1997,8 +2116,7 @@ class ZimSdkMethodChannel {
   }
 
   /// Full member list of a group (used to derive the unread receipt tab).
-  Future<List<GroupMembersInfo>> _fetchGroupMemberInfos(
-      String groupID) async {
+  Future<List<GroupMembersInfo>> _fetchGroupMemberInfos(String groupID) async {
     if (groupID.isEmpty) return const [];
     try {
       final data = await _post('/group/get_group_member_list', {

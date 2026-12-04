@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openim/pages/rtc/rtc_call_logic.dart';
 import 'package:openim/pages/rtc/rtc_call_page.dart';
 import 'package:openim/pages/rtc/rtc_media_service.dart';
+import 'package:zim_sdk/zim_sdk.dart' show RtcSignal, RtcSignalType;
 
 import 'fake_rtc_services.dart';
 
@@ -156,6 +159,57 @@ void main() {
     expect(find.byKey(const ValueKey('video-remote-screen')), findsOneWidget);
 
     await logic.leave();
+    await logic.shutdown();
+  });
+
+  testWidgets('peer reject closes the outgoing call page', (tester) async {
+    await setSurface(tester);
+    final signals = StreamController<RtcSignal>.broadcast();
+    addTearDown(signals.close);
+    final logic = buildTestLogic(signalStream: signals.stream);
+    await logic.start();
+
+    await tester.pumpWidget(
+      ScreenUtilInit(
+        designSize: const Size(375, 812),
+        builder: (context, child) => MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  key: const ValueKey('open-call'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => RtcCallPage(logic: logic),
+                    ),
+                  ),
+                  child: const Text('打开通话'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('open-call')));
+    await tester.pumpAndSettle();
+    expect(find.byType(RtcCallPage), findsOneWidget);
+
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_created',
+        signalType: RtcSignalType.reject,
+        fromUserID: 'u2',
+        data: '{"video":true}',
+        event: 'rtc_reject',
+      ),
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(RtcCallPage), findsNothing);
+    expect(find.text('打开通话'), findsOneWidget);
+
     await logic.shutdown();
   });
 }

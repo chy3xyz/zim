@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openim/pages/rtc/rtc_api.dart';
 import 'package:openim/pages/rtc/rtc_call_args.dart';
 import 'package:openim/pages/rtc/rtc_call_logic.dart';
 import 'package:openim/pages/rtc/rtc_media_service.dart';
 import 'package:openim_common/openim_common.dart';
+import 'package:zim_sdk/zim_sdk.dart' show RtcSignal, RtcSignalType;
 
 import 'fake_rtc_services.dart';
 
@@ -34,6 +37,7 @@ void main() {
     expect(api.inviteCalls, [
       ['u2'],
     ]);
+    expect(api.inviteVideoCalls, [isTrue]);
     expect(api.joinCalls, 1);
     expect(media.connectCalls, 1);
     expect(media.lastUrl, 'wss://sfu.example.com');
@@ -48,6 +52,57 @@ void main() {
     expect(logic.participantCount, 1);
 
     await logic.shutdown();
+  });
+
+  test('invite action posts /rtc-meeting/invite for the callee ring', () async {
+    final api = FakeRtcApiClient()..createdRoomID = 'room_invite';
+    final logic = buildTestLogic(api: api);
+    await logic.start();
+
+    await logic.inviteUsers(['u1', 'u2', 'u2', '']);
+
+    expect(api.inviteCalls.last, ['u2']);
+    expect(api.inviteVideoCalls.last, isTrue);
+    await logic.shutdown();
+  });
+
+  test('voice 1:1 invites carry video:false, group meetings force video:true',
+      () async {
+    final voiceApi = FakeRtcApiClient()..createdRoomID = 'room_voice';
+    final voice = buildTestLogic(
+      api: voiceApi,
+      args: const RtcCallArgs(
+        meetingName: 'Bob',
+        video: false,
+        userID: 'u1',
+        userName: 'Alice',
+        inviteeIDs: ['u2'],
+        autoStart: false,
+      ),
+    );
+    await voice.start();
+
+    expect(voiceApi.inviteVideoCalls, [false]);
+    expect(voice.isRinging, isTrue);
+    await voice.shutdown();
+
+    final groupApi = FakeRtcApiClient()..createdRoomID = 'room_group';
+    final group = buildTestLogic(
+      api: groupApi,
+      args: const RtcCallArgs(
+        meetingName: 'Team',
+        video: false,
+        groupID: 'g1',
+        userID: 'u1',
+        userName: 'Alice',
+        inviteeIDs: ['u2', 'u3'],
+        autoStart: false,
+      ),
+    );
+    await group.start();
+
+    expect(groupApi.inviteVideoCalls, [true]);
+    await group.shutdown();
   });
 
   test('joining an existing meeting does not create one and respects host role',
@@ -245,17 +300,196 @@ void main() {
     await logic.shutdown();
   });
 
-  test('leave and host close call the right endpoints', () async {
+  test('leaving a ringing outgoing call cancels it instead of leaving',
+      () async {
     final api = FakeRtcApiClient();
     final media = FakeRtcMediaService();
     final logic = buildTestLogic(api: api, media: media);
     await logic.start();
 
+    expect(logic.isRinging, isTrue);
     await logic.leave();
-    expect(api.leaveCalls, 1);
+
+    expect(api.cancelCalls, 1);
+    expect(api.cancelRoomIDs, ['room_created']);
+    expect(api.leaveCalls, 0);
     expect(api.closeCalls, 0);
     expect(media.disconnectCalls, 1);
     expect(logic.status.value, RtcCallStatus.ended);
+
+    await logic.shutdown();
+  });
+
+  test('cancel while the room is being created closes the orphan room',
+      () async {
+    final api = FakeRtcApiClient()..createGate = Completer<void>();
+    final logic = buildTestLogic(api: api);
+
+    final starting = logic.start();
+    await pumpEventQueue();
+    expect(api.createCalls, 1);
+    expect(logic.roomID.value, isEmpty);
+
+    final leaving = logic.leave();
+    api.createGate!.complete();
+    await starting;
+    await leaving;
+
+    expect(api.cancelCalls, 1);
+    expect(api.cancelRoomIDs, ['room_created']);
+    expect(logic.status.value, RtcCallStatus.ended);
+
+    await logic.shutdown();
+  });
+
+  test('leaving after someone answered uses leave, not cancel', () async {
+    final api = FakeRtcApiClient();
+    final media = FakeRtcMediaService();
+    final logic = buildTestLogic(api: api, media: media);
+    await logic.start();
+
+    media.setRemote(const [
+      RtcParticipantMedia(identity: 'u2', name: 'Bob', micEnabled: true),
+    ]);
+    await pumpEventQueue();
+    expect(logic.isRinging, isFalse);
+
+    await logic.leave();
+
+    expect(api.cancelCalls, 0);
+    expect(api.leaveCalls, 1);
+    expect(media.disconnectCalls, 1);
+
+    await logic.shutdown();
+  });
+
+  test('reject signal dismisses the outgoing call with a toast reason',
+      () async {
+    final api = FakeRtcApiClient();
+    final media = FakeRtcMediaService();
+    final signals = StreamController<RtcSignal>.broadcast();
+    addTearDown(signals.close);
+    final logic = buildTestLogic(
+      api: api,
+      media: media,
+      signalStream: signals.stream,
+    );
+    await logic.start();
+
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_created',
+        signalType: RtcSignalType.reject,
+        fromUserID: 'u2',
+        data: '{"video":true,"meetingName":"测试会议"}',
+        event: 'rtc_reject',
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(logic.dismissRequested.value, isTrue);
+    expect(logic.peerEndReason.value, '对方已拒绝');
+    expect(logic.status.value, RtcCallStatus.ended);
+    expect(media.disconnectCalls, 1);
+    expect(api.cancelCalls, 1);
+    expect(api.cancelRoomIDs, ['room_created']);
+    expect(api.leaveCalls, 0);
+
+    await logic.shutdown();
+  });
+
+  test('reject after someone answered does not end the call', () async {
+    final api = FakeRtcApiClient();
+    final media = FakeRtcMediaService();
+    final signals = StreamController<RtcSignal>.broadcast();
+    addTearDown(signals.close);
+    final logic = buildTestLogic(
+      api: api,
+      media: media,
+      signalStream: signals.stream,
+    );
+    await logic.start();
+    media.setRemote(const [
+      RtcParticipantMedia(identity: 'u2', name: 'Bob', micEnabled: true),
+    ]);
+    await pumpEventQueue();
+
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_created',
+        signalType: RtcSignalType.reject,
+        fromUserID: 'u3',
+        data: '{"video":true}',
+        event: 'rtc_reject',
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(logic.dismissRequested.value, isFalse);
+    expect(logic.status.value, RtcCallStatus.connected);
+    expect(api.cancelCalls, 0);
+
+    await logic.shutdown();
+  });
+
+  test('cancel signal dismisses the outgoing call', () async {
+    final api = FakeRtcApiClient();
+    final media = FakeRtcMediaService();
+    final signals = StreamController<RtcSignal>.broadcast();
+    addTearDown(signals.close);
+    final logic = buildTestLogic(
+      api: api,
+      media: media,
+      signalStream: signals.stream,
+    );
+    await logic.start();
+
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_created',
+        signalType: RtcSignalType.cancel,
+        fromUserID: 'u2',
+        data: '{"video":false}',
+        event: 'rtc_cancel',
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(logic.dismissRequested.value, isTrue);
+    expect(logic.peerEndReason.value, '对方已取消');
+    expect(logic.status.value, RtcCallStatus.ended);
+
+    await logic.shutdown();
+  });
+
+  test('signals for other rooms or from self are ignored', () async {
+    final signals = StreamController<RtcSignal>.broadcast();
+    addTearDown(signals.close);
+    final logic = buildTestLogic(signalStream: signals.stream);
+    await logic.start();
+
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_other',
+        signalType: RtcSignalType.reject,
+        fromUserID: 'u2',
+        data: '',
+        event: 'rtc_reject',
+      ),
+    );
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_created',
+        signalType: RtcSignalType.cancel,
+        fromUserID: 'u1',
+        data: '',
+        event: 'rtc_cancel',
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(logic.dismissRequested.value, isFalse);
+    expect(logic.status.value, RtcCallStatus.connected);
 
     await logic.shutdown();
   });

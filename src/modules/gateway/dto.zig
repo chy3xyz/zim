@@ -546,3 +546,24 @@ pub fn meetingToJson(m: gw_model.RtcMeeting) struct {
         .recordID = m.record_id,
     };
 }
+
+/// Roster entry contract: identity + derived role + join time, plus the
+/// moderation flags so a client can render the current room state without a
+/// second call. `role` is "host" for the meeting owner, else "participant".
+pub fn participantToJson(p: gw_model.RtcParticipant, role: []const u8) struct {
+    userID: []const u8,
+    role: []const u8,
+    joinedAt: i64,
+    nickname: []const u8,
+    isMuted: bool,
+    isVideoOn: bool,
+} {
+    return .{
+        .userID = p.user_id,
+        .role = role,
+        .joinedAt = p.joined_at,
+        .nickname = p.nickname,
+        .isMuted = p.is_muted,
+        .isVideoOn = p.is_video_on,
+    };
+}

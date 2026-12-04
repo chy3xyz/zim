@@ -939,13 +939,27 @@ class Apis {
         'userID': userID,
       });
 
+  /// Host cancels a ringing call before anyone answered. The backend fans the
+  /// 1004 `signalType=5` out to participants and invitees, then closes the
+  /// room. Host-only; the token identity is authoritative.
+  static Future<dynamic> rtcCancelMeeting({
+    required String roomID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingCancel, {
+        'roomID': roomID,
+      });
+
+  /// Rings the callees. `video` selects the media kind shown by the incoming
+  /// overlay (false = voice, true = video; backend default is voice).
   static Future<dynamic> rtcInviteToMeeting({
     required String roomID,
     required List<String> userIDs,
+    required bool video,
   }) =>
       _rtcPost(Urls.rtcMeetingInvite, {
         'roomID': roomID,
         'userIDs': userIDs,
+        'video': video,
       });
 
   static Future<dynamic> rtcKickFromMeeting({

@@ -50,6 +50,12 @@ fn toModel(row: MeetingRow) model.RtcMeeting {
 pub fn archiveStaleMeetings() void {
     const drv = zent_db.getDriver() orelse return;
     _ = drv.exec(
+        "DELETE FROM rtc_invites WHERE room_id IN (SELECT room_id FROM rtc_meetings WHERE status = 1)",
+        &.{},
+    ) catch |err| {
+        core.logJson(.{ .event = "rtc_archive_invites_failed", .err = @errorName(err) });
+    };
+    _ = drv.exec(
         "UPDATE rtc_meetings SET status = 2, ended_at = $1 WHERE status = 1",
         &.{.{ .int = core.unixNowSeconds() }},
     ) catch |err| {
@@ -103,10 +109,142 @@ pub fn closeMeeting(room_id: []const u8, user_id: []const u8) !bool {
     defer tx.deinit();
     errdefer tx.rollback() catch {};
 
+    _ = try tx.client.driver.exec("DELETE FROM rtc_invites WHERE room_id = $1", &.{.{ .string = room_id }});
     _ = try tx.client.driver.exec("DELETE FROM rtc_participants WHERE room_id = $1", &.{.{ .string = room_id }});
     _ = try tx.client.driver.exec("DELETE FROM rtc_meetings WHERE room_id = $1", &.{.{ .string = room_id }});
     try tx.commit();
     return true;
+}
+
+/// Outcome of a host-initiated cancel. The caller distinguishes "unknown
+/// room" from "not the host" so the HTTP handler can answer 404 vs 10005.
+pub const CancelResult = union(enum) {
+    not_found,
+    forbidden,
+    cancelled: struct {
+        meeting: model.RtcMeeting,
+        /// Participants + invitees (union, deduplicated by SQL) captured
+        /// before the rows were deleted — the 1004 cancel fan-out list.
+        recipients: []const []const u8,
+    },
+};
+
+/// Cancel a room before/while it rings. Semantics (documented + tested):
+/// - only the current host may cancel;
+/// - every participant and invitee is returned so the handler can push a
+///   1004 signalType=5 (cancel);
+/// - the room is always closed, even when other users already joined. A
+///   cancelled call has no meeting owner: leaving an orphan room that keeps
+///   ringing/participating is worse than ending it. Clients can create a new
+///   room if the group wants to continue.
+pub fn cancelMeeting(room_id: []const u8, user_id: []const u8) !CancelResult {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const meeting = (try getMeeting(room_id)) orelse return .not_found;
+    if (!std.mem.eql(u8, meeting.host_user_id, user_id)) return .forbidden;
+
+    // UNION also deduplicates users that were invited and then joined.
+    const recipients = try collectRoomRecipients(room_id);
+
+    const infos = zent_db.schema_infos;
+    var tx = try zent.codegen.beginTxFromDriver(infos, drv, core.getAllocator());
+    defer tx.deinit();
+    errdefer tx.rollback() catch {};
+
+    _ = try tx.client.driver.exec("DELETE FROM rtc_invites WHERE room_id = $1", &.{.{ .string = room_id }});
+    _ = try tx.client.driver.exec("DELETE FROM rtc_participants WHERE room_id = $1", &.{.{ .string = room_id }});
+    _ = try tx.client.driver.exec("DELETE FROM rtc_meetings WHERE room_id = $1", &.{.{ .string = room_id }});
+    try tx.commit();
+
+    return .{ .cancelled = .{ .meeting = meeting, .recipients = recipients } };
+}
+
+fn collectRoomRecipients(room_id: []const u8) ![]const []const u8 {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const Row = struct { user_id: []const u8 };
+    var rows = try zent.sql_scan.queryAll(
+        Row,
+        core.getAllocator(),
+        drv,
+        "SELECT user_id FROM rtc_participants WHERE room_id = $1 " ++
+            "UNION SELECT user_id FROM rtc_invites WHERE room_id = $1",
+        &.{.{ .string = room_id }},
+    );
+    defer rows.deinit();
+    const ids = try core.getAllocator().alloc([]const u8, rows.items.len);
+    for (rows.items, 0..) |row, i| ids[i] = row.user_id;
+    return ids;
+}
+
+/// Record who a room invited (idempotent per (room, user)). Best-effort from
+/// the handler's point of view: signalling delivery must not fail because
+/// bookkeeping did. Cancel fan-out uses these rows for invitees that never
+/// joined.
+pub fn recordInvites(room_id: []const u8, inviter_user_id: []const u8, user_ids: []const []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const allocator = core.getAllocator();
+
+    // Filter empty/self + duplicate ids so one INSERT cannot repeat a row.
+    var unique = std.ArrayList([]const u8).empty;
+    defer unique.deinit(allocator);
+    for (user_ids) |uid| {
+        if (uid.len == 0) continue;
+        if (std.mem.eql(u8, uid, inviter_user_id)) continue;
+        var seen = false;
+        for (unique.items) |existing| {
+            if (std.mem.eql(u8, existing, uid)) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) try unique.append(allocator, uid);
+    }
+    if (unique.items.len == 0) return;
+
+    const now = core.unixNowSeconds();
+    // Chunked multi-row upsert: bounded SQL size / parameter count for large
+    // group invitations.
+    const chunk_size = 200;
+    var start: usize = 0;
+    while (start < unique.items.len) : (start += chunk_size) {
+        const end = @min(start + chunk_size, unique.items.len);
+        var sql = std.ArrayList(u8).empty;
+        defer sql.deinit(allocator);
+        var args = std.ArrayList(zent.sql.Value).empty;
+        defer args.deinit(allocator);
+
+        try sql.appendSlice(allocator, "INSERT INTO rtc_invites (room_id, user_id, inviter_user_id, status, invited_at) VALUES ");
+        try args.append(allocator, .{ .string = room_id });
+        try args.append(allocator, .{ .string = inviter_user_id });
+        try args.append(allocator, .{ .int = now });
+        for (unique.items[start..end], 0..) |uid, i| {
+            if (i > 0) try sql.appendSlice(allocator, ",");
+            var frag_buf: [96]u8 = undefined;
+            // $1=room, $2=inviter, $3=invited_at, $4..=user ids
+            const frag = try std.fmt.bufPrint(&frag_buf, "($1,${d},$2,1,$3)", .{4 + i});
+            try sql.appendSlice(allocator, frag);
+            try args.append(allocator, .{ .string = uid });
+        }
+        try sql.appendSlice(allocator, " ON CONFLICT (room_id, user_id) DO NOTHING");
+        _ = try drv.exec(sql.items, args.items);
+    }
+}
+
+/// Invitee ids for a room (test/diagnostic surface; cancel uses the union
+/// helper above so joined invitees are not signalled twice).
+pub fn listInviteeIds(room_id: []const u8) ![]const []const u8 {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const Row = struct { user_id: []const u8 };
+    var rows = try zent.sql_scan.queryAll(
+        Row,
+        core.getAllocator(),
+        drv,
+        "SELECT user_id FROM rtc_invites WHERE room_id = $1 ORDER BY invited_at ASC, user_id ASC",
+        &.{.{ .string = room_id }},
+    );
+    defer rows.deinit();
+    const ids = try core.getAllocator().alloc([]const u8, rows.items.len);
+    for (rows.items, 0..) |row, i| ids[i] = row.user_id;
+    return ids;
 }
 
 /// End a meeting from the SFU side (`room_finished` webhook). Unlike
@@ -125,6 +263,7 @@ pub fn endMeeting(room_id: []const u8) !bool {
         "UPDATE rtc_meetings SET status = 2, ended_at = $1 WHERE room_id = $2 AND status = 1",
         &.{ .{ .int = core.unixNowSeconds() }, .{ .string = room_id } },
     );
+    _ = try tx.client.driver.exec("DELETE FROM rtc_invites WHERE room_id = $1", &.{.{ .string = room_id }});
     _ = try tx.client.driver.exec("DELETE FROM rtc_participants WHERE room_id = $1", &.{.{ .string = room_id }});
     try tx.commit();
     return ended.rows_affected > 0;
@@ -244,6 +383,40 @@ pub fn getParticipantIds(room_id: []const u8) ![]const []const u8 {
     const ids = try core.getAllocator().alloc([]const u8, rows.items.len);
     for (rows.items, 0..) |row, i| ids[i] = row.user_id;
     return ids;
+}
+
+const ParticipantRow = struct {
+    user_id: []const u8,
+    nickname: []const u8,
+    joined_at: i64,
+    is_muted: bool,
+    is_video_on: bool,
+};
+
+/// Full roster for signalling-only rooms (and as a fallback for SFU rooms
+/// whose webhook bridge is not deployed). Strings are arena-owned, matching
+/// the other sql_scan readers in this file.
+pub fn listParticipants(room_id: []const u8) ![]model.RtcParticipant {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    var rows = try zent.sql_scan.queryAll(
+        ParticipantRow,
+        core.getAllocator(),
+        drv,
+        "SELECT p.user_id, COALESCE(u.nickname, p.nickname) AS nickname, p.joined_at, p.is_muted, p.is_video_on FROM rtc_participants p LEFT JOIN users u ON u.user_id = p.user_id WHERE p.room_id = $1 ORDER BY p.joined_at ASC, p.id ASC",
+        &.{.{ .string = room_id }},
+    );
+    defer rows.deinit();
+    const list = try core.getAllocator().alloc(model.RtcParticipant, rows.items.len);
+    for (rows.items, 0..) |row, i| {
+        list[i] = .{
+            .user_id = row.user_id,
+            .nickname = row.nickname,
+            .joined_at = row.joined_at,
+            .is_muted = row.is_muted,
+            .is_video_on = row.is_video_on,
+        };
+    }
+    return list;
 }
 
 /// Membership probe for webhook idempotency (a replayed `participant_joined`

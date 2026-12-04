@@ -138,6 +138,7 @@ import '../pages/register/verify_phone/verify_phone_binding.dart';
 import '../pages/register/verify_phone/verify_phone_view.dart';
 import '../pages/rtc/rtc_call_binding.dart';
 import '../pages/rtc/rtc_call_page.dart';
+import '../pages/rtc/incoming/rtc_incoming_page.dart';
 import '../pages/splash/splash_binding.dart';
 import '../pages/splash/splash_view.dart';
 
@@ -187,6 +188,12 @@ class AppPages {
       name: AppRoutes.rtcCall,
       page: () => RtcCallPage(),
       binding: RtcCallBinding(),
+      preventDuplicates: true,
+      popGesture: false,
+    ),
+    _pageBuilder(
+      name: AppRoutes.rtcIncoming,
+      page: () => RtcIncomingPage(),
       preventDuplicates: true,
       popGesture: false,
     ),

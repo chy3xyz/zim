@@ -295,6 +295,7 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/rtc-meeting/leave", .handler = rtc_h.handleRTCMeetingLeave, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/close", .handler = rtc_h.handleRTCMeetingClose, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/info", .handler = rtc_h.handleRTCMeetingInfo, .meta = .{} },
+        .{ .method = .POST, .path = "/rtc-meeting/participants", .handler = rtc_h.handleRTCMeetingParticipants, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/list", .handler = rtc_h.handleRTCMeetingList, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/mute", .handler = rtc_h.handleRTCMeetingMute, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/unmute", .handler = rtc_h.handleRTCMeetingUnmute, .meta = .{} },
@@ -308,6 +309,7 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/rtc-meeting/signal", .handler = rtc_h.handleRTCMeetingSignal, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/invite", .handler = rtc_h.handleRTCMeetingInvite, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/reject", .handler = rtc_h.handleRTCMeetingReject, .meta = .{} },
+        .{ .method = .POST, .path = "/rtc-meeting/cancel", .handler = rtc_h.handleRTCMeetingCancel, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/accept", .handler = rtc_h.handleRTCMeetingAccept, .meta = .{} },
         // SFU media-plane webhook: public path, authenticated by X-SFU-Secret
         // (shared secret from [rtc] webhook_secret).

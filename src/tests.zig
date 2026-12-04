@@ -3010,11 +3010,14 @@ test "rtc: restart archives stale active rooms" {
 
     try rtc_pers.createMeeting(room_id, host, "will be archived");
     try std.testing.expect((try rtc_pers.getMeeting(room_id)) != null);
+    try rtc_pers.recordInvites(room_id, host, &.{"rtc_stale_invitee"});
+    try std.testing.expectEqual(@as(usize, 1), (try rtc_pers.listInviteeIds(room_id)).len);
 
     // Simulates the next process start: every still-active room is ended
     // (status=2, ended_at set) and no longer answers queries.
     rtc_pers.archiveStaleMeetings();
     try std.testing.expect((try rtc_pers.getMeeting(room_id)) == null);
+    try std.testing.expectEqual(@as(usize, 0), (try rtc_pers.listInviteeIds(room_id)).len);
     const ActiveRow = struct { status: i64, ended_at: ?i64 };
     const row = (try zent.sql_scan.queryOne(
         ActiveRow,
@@ -3025,6 +3028,581 @@ test "rtc: restart archives stale active rooms" {
     )).?;
     try std.testing.expectEqual(@as(i64, 2), row.status);
     try std.testing.expect(row.ended_at != null);
+}
+
+test "rtc: participant roster exposes host + members with join metadata" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const arena = ctx.arena_ptr.allocator();
+    const host = try ctx.register("rtc_roster_host");
+    const member = try ctx.register("rtc_roster_member");
+    const room_id = try gw_root.generateRoomID(arena);
+
+    try rtc_pers.createMeeting(room_id, host, "roster room");
+    try std.testing.expect(try rtc_pers.addParticipant(room_id, member));
+    try rtc_pers.setParticipantFlag(room_id, member, "is_muted", true);
+
+    // Creation inserts the host row first; the BIGSERIAL id tiebreak keeps the
+    // order stable when both rows land in the same second.
+    const roster = try rtc_pers.listParticipants(room_id);
+    try std.testing.expectEqual(@as(usize, 2), roster.len);
+    try std.testing.expectEqualStrings(host, roster[0].user_id);
+    try std.testing.expectEqualStrings(member, roster[1].user_id);
+    // Nickname comes from the users table (participant rows store it empty).
+    try std.testing.expect(roster[0].nickname.len > 0);
+    try std.testing.expect(roster[1].nickname.len > 0);
+    try std.testing.expect(roster[0].joined_at > 0);
+    try std.testing.expect(roster[1].joined_at >= roster[0].joined_at);
+    try std.testing.expect(!roster[0].is_muted);
+    try std.testing.expect(roster[1].is_muted);
+    try std.testing.expect(roster[1].is_video_on);
+
+    // Unknown room is an empty list; the handler maps "no meeting" to 404
+    // before it reaches this query.
+    const empty = try rtc_pers.listParticipants("room_does_not_exist");
+    try std.testing.expectEqual(@as(usize, 0), empty.len);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_id, host));
+}
+
+test "handler contract: rtc roster permission + moderation SFU fallback" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+
+    const host = try ctx.register("rtc_http_host");
+    const member = try ctx.register("rtc_http_member");
+    const outsider = try ctx.register("rtc_http_outsider");
+    const host_tok = try auth_mod.loginWithPassword(host, "test1234", 1);
+    const member_tok = try auth_mod.loginWithPassword(member, "test1234", 1);
+    const outsider_tok = try auth_mod.loginWithPassword(outsider, "test1234", 1);
+
+    const arena = ctx.arena_ptr.allocator();
+    const room_id = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_id, host, "http roster");
+    try std.testing.expect(try rtc_pers.addParticipant(room_id, member));
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    const body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\"}}", .{room_id});
+
+    // Host reads the roster: camelCase fields, derived roles, join time.
+    var host_roster = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/participants", .{
+        .body = body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer host_roster.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, "\"participants\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, "\"total\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, host) != null);
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, member) != null);
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, "\"role\":\"host\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, "\"role\":\"participant\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, host_roster.body, "\"joinedAt\"") != null);
+
+    // A current participant may read it too.
+    var member_roster = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/participants", .{
+        .body = body,
+        .headers = &.{.{ "token", member_tok.token }},
+    });
+    defer member_roster.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, member_roster.body, "\"errCode\":0") != null);
+
+    // Anyone else is forbidden (10005), and no token is a 401.
+    var outsider_roster = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/participants", .{
+        .body = body,
+        .headers = &.{.{ "token", outsider_tok.token }},
+    });
+    defer outsider_roster.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, outsider_roster.body, "\"errCode\":10005") != null);
+
+    var no_token = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/participants", .{
+        .body = body,
+    });
+    defer no_token.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, no_token.body, "\"errCode\":401") != null);
+
+    // Unknown room → 404 for a valid token.
+    var unknown = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/participants", .{
+        .body = "{\"roomID\":\"room_missing\"}",
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer unknown.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, unknown.body, "\"errCode\":404") != null);
+
+    // SFU disabled (signalling-only test config): DB state is applied and the
+    // response says the media plane was not touched.
+    const mute_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, member });
+    var muted = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/mute", .{
+        .body = mute_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer muted.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, muted.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, muted.body, "\"sfuApplied\":false") != null);
+    try std.testing.expect(std.mem.indexOf(u8, muted.body, "\"sfuReason\":\"not_configured\"") != null);
+
+    const roster_after_mute = try rtc_pers.listParticipants(room_id);
+    var muted_seen = false;
+    for (roster_after_mute) |p| {
+        if (std.mem.eql(u8, p.user_id, member)) muted_seen = p.is_muted;
+    }
+    try std.testing.expect(muted_seen);
+
+    var kicked = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/kick", .{
+        .body = mute_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer kicked.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, kicked.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, kicked.body, "\"sfuApplied\":false") != null);
+    const roster_after_kick = try rtc_pers.listParticipants(room_id);
+    try std.testing.expectEqual(@as(usize, 1), roster_after_kick.len);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_id, host));
+}
+
+// ============================================================
+// Phase 95: RTC call-control signalling — 1004 delivery to unjoined
+// callees, cancel/reject signal types, host-only moderation
+// ============================================================
+
+/// Capture sink for server-originated 1004 frames (no WS transport needed).
+const RtcSignalCapture = struct {
+    calls: usize = 0,
+    targets: [8][96]u8 = undefined,
+    target_lens: [8]usize = [_]usize{ 0, 0, 0, 0, 0, 0, 0, 0 },
+    target_count: usize = 0,
+    room: [96]u8 = undefined,
+    room_len: usize = 0,
+    signal_type: i32 = 0,
+    from: [96]u8 = undefined,
+    from_len: usize = 0,
+    data: [512]u8 = undefined,
+    data_len: usize = 0,
+
+    fn reset(self: *RtcSignalCapture) void {
+        self.* = .{};
+    }
+
+    fn record(
+        self: *RtcSignalCapture,
+        user_ids: []const []const u8,
+        room_id: []const u8,
+        signal_type: i32,
+        from_user_id: []const u8,
+        data: []const u8,
+    ) void {
+        self.calls += 1;
+        self.signal_type = signal_type;
+        self.room_len = @min(room_id.len, self.room.len);
+        @memcpy(self.room[0..self.room_len], room_id[0..self.room_len]);
+        self.from_len = @min(from_user_id.len, self.from.len);
+        @memcpy(self.from[0..self.from_len], from_user_id[0..self.from_len]);
+        self.data_len = @min(data.len, self.data.len);
+        @memcpy(self.data[0..self.data_len], data[0..self.data_len]);
+        self.target_count = 0;
+        for (user_ids) |uid| {
+            if (self.target_count >= self.targets.len) break;
+            const n = @min(uid.len, self.targets[0].len);
+            @memcpy(self.targets[self.target_count][0..n], uid[0..n]);
+            self.target_lens[self.target_count] = n;
+            self.target_count += 1;
+        }
+    }
+
+    fn roomID(self: *const RtcSignalCapture) []const u8 {
+        return self.room[0..self.room_len];
+    }
+
+    fn fromUser(self: *const RtcSignalCapture) []const u8 {
+        return self.from[0..self.from_len];
+    }
+
+    fn payload(self: *const RtcSignalCapture) []const u8 {
+        return self.data[0..self.data_len];
+    }
+
+    fn hasTarget(self: *const RtcSignalCapture, uid: []const u8) bool {
+        for (0..self.target_count) |i| {
+            if (std.mem.eql(u8, self.targets[i][0..self.target_lens[i]], uid)) return true;
+        }
+        return false;
+    }
+};
+
+var g_rtc_capture = RtcSignalCapture{};
+
+fn captureRtcSignal(
+    user_ids: []const []const u8,
+    room_id: []const u8,
+    signal_type: i32,
+    from_user_id: []const u8,
+    data: []const u8,
+) void {
+    g_rtc_capture.record(user_ids, room_id, signal_type, from_user_id, data);
+}
+
+test "handler contract: rtc invite pushes 1004 to unjoined callee with video payload" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const rtc_h = @import("modules/gateway/handlers/rtc.zig");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    g_rtc_capture.reset();
+    rtc_h.setSignalObserver(captureRtcSignal);
+    defer rtc_h.setSignalObserver(null);
+
+    const host = try ctx.register("rtc_push_host");
+    const callee = try ctx.register("rtc_push_callee");
+    const host_tok = try auth_mod.loginWithPassword(host, "test1234", 1);
+    const arena = ctx.arena_ptr.allocator();
+    const room_id = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_id, host, "RTC push room");
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    const body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userIDs\":[\"{s}\"],\"video\":true}}", .{ room_id, callee });
+    var resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/invite", .{
+        .body = body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"errCode\":0") != null);
+
+    // One 1004 push, callback identity = caller, target = unjoined callee.
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.calls);
+    try std.testing.expectEqual(@as(i32, 1), g_rtc_capture.signal_type);
+    try std.testing.expectEqualStrings(room_id, g_rtc_capture.roomID());
+    try std.testing.expectEqualStrings(host, g_rtc_capture.fromUser());
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.target_count);
+    try std.testing.expect(g_rtc_capture.hasTarget(callee));
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"video\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"meetingName\":\"RTC push room\"") != null);
+
+    // The callee was never added to the roster; invites are tracked separately
+    // so cancel can still reach them.
+    try std.testing.expect(!rtc_pers.participantExists(room_id, callee));
+    const invitee_ids = try rtc_pers.listInviteeIds(room_id);
+    var tracked = false;
+    for (invitee_ids) |uid| {
+        if (std.mem.eql(u8, uid, callee)) tracked = true;
+    }
+    try std.testing.expect(tracked);
+
+    // Voice invite carries video:false.
+    g_rtc_capture.reset();
+    const voice_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userIDs\":[\"{s}\"]}}", .{ room_id, callee });
+    var voice = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/invite", .{
+        .body = voice_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer voice.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, voice.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"video\":false") != null);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_id, host));
+    try std.testing.expectEqual(@as(usize, 0), (try rtc_pers.listInviteeIds(room_id)).len);
+}
+
+test "handler contract: rtc cancel signals all invitees + closes room, host only" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const rtc_h = @import("modules/gateway/handlers/rtc.zig");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    g_rtc_capture.reset();
+    rtc_h.setSignalObserver(captureRtcSignal);
+    defer rtc_h.setSignalObserver(null);
+
+    const host = try ctx.register("rtc_cancel_host");
+    const callee = try ctx.register("rtc_cancel_callee");
+    const host_tok = try auth_mod.loginWithPassword(host, "test1234", 1);
+    const callee_tok = try auth_mod.loginWithPassword(callee, "test1234", 1);
+    const arena = ctx.arena_ptr.allocator();
+    const room_id = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_id, host, "cancel room");
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    // Ring the callee (records the invite) so cancel must reach a non-member.
+    const invite_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userIDs\":[\"{s}\"]}}", .{ room_id, callee });
+    var invited = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/invite", .{
+        .body = invite_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer invited.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, invited.body, "\"errCode\":0") != null);
+    try std.testing.expect(!rtc_pers.participantExists(room_id, callee));
+    g_rtc_capture.reset();
+
+    const cancel_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, host });
+
+    // Non-host cancel → 10005, no signal, room still active.
+    var denied = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/cancel", .{
+        .body = cancel_body,
+        .headers = &.{.{ "token", callee_tok.token }},
+    });
+    defer denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, denied.body, "\"errCode\":10005") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+    try std.testing.expect((try rtc_pers.getMeeting(room_id)) != null);
+
+    // Body says callee but token is host → impersonation rejected.
+    const mismatch_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, callee });
+    var mismatch = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/cancel", .{
+        .body = mismatch_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer mismatch.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, mismatch.body, "\"errCode\":10005") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+
+    // Host cancel → 1004 signalType=5 to the unjoined invitee (+ host row).
+    var cancelled = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/cancel", .{
+        .body = cancel_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer cancelled.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, cancelled.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.calls);
+    try std.testing.expectEqual(@as(i32, 5), g_rtc_capture.signal_type);
+    try std.testing.expectEqualStrings(host, g_rtc_capture.fromUser());
+    try std.testing.expectEqualStrings(room_id, g_rtc_capture.roomID());
+    try std.testing.expect(g_rtc_capture.hasTarget(callee));
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"meetingName\":\"cancel room\"") != null);
+
+    // Cancel is a hard stop: room + participants + invites are gone.
+    try std.testing.expect((try rtc_pers.getMeeting(room_id)) == null);
+    try std.testing.expectEqual(@as(usize, 0), (try rtc_pers.getParticipantIds(room_id)).len);
+    try std.testing.expectEqual(@as(usize, 0), (try rtc_pers.listInviteeIds(room_id)).len);
+
+    g_rtc_capture.reset();
+    var missing = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/cancel", .{
+        .body = cancel_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer missing.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, missing.body, "\"errCode\":404") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+}
+
+test "handler contract: rtc reject pushes 1004 signalType=3 to host" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const rtc_h = @import("modules/gateway/handlers/rtc.zig");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    g_rtc_capture.reset();
+    rtc_h.setSignalObserver(captureRtcSignal);
+    defer rtc_h.setSignalObserver(null);
+
+    const host = try ctx.register("rtc_reject_host");
+    const callee = try ctx.register("rtc_reject_callee");
+    const callee_tok = try auth_mod.loginWithPassword(callee, "test1234", 1);
+    const arena = ctx.arena_ptr.allocator();
+    const room_id = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_id, host, "reject room");
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    const reject_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, callee });
+
+    // Impersonating another user is rejected before any signal is emitted.
+    const spoof_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, host });
+    var spoof = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/reject", .{
+        .body = spoof_body,
+        .headers = &.{.{ "token", callee_tok.token }},
+    });
+    defer spoof.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, spoof.body, "\"errCode\":10005") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+
+    var rejected = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/reject", .{
+        .body = reject_body,
+        .headers = &.{.{ "token", callee_tok.token }},
+    });
+    defer rejected.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, rejected.body, "\"errCode\":0") != null);
+
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.calls);
+    try std.testing.expectEqual(@as(i32, 3), g_rtc_capture.signal_type);
+    try std.testing.expectEqualStrings(callee, g_rtc_capture.fromUser());
+    try std.testing.expectEqualStrings(room_id, g_rtc_capture.roomID());
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.target_count);
+    try std.testing.expect(g_rtc_capture.hasTarget(host));
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"meetingName\":\"reject room\"") != null);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_id, host));
+}
+
+test "handler contract: rtc moderation endpoints are host-only" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    const host = try ctx.register("rtc_mod_host");
+    const member = try ctx.register("rtc_mod_member");
+    const host_tok = try auth_mod.loginWithPassword(host, "test1234", 1);
+    const member_tok = try auth_mod.loginWithPassword(member, "test1234", 1);
+    const arena = ctx.arena_ptr.allocator();
+    const room_id = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_id, host, "moderation room");
+    try std.testing.expect(try rtc_pers.addParticipant(room_id, member));
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    const target_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, member });
+    const endpoints = [_][]const u8{
+        "/rtc-meeting/kick",
+        "/rtc-meeting/mute",
+        "/rtc-meeting/unmute",
+        "/rtc-meeting/video_on",
+        "/rtc-meeting/video_off",
+    };
+
+    // Non-host member: every moderation endpoint is 10005 and nothing changes.
+    for (endpoints) |path| {
+        var resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, path, .{
+            .body = target_body,
+            .headers = &.{.{ "token", member_tok.token }},
+        });
+        defer resp.deinit(kit_arena.allocator());
+        try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"errCode\":10005") != null);
+    }
+    try std.testing.expect(rtc_pers.participantExists(room_id, member));
+    // Flags untouched by the rejected calls.
+    const roster = try rtc_pers.listParticipants(room_id);
+    for (roster) |p| {
+        if (std.mem.eql(u8, p.user_id, member)) {
+            try std.testing.expect(!p.is_muted);
+            try std.testing.expect(p.is_video_on);
+        }
+    }
+
+    // Host: the whole matrix succeeds (DB + signalling-only SFU fallback).
+    for (endpoints[1..]) |path| {
+        var resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, path, .{
+            .body = target_body,
+            .headers = &.{.{ "token", host_tok.token }},
+        });
+        defer resp.deinit(kit_arena.allocator());
+        try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"errCode\":0") != null);
+        try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"sfuApplied\":false") != null);
+    }
+    // The host cannot kick itself (would orphan the room).
+    const host_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, host });
+    var self_kick = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/kick", .{
+        .body = host_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer self_kick.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, self_kick.body, "\"errCode\":10005") != null);
+
+    var kicked = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/kick", .{
+        .body = target_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer kicked.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, kicked.body, "\"errCode\":0") != null);
+    try std.testing.expect(!rtc_pers.participantExists(room_id, member));
+
+    // No token → 401; unknown room → 404 for the host.
+    var anonymous = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/mute", .{
+        .body = target_body,
+    });
+    defer anonymous.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, anonymous.body, "\"errCode\":401") != null);
+
+    var unknown = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/mute", .{
+        .body = "{\"roomID\":\"room_missing\",\"userID\":\"nobody\"}",
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer unknown.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, unknown.body, "\"errCode\":404") != null);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_id, host));
 }
 
 // ============================================================

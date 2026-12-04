@@ -76,6 +76,7 @@ abstract class AppRoutes {
   static const robotList = '/robot_list';
   static const selectContactsFromRobot = '/select_contacts_from_robot';
   static const rtcCall = '/rtc_call';
+  static const rtcIncoming = '/rtc_incoming';
 }
 
 extension RoutesExtension on String {

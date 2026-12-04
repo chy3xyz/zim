@@ -87,6 +87,7 @@ class Urls {
   static String get rtcMeetingClose => '$_meeting/close';
   static String get rtcMeetingAccept => '$_meeting/accept';
   static String get rtcMeetingReject => '$_meeting/reject';
+  static String get rtcMeetingCancel => '$_meeting/cancel';
   static String get rtcMeetingInvite => '$_meeting/invite';
   static String get rtcMeetingKick => '$_meeting/kick';
   static String get rtcMeetingMute => '$_meeting/mute';

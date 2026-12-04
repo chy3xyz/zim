@@ -25,9 +25,90 @@ const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
 const sendFail = helpers.sendFail;
 const dto = @import("../dto.zig");
+const model = @import("../model.zig");
 
 /// Max webhook body accepted from the SFU bridge (roster events are small).
 const sfu_webhook_max_body = 64 * 1024;
+
+/// `SignalResp.signal_type` values (Go rtc.proto / zim_sdk RtcSignalType).
+const signal_invite: i32 = 1;
+const signal_reject: i32 = 3;
+const signal_cancel: i32 = 5;
+
+/// Test seam for server-originated 1004 frames: contract tests install a
+/// capture sink so pushes can be asserted without a live WebSocket server.
+/// Production leaves this null and frames go through the client registry.
+pub const SignalObserver = *const fn (
+    user_ids: []const []const u8,
+    room_id: []const u8,
+    signal_type: i32,
+    from_user_id: []const u8,
+    data: []const u8,
+) void;
+
+var g_signal_observer: ?SignalObserver = null;
+
+pub fn setSignalObserver(observer: ?SignalObserver) void {
+    g_signal_observer = observer;
+}
+
+fn pushSignal(
+    user_ids: []const []const u8,
+    room_id: []const u8,
+    signal_type: i32,
+    from_user_id: []const u8,
+    data: []const u8,
+) void {
+    if (g_signal_observer) |observer| {
+        observer(user_ids, room_id, signal_type, from_user_id, data);
+        return;
+    }
+    ws_module.pushSignalToUsers(user_ids, room_id, signal_type, from_user_id, data);
+}
+
+/// JSON payload carried in `SignalResp.data` for call-control signals.
+/// `video` distinguishes a video invite from a voice invite; `meetingName`
+/// lets the callee render the ring without a second round-trip (the client
+/// still falls back to `/rtc-meeting/info`).
+fn callDataJson(allocator: std.mem.Allocator, video: bool, meeting_name: []const u8) ![]u8 {
+    return std.json.Stringify.valueAlloc(allocator, .{
+        .video = video,
+        .meetingName = meeting_name,
+    }, .{});
+}
+
+/// Resolve the caller from the token and require meeting-host authority.
+/// Emits 401 (no/expired token), 404 (unknown/ended room) or 10005 (not the
+/// host) and returns null in those cases. Roles beyond host do not exist in
+/// the zim data model, so host is the only moderator.
+fn requireHost(ctx: *http.Context, room_id: []const u8, forbidden_msg: []const u8) !?model.RtcMeeting {
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse {
+        try sendFail(ctx, 401, "Unauthorized");
+        return null;
+    };
+    const meeting = (rtc_pers.getMeeting(room_id) catch |err| {
+        try sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
+        return null;
+    }) orelse {
+        try sendFail(ctx, 404, "Not Found");
+        return null;
+    };
+    if (!std.mem.eql(u8, meeting.host_user_id, caller)) {
+        try sendFail(ctx, core.ErrorCode.forbidden, forbidden_msg);
+        return null;
+    }
+    return meeting;
+}
+
+/// Best-effort media-plane room teardown (the DB is already authoritative).
+fn teardownSfuRoom(room_id: []const u8) void {
+    var result = rtc_sfu.deleteRoom(core.getAllocator(), core.getIo(), config_mod.getConfig().rtc, room_id);
+    defer result.deinit(core.getAllocator());
+    switch (result) {
+        .failed => |f| core.logJson(.{ .event = "rtc_sfu_delete_room_failed", .room = room_id, .err = f.text() }),
+        else => {},
+    }
+}
 
 pub fn handleRTCMeetingAccept(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const AcceptReq = struct {
@@ -59,12 +140,7 @@ pub fn handleRTCMeetingClose(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     if (closed) {
         // Media plane teardown is best-effort: the meeting is already gone
         // for zim clients, and LiveKit also reaps idle rooms.
-        var result = rtc_sfu.deleteRoom(core.getAllocator(), core.getIo(), config_mod.getConfig().rtc, req.roomID);
-        defer result.deinit(core.getAllocator());
-        switch (result) {
-            .failed => |f| core.logJson(.{ .event = "rtc_sfu_delete_room_failed", .room = req.roomID, .err = f.text() }),
-            else => {},
-        }
+        teardownSfuRoom(req.roomID);
     }
     return sendOk(ctx, null);
 }
@@ -109,19 +185,106 @@ pub fn handleRTCMeetingInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     return sendOk(ctx, dto.meetingToJson(meeting));
 }
 
+/// Roster fallback for signalling-only rooms (and for SFU rooms without a
+/// webhook bridge): the durable participant table is the source of truth.
+/// Authorization is stricter than the legacy control endpoints — the caller
+/// token must belong to the host or to a current room participant.
+pub fn handleRTCMeetingParticipants(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const ParticipantsReq = struct {
+        roomID: []const u8,
+    };
+    const req = ctx.bindJson(ParticipantsReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    const meeting = (rtc_pers.getMeeting(req.roomID) catch |err| {
+        return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
+    }) orelse return sendFail(ctx, 404, "Not Found");
+
+    const is_host = std.mem.eql(u8, meeting.host_user_id, caller);
+    if (!is_host and !rtc_pers.participantExists(req.roomID, caller)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "not a room participant");
+    }
+
+    const list = rtc_pers.listParticipants(req.roomID) catch |err| {
+        return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
+    };
+    var items = std.ArrayList(@TypeOf(dto.participantToJson(undefined, ""))).empty;
+    defer items.deinit(core.getAllocator());
+    for (list) |participant| {
+        const role = if (std.mem.eql(u8, participant.user_id, meeting.host_user_id)) "host" else "participant";
+        items.append(core.getAllocator(), dto.participantToJson(participant, role)) catch {};
+    }
+    return sendOk(ctx, .{ .participants = items.items, .total = items.items.len });
+}
+
+/// Invite callees into a room. Delivery contract (Phase 95):
+/// - one 1004 `SignalResp` per invitee with `signalType=1`, `userID=caller`
+///   and `data={"video":<bool>,"meetingName":"..."}` — pushed through the WS
+///   registry to every connection of each invited user, whether or not that
+///   user already joined the room (WS delivery is best-effort when offline);
+/// - the legacy bare `rtc_invite` JSON frame is kept for older local clients;
+/// - invitees are recorded in `rtc_invites` so `/cancel` can ring them out
+///   even though they never became participants.
 pub fn handleRTCMeetingInvite(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const InviteReq = struct {
         roomID: []const u8,
         userIDs: [][]const u8,
+        /// true = video call, false/omitted = voice call.
+        video: ?bool = null,
+        /// Optional override; defaults to the persisted meeting name.
+        meetingName: ?[]const u8 = null,
+        /// Legacy caller hint. The token identity is authoritative; a
+        /// mismatching value is rejected instead of impersonated.
+        userID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(InviteReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const msg = try std.fmt.allocPrint(core.getAllocator(), "{{\"event\":\"rtc_invite\",\"roomID\":\"{s}\"}}", .{req.roomID});
-    defer core.getAllocator().free(msg);
-    for (req.userIDs) |uid| {
-        ws_module.pushToUser(uid, msg);
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (req.userID) |uid| {
+        if (!std.mem.eql(u8, uid, caller)) {
+            return sendFail(ctx, core.ErrorCode.forbidden, "cannot invite on behalf of another user");
+        }
     }
+
+    const allocator = core.getAllocator();
+    const meeting = rtc_pers.getMeeting(req.roomID) catch null;
+    const meeting_name: []const u8 = req.meetingName orelse (if (meeting) |m| m.meeting_name else "");
+    const video = req.video orelse false;
+
+    // Cancel fan-out bookkeeping; signalling must not fail because of it.
+    if (meeting != null) {
+        rtc_pers.recordInvites(req.roomID, caller, req.userIDs) catch |err| {
+            core.logJson(.{ .event = "rtc_invite_record_failed", .room = req.roomID, .err = @errorName(err) });
+        };
+    }
+
+    // Filter empty/self/duplicate ids (a ring to yourself is noise).
+    var targets = std.ArrayList([]const u8).empty;
+    defer targets.deinit(allocator);
+    for (req.userIDs) |uid| {
+        if (uid.len == 0 or std.mem.eql(u8, uid, caller)) continue;
+        var duplicate = false;
+        for (targets.items) |seen| {
+            if (std.mem.eql(u8, seen, uid)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) try targets.append(allocator, uid);
+    }
+    if (targets.items.len == 0) return sendOk(ctx, null);
+
+    const data = try callDataJson(allocator, video, meeting_name);
+    defer allocator.free(data);
+    pushSignal(targets.items, req.roomID, signal_invite, caller, data);
+
+    // Legacy local-client frame (1004 above remains the contract).
+    if (std.json.Stringify.valueAlloc(allocator, .{ .event = "rtc_invite", .roomID = req.roomID }, .{})) |legacy| {
+        defer allocator.free(legacy);
+        for (targets.items) |uid| ws_module.pushToUser(uid, legacy);
+    } else |_| {}
     return sendOk(ctx, null);
 }
 
@@ -172,6 +335,83 @@ pub fn handleRTCMeetingJoin(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     });
 }
 
+// ============================================================
+// SFU enforcement for moderation actions (kick / mute / video)
+// ============================================================
+//
+// The PostgreSQL update runs first and is authoritative. Media-plane error
+// policy (documented contract):
+// - signalling-only deployment (empty `[rtc] sfu_url`): 200 with
+//   `{sfuApplied:false,sfuReason:"not_configured"}` — no media plane exists,
+//   the participant row is the only enforcement;
+// - `sfu_url` set without key/secret: 503 (operator misconfiguration);
+// - SFU configured but the Twirp call failed: 503 with the SFU error text.
+//   The DB change is already committed and these calls are idempotent, so a
+//   client may safely retry the same request.
+
+fn respondSfuUnavailable(ctx: *http.Context, cfg: config_mod.RtcConfig) !bool {
+    if (rtc_sfu.isConfigured(cfg)) return false;
+    if (rtc_sfu.isMisconfigured(cfg)) {
+        try sendFail(ctx, 503, "SFU media plane is misconfigured (sfu_url requires api_key and api_secret)");
+        return true;
+    }
+    try sendOk(ctx, .{ .sfuApplied = false, .sfuReason = "not_configured" });
+    return true;
+}
+
+fn respondSfuResult(ctx: *http.Context, result: rtc_sfu.CallResult) !void {
+    switch (result) {
+        .ok => return sendOk(ctx, .{ .sfuApplied = true }),
+        .skipped => return sendOk(ctx, .{ .sfuApplied = false, .sfuReason = "not_configured" }),
+        .failed => |f| {
+            // 404 means the SFU no longer knows the participant/track
+            // (already disconnected or unpublished). The DB state is still
+            // authoritative and a future join re-applies it, so this is a
+            // non-fatal outcome rather than a failed moderation call.
+            if (f.status == 404) {
+                return sendOk(ctx, .{ .sfuApplied = false, .sfuReason = "not_connected" });
+            }
+            core.logJson(.{ .event = "rtc_sfu_moderation_failed", .status = f.status, .err = f.text() });
+            return sendFail(ctx, 503, f.text());
+        },
+    }
+}
+
+/// Shared mute/unmute path: `trackSID` selects LiveKit's hard track mute;
+/// without it the SFU revokes publish permission (see rtc_sfu.zig limits).
+fn applyMute(
+    ctx: *http.Context,
+    room_id: []const u8,
+    user_id: []const u8,
+    muted: bool,
+    track_sid: ?[]const u8,
+) !void {
+    const cfg = config_mod.getConfig().rtc;
+    if (try respondSfuUnavailable(ctx, cfg)) return;
+    var result = rtc_sfu.muteParticipant(core.getAllocator(), core.getIo(), cfg, room_id, user_id, muted, track_sid);
+    defer result.deinit(core.getAllocator());
+    return respondSfuResult(ctx, result);
+}
+
+/// LiveKit has no "mute camera by kind" admin call: video enforcement needs
+/// the published video track SID. Without one the flag stays a DB/UI state and
+/// the response says so explicitly instead of claiming the SFU was updated.
+fn applyVideoMute(
+    ctx: *http.Context,
+    room_id: []const u8,
+    user_id: []const u8,
+    muted: bool,
+    track_sid: ?[]const u8,
+) !void {
+    const cfg = config_mod.getConfig().rtc;
+    if (try respondSfuUnavailable(ctx, cfg)) return;
+    const sid = track_sid orelse return sendOk(ctx, .{ .sfuApplied = false, .sfuReason = "track_sid_required" });
+    if (sid.len == 0) return sendOk(ctx, .{ .sfuApplied = false, .sfuReason = "track_sid_required" });
+    var result = rtc_sfu.mutePublishedTrack(core.getAllocator(), core.getIo(), cfg, room_id, user_id, sid, muted);
+    defer result.deinit(core.getAllocator());
+    return respondSfuResult(ctx, result);
+}
+
 pub fn handleRTCMeetingKick(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const KickReq = struct {
         roomID: []const u8,
@@ -180,10 +420,18 @@ pub fn handleRTCMeetingKick(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     const req = ctx.bindJson(KickReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    const meeting = (try requireHost(ctx, req.roomID, "only the meeting host may kick participants")) orelse return;
+    if (std.mem.eql(u8, req.userID, meeting.host_user_id)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "the meeting host cannot be kicked");
+    }
     rtc_pers.removeParticipant(req.roomID, req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
-    return sendOk(ctx, null);
+    const cfg = config_mod.getConfig().rtc;
+    if (try respondSfuUnavailable(ctx, cfg)) return;
+    var result = rtc_sfu.removeParticipant(core.getAllocator(), core.getIo(), cfg, req.roomID, req.userID);
+    defer result.deinit(core.getAllocator());
+    return respondSfuResult(ctx, result);
 }
 
 pub fn handleRTCMeetingLeave(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -216,14 +464,19 @@ pub fn handleRTCMeetingMute(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     const MuteReq = struct {
         roomID: []const u8,
         userID: []const u8,
+        /// Optional LiveKit track SID for an immediate hard mute. Without it
+        /// the SFU call revokes publish permission (LiveKit drops already
+        /// published tracks when their source is no longer allowed).
+        trackSID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(MuteReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may mute participants")) orelse return;
     rtc_pers.setParticipantFlag(req.roomID, req.userID, "is_muted", true) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
-    return sendOk(ctx, null);
+    return applyMute(ctx, req.roomID, req.userID, true, req.trackSID);
 }
 
 pub fn handleRTCMeetingRecordStart(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -297,6 +550,10 @@ pub fn handleRTCMeetingRecordStop(ctx: *http.Context, _: *GatewayRoutes.State) a
     return sendOk(ctx, null);
 }
 
+/// Callee rejects/declines an invite. The host gets a targeted 1004
+/// `SignalResp` (`signalType=3`, `userID=decliner`) so its ringing UI can stop
+/// even when media never connected. The legacy bare `rtc_reject` frame is
+/// still emitted for older local clients.
 pub fn handleRTCMeetingReject(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const RejectReq = struct {
         roomID: []const u8,
@@ -305,13 +562,82 @@ pub fn handleRTCMeetingReject(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const req = ctx.bindJson(RejectReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (!std.mem.eql(u8, caller, req.userID)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "cannot reject on behalf of another user");
+    }
     const host = rtc_pers.getHostUserId(req.roomID) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     } orelse return sendOk(ctx, null);
-    const msg = try std.fmt.allocPrint(core.getAllocator(), "{{\"event\":\"rtc_reject\",\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ req.roomID, req.userID });
-    defer core.getAllocator().free(msg);
-    ws_module.pushToUser(host, msg);
+    if (std.mem.eql(u8, host, caller)) return sendOk(ctx, null);
+
+    const allocator = core.getAllocator();
+    const meeting = rtc_pers.getMeeting(req.roomID) catch null;
+    const meeting_name: []const u8 = if (meeting) |m| m.meeting_name else "";
+    const data = try callDataJson(allocator, false, meeting_name);
+    defer allocator.free(data);
+    pushSignal(&.{host}, req.roomID, signal_reject, caller, data);
+
+    if (std.json.Stringify.valueAlloc(allocator, .{
+        .event = "rtc_reject",
+        .roomID = req.roomID,
+        .userID = req.userID,
+    }, .{})) |legacy| {
+        defer allocator.free(legacy);
+        ws_module.pushToUser(host, legacy);
+    } else |_| {}
     return sendOk(ctx, null);
+}
+
+/// Host cancels the call before (or while) it rings:
+/// - verifies the caller is the current host (token identity, body hint must
+///   match when supplied);
+/// - pushes 1004 `signalType=5` to every participant + invitee;
+/// - closes the room unconditionally. Chosen semantics: a cancelled call has
+///   no owner, so an already-joined residual room would be an orphan. Clients
+///   that want to continue create a new room.
+pub fn handleRTCMeetingCancel(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const CancelReq = struct {
+        roomID: []const u8,
+        /// Optional; must match the token identity when present.
+        userID: ?[]const u8 = null,
+    };
+    const req = ctx.bindJson(CancelReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (req.userID) |uid| {
+        if (!std.mem.eql(u8, uid, caller)) {
+            return sendFail(ctx, core.ErrorCode.forbidden, "cannot cancel on behalf of another user");
+        }
+    }
+
+    const result = rtc_pers.cancelMeeting(req.roomID, caller) catch |err| {
+        return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
+    };
+    switch (result) {
+        .not_found => return sendFail(ctx, 404, "Not Found"),
+        .forbidden => return sendFail(ctx, core.ErrorCode.forbidden, "only the meeting host may cancel"),
+        .cancelled => |cancelled| {
+            const allocator = core.getAllocator();
+            if (cancelled.recipients.len > 0) {
+                const data = try callDataJson(allocator, false, cancelled.meeting.meeting_name);
+                defer allocator.free(data);
+                pushSignal(cancelled.recipients, req.roomID, signal_cancel, caller, data);
+
+                if (std.json.Stringify.valueAlloc(allocator, .{
+                    .event = "rtc_cancel",
+                    .roomID = req.roomID,
+                    .userID = caller,
+                }, .{})) |legacy| {
+                    defer allocator.free(legacy);
+                    for (cancelled.recipients) |uid| ws_module.pushToUser(uid, legacy);
+                } else |_| {}
+            }
+            teardownSfuRoom(req.roomID);
+            return sendOk(ctx, null);
+        },
+    }
 }
 
 pub fn handleRTCMeetingSetLayout(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -372,42 +698,50 @@ pub fn handleRTCMeetingUnmute(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const UnmuteReq = struct {
         roomID: []const u8,
         userID: []const u8,
+        trackSID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(UnmuteReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may unmute participants")) orelse return;
     rtc_pers.setParticipantFlag(req.roomID, req.userID, "is_muted", false) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
-    return sendOk(ctx, null);
+    return applyMute(ctx, req.roomID, req.userID, false, req.trackSID);
 }
 
 pub fn handleRTCMeetingVideoOff(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const VideoReq = struct {
         roomID: []const u8,
         userID: []const u8,
+        /// Optional SID of the published camera track (required for SFU
+        /// enforcement; LiveKit cannot mute "the camera" without it).
+        trackSID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(VideoReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may disable participant video")) orelse return;
     rtc_pers.setParticipantFlag(req.roomID, req.userID, "is_video_on", false) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
-    return sendOk(ctx, null);
+    return applyVideoMute(ctx, req.roomID, req.userID, true, req.trackSID);
 }
 
 pub fn handleRTCMeetingVideoOn(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const VideoReq = struct {
         roomID: []const u8,
         userID: []const u8,
+        trackSID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(VideoReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may enable participant video")) orelse return;
     rtc_pers.setParticipantFlag(req.roomID, req.userID, "is_video_on", true) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
-    return sendOk(ctx, null);
+    return applyVideoMute(ctx, req.roomID, req.userID, false, req.trackSID);
 }
 
 // ============================================================
@@ -438,7 +772,7 @@ fn notifyRoomEvent(room_id: []const u8, actor: []const u8, event: []const u8, re
 
     // 1004: server-originated signal (signal_type 0 = state event; the JSON
     // data field carries the concrete change).
-    ws_module.pushSignalToUsers(recipients, room_id, 0, actor, payload);
+    pushSignal(recipients, room_id, 0, actor, payload);
 
     const now = core.unixNowSeconds();
     const conversation_id = std.fmt.allocPrint(allocator, "n_{s}", .{room_id}) catch return;

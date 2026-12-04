@@ -6,7 +6,10 @@
 //! - access tokens: LiveKit-shaped JWT (HS256) with a `video` grant, signed
 //!   locally with `[rtc] api_secret` (no SFU round-trip on join);
 //! - room lifecycle + recording: LiveKit Twirp HTTP endpoints called through
-//!   `curl` with a short-lived admin token (`Authorization: Bearer ...`).
+//!   `curl` with a short-lived admin token (`Authorization: Bearer ...`);
+//! - moderation (kick / mute): `RoomService/RemoveParticipant`,
+//!   `RoomService/MutePublishedTrack` and `RoomService/UpdateParticipant`
+//!   through the same curl + roomAdmin-token path.
 //!
 //! Swapping SFUs (mediasoup/Janus/Jitsi) means re-implementing the endpoint
 //! paths/bodies here; handlers and persistence stay untouched.
@@ -266,6 +269,9 @@ pub fn sfuToken(allocator: std.mem.Allocator, user_id: []const u8, room: []const
 
 pub const create_room_path = "/twirp/livekit.RoomService/CreateRoom";
 pub const delete_room_path = "/twirp/livekit.RoomService/DeleteRoom";
+pub const remove_participant_path = "/twirp/livekit.RoomService/RemoveParticipant";
+pub const mute_published_track_path = "/twirp/livekit.RoomService/MutePublishedTrack";
+pub const update_participant_path = "/twirp/livekit.RoomService/UpdateParticipant";
 pub const start_recording_path = "/twirp/livekit.Egress/StartRoomCompositeEgress";
 pub const stop_recording_path = "/twirp/livekit.Egress/StopEgress";
 
@@ -275,6 +281,34 @@ const CreateRoomBody = struct {
 
 const DeleteRoomBody = struct {
     room: []const u8,
+};
+
+const RemoveParticipantBody = struct {
+    room: []const u8,
+    identity: []const u8,
+};
+
+const MutePublishedTrackBody = struct {
+    room: []const u8,
+    identity: []const u8,
+    trackSid: []const u8,
+    muted: bool,
+};
+
+/// Subset of LiveKit's `ParticipantPermission`. `canSubscribe` is restated so
+/// the server-side update does not accidentally strip subscription rights;
+/// `canPublishData` is explicit because LiveKit replaces the permission object
+/// wholesale and an absent bool would silently disable data messages.
+const ParticipantPermission = struct {
+    canPublish: bool,
+    canPublishData: bool,
+    canSubscribe: bool = true,
+};
+
+const UpdateParticipantBody = struct {
+    room: []const u8,
+    identity: []const u8,
+    permission: ParticipantPermission,
 };
 
 const FileOutput = struct {
@@ -306,13 +340,14 @@ pub fn createRoom(allocator: std.mem.Allocator, io: std.Io, cfg: config_mod.RtcC
     return call(allocator, io, cfg, .create, null, create_room_path, body);
 }
 
-/// Best-effort room teardown on meeting close.
+/// Best-effort room teardown on meeting close. LiveKit's DeleteRoom is
+/// guarded by `roomCreate` (not roomAdmin), so the grant here is create-scoped.
 pub fn deleteRoom(allocator: std.mem.Allocator, io: std.Io, cfg: config_mod.RtcConfig, room: []const u8) CallResult {
     const body = std.json.Stringify.valueAlloc(allocator, DeleteRoomBody{ .room = room }, .{}) catch {
         return oomFailure();
     };
     defer allocator.free(body);
-    return call(allocator, io, cfg, .room_admin, room, delete_room_path, body);
+    return call(allocator, io, cfg, .create, null, delete_room_path, body);
 }
 
 /// Start a room-composite recording. On success `ok` carries the egress id
@@ -363,6 +398,115 @@ fn parseEgressId(allocator: std.mem.Allocator, body: []const u8) !?[]const u8 {
     const id = parsed.value.egressId orelse return null;
     if (id.len == 0) return null;
     return try allocator.dupe(u8, id);
+}
+
+// ============================================================
+// Moderation (kick / mute) — LiveKit RoomService Twirp
+// ============================================================
+//
+// LiveKit's admin surface is coarse: a room-scoped `roomAdmin` grant can
+// remove a participant from the media session and mute individual published
+// tracks. Two limitations are inherent to the protocol and are surfaced to
+// callers by the handlers:
+//
+// - MutePublishedTrack needs the *track SID*, which only the client that
+//   published the track knows. Without it zim falls back to
+//   UpdateParticipant permission (`canPublish=false`), which LiveKit applies
+//   as a publisher-side hard mute (new tracks refused, offending published
+//   tracks dropped).
+// - There is no "mute by kind" admin call; a video-only mute therefore also
+//   needs the video track SID.
+
+/// Kick one participant out of the SFU room (`RoomService/RemoveParticipant`).
+/// LiveKit answers 404 when the identity is not connected; callers treat the
+/// PostgreSQL removal as authoritative and report the SFU failure separately.
+pub fn removeParticipant(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    cfg: config_mod.RtcConfig,
+    room: []const u8,
+    identity: []const u8,
+) CallResult {
+    const body = std.json.Stringify.valueAlloc(allocator, RemoveParticipantBody{
+        .room = room,
+        .identity = identity,
+    }, .{}) catch return oomFailure();
+    defer allocator.free(body);
+    return call(allocator, io, cfg, .room_admin, room, remove_participant_path, body);
+}
+
+/// Mute/unmute one published track by SID (`RoomService/MutePublishedTrack`).
+/// This is the track-scoped hard mute; when the caller does not know the SID,
+/// use `setParticipantCanPublish` (participant-level permission).
+pub fn mutePublishedTrack(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    cfg: config_mod.RtcConfig,
+    room: []const u8,
+    identity: []const u8,
+    track_sid: []const u8,
+    muted: bool,
+) CallResult {
+    const body = std.json.Stringify.valueAlloc(allocator, MutePublishedTrackBody{
+        .room = room,
+        .identity = identity,
+        .trackSid = track_sid,
+        .muted = muted,
+    }, .{}) catch return oomFailure();
+    defer allocator.free(body);
+    return call(allocator, io, cfg, .room_admin, room, mute_published_track_path, body);
+}
+
+/// Participant-level publish permission (`RoomService/UpdateParticipant`).
+/// Revoking `canPublish` is a publisher-side hard mute: LiveKit refuses new
+/// tracks and drops already-published tracks whose source is no longer
+/// allowed. This is the fallback when the moderator does not know the SID.
+pub fn setParticipantCanPublish(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    cfg: config_mod.RtcConfig,
+    room: []const u8,
+    identity: []const u8,
+    can_publish: bool,
+) CallResult {
+    const body = std.json.Stringify.valueAlloc(allocator, UpdateParticipantBody{
+        .room = room,
+        .identity = identity,
+        .permission = .{ .canPublish = can_publish, .canPublishData = can_publish },
+    }, .{}) catch return oomFailure();
+    defer allocator.free(body);
+    return call(allocator, io, cfg, .room_admin, room, update_participant_path, body);
+}
+
+/// Preferred mute path: hard-mute the reported track when the caller supplied
+/// a SID, otherwise revoke publish permission. If the SID is stale (the
+/// client unpublished the track while muted) the permission fallback still
+/// enforces the moderator's intent instead of failing the whole action.
+pub fn muteParticipant(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    cfg: config_mod.RtcConfig,
+    room: []const u8,
+    identity: []const u8,
+    muted: bool,
+    track_sid: ?[]const u8,
+) CallResult {
+    if (track_sid) |sid| {
+        if (sid.len > 0) {
+            const scoped = mutePublishedTrack(allocator, io, cfg, room, identity, sid, muted);
+            switch (scoped) {
+                .ok, .skipped => return scoped,
+                .failed => |primary| {
+                    const fallback = setParticipantCanPublish(allocator, io, cfg, room, identity, !muted);
+                    switch (fallback) {
+                        .ok, .skipped => return fallback,
+                        .failed => return .{ .failed = primary },
+                    }
+                },
+            }
+        }
+    }
+    return setParticipantCanPublish(allocator, io, cfg, room, identity, !muted);
 }
 
 /// Run one SFU HTTP call through `curl`. The body/URL are owned by the
@@ -837,12 +981,12 @@ const FakeSfu = struct {
     listener: std.Io.net.Server,
     running: std.atomic.Value(bool) = std.atomic.Value(bool).init(true),
     count: usize = 0,
-    paths: [4][128]u8 = undefined,
-    path_lens: [4]usize = .{ 0, 0, 0, 0 },
-    bodies: [4][512]u8 = undefined,
-    body_lens: [4]usize = .{ 0, 0, 0, 0 },
-    auth: [4][512]u8 = undefined,
-    auth_lens: [4]usize = .{ 0, 0, 0, 0 },
+    paths: [8][128]u8 = undefined,
+    path_lens: [8]usize = .{ 0, 0, 0, 0, 0, 0, 0, 0 },
+    bodies: [8][512]u8 = undefined,
+    body_lens: [8]usize = .{ 0, 0, 0, 0, 0, 0, 0, 0 },
+    auth: [8][512]u8 = undefined,
+    auth_lens: [8]usize = .{ 0, 0, 0, 0, 0, 0, 0, 0 },
 
     fn run(self: *FakeSfu) void {
         const io = std.testing.io;
@@ -1014,7 +1158,65 @@ test "rtc_sfu: create/record/stop/delete reach the SFU with the expected payload
     try testing.expect(deleted == .ok);
     try testing.expectEqualStrings(delete_room_path, fake.paths[3][0..fake.path_lens[3]]);
     try testing.expectEqualStrings("{\"room\":\"room_wire\"}", fake.bodies[3][0..fake.body_lens[3]]);
-    try checkCapturedJwt(allocator, fake.auth[3][0..fake.auth_lens[3]], "roomAdmin");
+    // DeleteRoom is create-scoped in LiveKit (EnsureCreatePermission).
+    try checkCapturedJwt(allocator, fake.auth[3][0..fake.auth_lens[3]], "roomCreate");
+}
+
+test "rtc_sfu: kick/mute reach the SFU with Twirp shapes and roomAdmin grant" {
+    const allocator = testing.allocator;
+
+    const addr = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
+    var fake = FakeSfu{ .listener = try addr.listen(testing.io, .{ .reuse_address = true }) };
+    defer fake.listener.deinit(testing.io);
+    const port = fake.listener.socket.address.getPort();
+
+    var thread = try std.Thread.spawn(.{}, FakeSfu.run, .{&fake});
+    defer {
+        fake.running.store(false, .release);
+        thread.join();
+    }
+
+    const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}", .{port});
+    defer allocator.free(url);
+    const cfg = testConfig(url);
+
+    // 1) Kick → RoomService/RemoveParticipant
+    var kicked = removeParticipant(allocator, testing.io, cfg, "room_wire", "user-9");
+    defer kicked.deinit(allocator);
+    try testing.expect(kicked == .ok);
+    try testing.expectEqualStrings(remove_participant_path, fake.paths[0][0..fake.path_lens[0]]);
+    try testing.expectEqualStrings(
+        "{\"room\":\"room_wire\",\"identity\":\"user-9\"}",
+        fake.bodies[0][0..fake.body_lens[0]],
+    );
+    try checkCapturedJwt(allocator, fake.auth[0][0..fake.auth_lens[0]], "roomAdmin");
+
+    // 2) Hard mute with a track SID → RoomService/MutePublishedTrack
+    var track_muted = mutePublishedTrack(allocator, testing.io, cfg, "room_wire", "user-9", "TR_abc", true);
+    defer track_muted.deinit(allocator);
+    try testing.expect(track_muted == .ok);
+    try testing.expectEqualStrings(mute_published_track_path, fake.paths[1][0..fake.path_lens[1]]);
+    try testing.expectEqualStrings(
+        "{\"room\":\"room_wire\",\"identity\":\"user-9\",\"trackSid\":\"TR_abc\",\"muted\":true}",
+        fake.bodies[1][0..fake.body_lens[1]],
+    );
+    try checkCapturedJwt(allocator, fake.auth[1][0..fake.auth_lens[1]], "roomAdmin");
+
+    // 3) No SID → participant-level permission fallback (UpdateParticipant)
+    var perm_muted = muteParticipant(allocator, testing.io, cfg, "room_wire", "user-9", true, null);
+    defer perm_muted.deinit(allocator);
+    try testing.expect(perm_muted == .ok);
+    try testing.expectEqualStrings(update_participant_path, fake.paths[2][0..fake.path_lens[2]]);
+    const perm_body = fake.bodies[2][0..fake.body_lens[2]];
+    try testing.expect(std.mem.indexOf(u8, perm_body, "\"permission\":{\"canPublish\":false") != null);
+    try checkCapturedJwt(allocator, fake.auth[2][0..fake.auth_lens[2]], "roomAdmin");
+
+    // 4) Unmute with the SID → MutePublishedTrack(muted=false)
+    var track_unmuted = muteParticipant(allocator, testing.io, cfg, "room_wire", "user-9", false, "TR_abc");
+    defer track_unmuted.deinit(allocator);
+    try testing.expect(track_unmuted == .ok);
+    try testing.expectEqualStrings(mute_published_track_path, fake.paths[3][0..fake.path_lens[3]]);
+    try testing.expect(std.mem.indexOf(u8, fake.bodies[3][0..fake.body_lens[3]], "\"muted\":false") != null);
 }
 
 test "rtc_sfu: unreachable SFU maps to a readable failure" {

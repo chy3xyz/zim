@@ -12,14 +12,41 @@ import 'widgets/rtc_controls.dart';
 ///
 /// Renders one of: loading, error, signalling-only, or the connected media
 /// stage (remote grid + local PiP + controls).
-class RtcCallPage extends StatelessWidget {
+class RtcCallPage extends StatefulWidget {
   RtcCallPage({super.key, RtcCallLogic? logic})
       : logic = logic ?? Get.find<RtcCallLogic>();
 
   final RtcCallLogic logic;
 
+  @override
+  State<RtcCallPage> createState() => _RtcCallPageState();
+}
+
+class _RtcCallPageState extends State<RtcCallPage> {
   static const _background = Color(0xFF101114);
   static const _panel = Color(0xFF1B1D23);
+
+  RtcCallLogic get logic => widget.logic;
+
+  late final Worker _dismissWorker;
+
+  @override
+  void initState() {
+    super.initState();
+    // Peer reject (1004 signalType=3) / cancel (5) ends the outgoing call and
+    // asks the page to close itself (the logic already showed the toast).
+    _dismissWorker = ever<bool>(logic.dismissRequested, (dismiss) {
+      if (!dismiss || !mounted) return;
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) navigator.pop();
+    });
+  }
+
+  @override
+  void dispose() {
+    _dismissWorker.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -798,6 +825,13 @@ class RtcCallPage extends StatelessWidget {
 
   Future<void> _onLeavePressed(BuildContext context) async {
     if (logic.status.value == RtcCallStatus.ended) {
+      if (context.mounted) Navigator.of(context).pop();
+      return;
+    }
+    // Outgoing call still ringing: leaving is a cancel, no "end meeting"
+    // choice is meaningful before anyone answered.
+    if (logic.isRinging) {
+      await logic.leave();
       if (context.mounted) Navigator.of(context).pop();
       return;
     }
