@@ -375,6 +375,25 @@ pub fn secureRandomBytes(buf: []u8) void {
     }
 }
 
+/// Constant-time comparison for shared secrets (admin header, metrics bearer
+/// token, SFU webhook secret, …).
+///
+/// The loop never exits early and folds length differences into the result, so
+/// the time spent is independent of *where* two equal-length values differ.
+/// Use this instead of `std.mem.eql` for every credential comparison.
+pub fn secretEquals(a: []const u8, b: []const u8) bool {
+    var diff: u8 = if (a.len == b.len) 0 else 1;
+    const n = @min(a.len, b.len);
+    for (0..n) |i| diff |= a[i] ^ b[i];
+    if (a.len > n) for (a[n..]) |_| {
+        diff |= 1;
+    };
+    if (b.len > n) for (b[n..]) |_| {
+        diff |= 1;
+    };
+    return diff == 0;
+}
+
 /// Write `data` to a fresh 0600 temp file. Used for `curl --config <path>`
 /// files: bearer tokens and shared secrets must never appear in argv, where
 /// `/proc/<pid>/cmdline` (Linux) and `ps` (macOS) expose them to co-tenants.

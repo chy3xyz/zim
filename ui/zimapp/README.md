@@ -39,6 +39,14 @@ A OpenIM flutter demo, only support android and ios.
 
 ##### 3，替换 openim/openim_common/lib/src/config.dart 文件里的服务器地址为自己的服务器地址
 
+##### 3.1，可选：Firebase/FCM 与蒲公英更新检测
+
+两者默认关闭，仓库不包含任何 OpenIM 演示项目的 Firebase/Pgyer 凭据。
+需要推送或应用内更新时，按 [docs/firebase-setup.md](docs/firebase-setup.md)
+放置 `google-services.json` / `GoogleService-Info.plist`，或通过
+`--dart-define` 注入 Firebase / Pgyer 配置。未配置时应用正常运行，FCM
+与更新检查为 no-op。
+
 ##### 4，连接并选择真机
 
 ##### 5，执行  melos pub_get

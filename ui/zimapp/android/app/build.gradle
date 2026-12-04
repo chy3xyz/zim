@@ -2,8 +2,17 @@ plugins {
     id 'com.android.application'
     id 'kotlin-android'
     id 'dev.flutter.flutter-gradle-plugin'
-    id 'com.google.gms.google-services'
     id 'com.huawei.agconnect'
+}
+
+// Firebase is optional: google-services.json is intentionally not committed
+// (see docs/firebase-setup.md). Applying the plugin without the file fails the
+// build, so only apply it when a real per-deployment file is present.
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+    logger.lifecycle('google-services.json found: Firebase Messaging enabled.')
+} else {
+    logger.lifecycle('google-services.json not found: Firebase Messaging disabled for this build.')
 }
 
 def localProperties = new Properties()

@@ -34,6 +34,13 @@ require_strong_secret: true
 # When set, /metrics requires "Authorization: Bearer <token>".
 token: ""
 
+[admin]
+# Shared secret for the X-Admin-Secret header on the admin surface.
+# Leave empty to fall back to [jwt] secret (startup warns); production should
+# set a separate value via ZIM_ADMIN_SECRET so leaking the token signer does
+# not also grant admin rights.
+secret: ""
+
 [auth]
 expose_verification_code: false
 code_delivery_url: ""

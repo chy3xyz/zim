@@ -40,6 +40,15 @@ pub const MetricsConfig = struct {
     token: []const u8 = "",
 };
 
+pub const AdminConfig = struct {
+    /// Shared secret for the `X-Admin-Secret` header on the admin surface.
+    ///
+    /// Empty (the default) falls back to `[jwt] secret` for backward
+    /// compatibility; startup logs a warning recommending a separate value so
+    /// leaking the token signer does not also grant admin rights.
+    secret: []const u8 = "",
+};
+
 pub const RedisConfig = struct {
     host: []const u8,
     port: u16,
@@ -148,6 +157,7 @@ pub const Config = struct {
     gateway: GatewayConfig,
     jwt: JwtConfig,
     metrics: MetricsConfig = .{},
+    admin: AdminConfig = .{},
     auth: AuthConfig = .{},
     redis: RedisConfig,
     queue: QueueConfig,

@@ -133,6 +133,36 @@ test "security: weak JWT + object-storage secret predicates" {
     try std.testing.expect(!config_mod.isWeakObjectStorageSecret("AKIAEXAMPLE", "a-strong-random-bucket-secret"));
 }
 
+test "security: constant-time secret compare + admin secret fallback" {
+    const config_mod = @import("modules/config.zig");
+
+    // Constant-time compare: equality, differing content, prefix/suffix and
+    // length mismatches all behave like a normal equality operator.
+    try std.testing.expect(core.secretEquals("", ""));
+    try std.testing.expect(core.secretEquals("admin-secret", "admin-secret"));
+    try std.testing.expect(!core.secretEquals("admin-secret", "admin-secreT"));
+    try std.testing.expect(!core.secretEquals("admin-secret", "admin-secret-longer"));
+    try std.testing.expect(!core.secretEquals("admin-secret-longer", "admin-secret"));
+    try std.testing.expect(!core.secretEquals("", "x"));
+
+    // [admin] secret when set; otherwise the legacy [jwt] secret fallback.
+    var cfg = config_mod.defaultConfig();
+    cfg.jwt.secret = "jwt-signing-secret-0123456789abcdef";
+    cfg.admin.secret = "";
+    try std.testing.expect(config_mod.adminSecretIsFallback(cfg));
+    try std.testing.expectEqualStrings(
+        "jwt-signing-secret-0123456789abcdef",
+        config_mod.effectiveAdminSecret(cfg),
+    );
+
+    cfg.admin.secret = "separate-admin-secret-0123456789ab";
+    try std.testing.expect(!config_mod.adminSecretIsFallback(cfg));
+    try std.testing.expectEqualStrings(
+        "separate-admin-secret-0123456789ab",
+        config_mod.effectiveAdminSecret(cfg),
+    );
+}
+
 test "auth: password change upgrades storage and invalidates old password" {
     const allocator = std.testing.allocator;
     var ctx = IntegrationCtx.init(allocator) orelse return;
@@ -4134,7 +4164,8 @@ test "admin: allow_register toggle + user blocks + secret gate" {
     const admin_mod = @import("modules/admin.zig");
     const config_mod = @import("modules/config.zig");
     const arena = ctx.arena_ptr.allocator();
-    const secret = config_mod.getConfig().jwt.secret;
+    // Effective admin credential: [admin] secret when set, else [jwt] secret.
+    const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
 
     // --- allow_register toggle ---
     try admin_pers.setAllowRegister(false);
@@ -4197,10 +4228,10 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
     const third_mod = @import("modules/third.zig");
     const zent_db = @import("zent_db.zig");
     const arena = ctx.arena_ptr.allocator();
-    const secret = config_mod.getConfig().jwt.secret;
+    const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
     if (config_mod.isWeakJwtSecret(secret)) return;
 
-    // Built-in admin account (password = [jwt] secret).
+    // Built-in admin account (password = effective admin secret).
     try admin_mod.ensureAdminSeed();
     const admin_tok = try auth_mod.loginWithPassword("admin", secret, 1);
 
@@ -4232,7 +4263,27 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
         .{ "X-Admin-Secret", secret },
     };
     const token_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "token", admin_tok.token }};
+    const wrong_secret_headers = [_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", admin_tok.token },
+        .{ "X-Admin-Secret", "definitely-not-the-admin-secret" },
+    };
     const kit = kit_arena.allocator();
+
+    // A valid token + app-manager account is still not enough without the
+    // admin secret (constant-time compare path).
+    var no_secret = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
+        .body = "{}",
+        .headers = &token_headers,
+    });
+    defer no_secret.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, no_secret.body, "\"errCode\":0") == null);
+
+    var wrong_secret = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
+        .body = "{}",
+        .headers = &wrong_secret_headers,
+    });
+    defer wrong_secret.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, wrong_secret.body, "\"errCode\":0") == null);
 
     // --- allow_register POST aliases ---
     var get_reg = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{

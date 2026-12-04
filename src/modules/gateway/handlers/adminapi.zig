@@ -25,9 +25,12 @@ const sendFail = helpers.sendFail;
 /// Returns the authenticated operator (the audit actor) on success.
 fn requireAdminCaller(ctx: *http.Context) ?[]const u8 {
     const cfg = config_mod.getConfig();
-    if (config_mod.isWeakJwtSecret(cfg.jwt.secret)) return null;
+    const admin_secret = config_mod.effectiveAdminSecret(cfg);
+    if (config_mod.isWeakJwtSecret(admin_secret)) return null;
     const provided = ctx.header("X-Admin-Secret") orelse return null;
-    if (!std.mem.eql(u8, provided, cfg.jwt.secret)) return null;
+    // Constant-time: a byte-diff compare (core.secretEquals) instead of
+    // std.mem.eql's early exit.
+    if (!core.secretEquals(provided, admin_secret)) return null;
     // A valid token is not enough: the token owner must be an app manager.
     const caller = helpers.getAuthenticatedUserID(ctx) orelse return null;
     const user = user_mod.getUser(caller) catch null;

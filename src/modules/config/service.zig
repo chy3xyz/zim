@@ -137,6 +137,7 @@ pub const ConfigService = struct {
                 .require_strong_secret = true,
             },
             .metrics = .{ .token = "" },
+            .admin = .{ .secret = "" },
             .auth = .{
                 .expose_verification_code = false,
                 .code_delivery_url = "",
@@ -273,6 +274,7 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("jwt.expiry_hours")) |v| cfg.jwt.expiry_hours = parseUInt(u32, v, cfg.jwt.expiry_hours);
     if (map.get("jwt.require_strong_secret")) |v| cfg.jwt.require_strong_secret = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n\"'"), "true");
     if (map.get("metrics.token")) |v| cfg.metrics.token = try dupeStr(allocator, v);
+    if (map.get("admin.secret")) |v| cfg.admin.secret = try dupeStr(allocator, v);
 
     if (map.get("auth.expose_verification_code")) |v| cfg.auth.expose_verification_code = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n\"'"), "true");
     if (map.get("auth.code_delivery_url")) |v| cfg.auth.code_delivery_url = try dupeStr(allocator, v);
@@ -360,6 +362,7 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     if (parseString(c, "region:", "gateway")) |v| cfg.gateway.region = try dupeStr(allocator, v);
 
     if (parseString(c, "secret:", "jwt")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
+    if (parseString(c, "secret:", "admin")) |v| cfg.admin.secret = try dupeStr(allocator, v);
     if (parseString(c, "expose_verification_code:", "auth")) |v| {
         cfg.auth.expose_verification_code = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n"), "true");
     }

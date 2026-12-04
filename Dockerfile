@@ -29,7 +29,7 @@ COPY --from=deps /zig_ws /zig_ws
 COPY . /app
 RUN cd src && zig build -Doptimize=ReleaseFast --prefix /out
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:12.12-slim AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libpq5 libsqlite3-0 libmariadb3 ca-certificates tzdata curl \

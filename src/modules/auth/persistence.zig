@@ -184,7 +184,7 @@ pub const AuthPersistence = struct {
             ) catch return false) orelse return false;
             defer zent.sql_scan.freeDto(StoredCode, self.allocator, &stored);
             if (core.unixNowSeconds() > stored.expire_time) return false;
-            if (!std.mem.eql(u8, stored.code, code)) return false;
+            if (!core.secretEquals(stored.code, code)) return false;
 
             // One-time use: consume the code on successful verification. If the
             // delete fails the code would stay replayable — fail closed so the
@@ -203,7 +203,7 @@ pub const AuthPersistence = struct {
         const row = result.rows[0];
         const expire_time = std.fmt.parseInt(i64, row[1], 10) catch return false;
         if (core.unixNowSeconds() > expire_time) return false;
-        if (!std.mem.eql(u8, row[0], code)) return false;
+        if (!core.secretEquals(row[0], code)) return false;
 
         // One-time use: consume the code on successful verification
         _ = self.db.execParams("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch |err| {

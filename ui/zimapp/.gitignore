@@ -44,6 +44,17 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Firebase / FCM deployment configuration. Never commit real project files;
+# copy the matching *.example template and keep the result local.
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+/firebase.json
+
+# FlutterFire-generated options. The committed stub in openim_common is used by
+# default; local per-deployment overrides should be marked skip-worktree:
+#   git update-index --skip-worktree openim_common/lib/src/controller/firebase_options.dart
+openim_common/lib/src/controller/firebase_options.dart
 flutter_openim_sdk/example/android/.gradle
 *.bak
 local_plugin/*/example/

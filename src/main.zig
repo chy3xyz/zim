@@ -623,6 +623,15 @@ pub fn main(init: std.process.Init) !void {
     if (weak_secret) {
         core.logWarn("JWT secret is the default value — set [jwt] secret in config.yaml before production!", .{});
     }
+    // Admin surface credential: separate from the JWT signer by default is an
+    // operational hardening win (leaking one no longer grants the other).
+    if (config.adminSecretIsFallback(cfg)) {
+        core.logJson(.{
+            .event = "admin_secret_fallback",
+            .level = "warn",
+            .message = "[admin] secret is empty; X-Admin-Secret (and /auth/get_admin_token) fall back to [jwt] secret. Set a separate [admin] secret (ZIM_ADMIN_SECRET) in production.",
+        });
+    }
     // Object-storage defaults (`zim` / `zim-secret`) are in every template.
     // Warn instead of refusing boot: media uploads are optional for many
     // deployments, and a hard failure here would also block DB-only setups.

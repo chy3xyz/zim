@@ -18,8 +18,13 @@ import flutter_local_notifications
             GeneratedPluginRegistrant.register(with: registry)
         }
 
-        FirebaseApp.configure()
-        
+        // Firebase is optional. The plist is not committed (see
+        // docs/firebase-setup.md); when it is absent, Dart-side
+        // Firebase.initializeApp(options:) configures Firebase instead.
+        if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
+            FirebaseApp.configure()
+        }
+
         GeneratedPluginRegistrant.register(with: self)
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
     }

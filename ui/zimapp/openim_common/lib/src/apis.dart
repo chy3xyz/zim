@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
@@ -413,24 +414,45 @@ class Apis {
     );
   }
 
+  /// Pgyer update-check credentials, injected at build time.
+  ///
+  /// The OpenIM demo keys are intentionally not committed. Provide both via
+  /// `--dart-define=PGYER_API_KEY=...` / `--dart-define=PGYER_APP_KEY=...`
+  /// when building a distribution that should check for Pgyer updates.
+  static const String pgyerApiKey = String.fromEnvironment('PGYER_API_KEY');
+  static const String pgyerAppKey = String.fromEnvironment('PGYER_APP_KEY');
+
+  /// True when both Pgyer values were injected at build time.
+  static bool get pgyerConfigured =>
+      pgyerApiKey.isNotEmpty && pgyerAppKey.isNotEmpty;
+
   /// 蒲公英更新检测
-  static Future<UpgradeInfoV2> checkUpgradeV2() {
-    return dio.post<Map<String, dynamic>>(
+  ///
+  /// Returns null (treated as "no update" by callers) without any network
+  /// request when [pgyerConfigured] is false.
+  static Future<UpgradeInfoV2?> checkUpgradeV2() async {
+    if (!pgyerConfigured) {
+      debugPrint(
+        'Pgyer update check disabled: PGYER_API_KEY/PGYER_APP_KEY not set.',
+      );
+      return null;
+    }
+
+    final resp = await dio.post<Map<String, dynamic>>(
       'https://www.pgyer.com/apiv2/app/check',
       options: Options(
         contentType: 'application/x-www-form-urlencoded',
       ),
       data: {
-        '_api_key': '6f43600074306e8bc506ed0cd3275e9e',
-        'appKey': 'd674f8c66f9247d69fd8b66ca8a28ae7',
+        '_api_key': pgyerApiKey,
+        'appKey': pgyerAppKey,
       },
-    ).then((resp) {
-      Map<String, dynamic> map = resp.data!;
-      if (map['code'] == 0) {
-        return UpgradeInfoV2.fromJson(map['data']);
-      }
-      return Future.error(map);
-    });
+    );
+    final map = resp.data ?? const <String, dynamic>{};
+    if (map['code'] == 0) {
+      return UpgradeInfoV2.fromJson(map['data']);
+    }
+    throw map;
   }
 
   /// discoverPageURL

@@ -11,8 +11,6 @@ import 'package:jpush_flutter/jpush_flutter.dart';
 import 'package:jpush_flutter/jpush_interface.dart';
 import 'package:openim_common/openim_common.dart';
 
-import 'firebase_options.dart';
-
 enum PushType { getui, fcm, jPush, none }
 
 class PushConfig {
@@ -171,15 +169,34 @@ class GetuiPushService implements IPushService {
 }
 
 class FCMPushService implements IPushService {
+  static bool _missingConfigLogged = false;
+
   bool _isInitialized = false;
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
   StreamSubscription<RemoteMessage>? _backgroundSubscription;
 
   FCMPushService(PushConfig config);
 
+  /// Firebase is optional. Without generated config files / `--dart-define`
+  /// values the app must keep running; FCM is simply disabled.
+  static void _logMissingConfigOnce() {
+    if (_missingConfigLogged) return;
+    _missingConfigLogged = true;
+    // Use debugPrint (not Logger.print) so this path never touches plugins
+    // while running under `flutter test`.
+    debugPrint(
+      'FCM disabled: Firebase is not configured. '
+      'See docs/firebase-setup.md for setup instructions.',
+    );
+  }
+
   @override
   Future<void> initialize() async {
     if (_isInitialized) return;
+    if (!DefaultFirebaseOptions.isConfigured) {
+      _logMissingConfigOnce();
+      return;
+    }
 
     try {
       if (PlatformCaps.isAndroid) {
@@ -190,8 +207,12 @@ class FCMPushService implements IPushService {
         }
       }
 
-      await Firebase.initializeApp(
-          options: DefaultFirebaseOptions.currentPlatform);
+      // A native plist + AppDelegate.configure() may already have created the
+      // default app; initializing twice throws "duplicate-app".
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(
+            options: DefaultFirebaseOptions.currentPlatform);
+      }
       await _requestPermission();
       _configureNotifications();
       _isInitialized = true;
@@ -234,6 +255,11 @@ class FCMPushService implements IPushService {
   Future<void> login(String alias,
       {void Function(String token)? onTokenRefresh}) async {
     if (!_isInitialized) {
+      if (!DefaultFirebaseOptions.isConfigured) {
+        // No FCM token registration when Firebase is disabled.
+        _logMissingConfigOnce();
+        return;
+      }
       throw Exception('Service not initialized');
     }
 
@@ -269,11 +295,13 @@ class FCMPushService implements IPushService {
 
   @override
   Future<void> setBadge(int badge) async {
+    if (!_isInitialized) return;
     Logger.print('FCM setBadge not supported directly');
   }
 
   @override
   Future<void> resetBadge() async {
+    if (!_isInitialized) return;
     Logger.print('FCM resetBadge not supported directly');
   }
 

@@ -305,7 +305,7 @@ pub const AuthService = struct {
 
         // Support both MD5 hashes (Flutter) and PBKDF2 hashes (web/admin)
         const hash_matches = if (user.?.password_hash.len == 32)
-            std.mem.eql(u8, input_hash, user.?.password_hash)
+            core.secretEquals(input_hash, user.?.password_hash)
         else
             user_mod.verifyPassword(user_id, password);
 
@@ -328,7 +328,7 @@ pub const AuthService = struct {
         defer self.allocator.free(input_hash);
 
         const hash_matches = if (user.?.password_hash.len == 32)
-            std.mem.eql(u8, input_hash, user.?.password_hash)
+            core.secretEquals(input_hash, user.?.password_hash)
         else
             user_mod.verifyPassword(user_id, current_password);
 
@@ -344,8 +344,12 @@ pub const AuthService = struct {
     }
 
     pub fn getAdminToken(self: *AuthService, secret: []const u8, user_id: []const u8) !model.TokenInfo {
-        if (config_mod.isWeakJwtSecret(self.secret)) return error.InvalidSecret;
-        if (!std.mem.eql(u8, secret, self.secret)) return error.InvalidSecret;
+        // `/auth/get_admin_token` proves knowledge of the admin credential, not
+        // the JWT signer. `[admin] secret` wins when configured; the legacy
+        // fallback is `[jwt] secret` (same value the admin panel already holds).
+        const admin_secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
+        if (config_mod.isWeakJwtSecret(admin_secret)) return error.InvalidSecret;
+        if (!core.secretEquals(secret, admin_secret)) return error.InvalidSecret;
         const user = user_mod.getUser(user_id) catch null;
         if (user == null or user.?.app_manager_level <= 0) return error.AdminUserRequired;
         const info = try self.generateToken(user_id, 1);

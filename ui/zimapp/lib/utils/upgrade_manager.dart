@@ -51,7 +51,7 @@ mixin UpgradeManger {
       return Apis.checkUpgradeV2();
     }).then((value) {
       upgradeInfoV2 = value;
-      if (!canUpdate) {
+      if (value == null || !canUpdate) {
         IMViews.showToast('已是最新版本');
         return;
       }
@@ -71,7 +71,10 @@ mixin UpgradeManger {
   Future<void> autoCheckVersionUpgrade() async {
     if (isShowUpgradeDialog || isNowIgnoreUpdate) return;
     await getAppInfo();
-    upgradeInfoV2 = await Apis.checkUpgradeV2();
+    final info = await Apis.checkUpgradeV2();
+    // Pgyer is not configured for this build: no update available, no dialog.
+    if (info == null) return;
+    upgradeInfoV2 = info;
     final ignore = DataSp.getIgnoreVersion();
     if (ignore ==
         upgradeInfoV2!.buildVersion! + upgradeInfoV2!.buildVersionNo!) {

@@ -50,6 +50,7 @@ class FakeRtcApiClient implements RtcApiClient {
   final muteCalls = <String>[];
   final unmuteCalls = <String>[];
   final layoutCalls = <int>[];
+  final transferCalls = <String>[];
   int recordStartCalls = 0;
   int recordStopCalls = 0;
   String? recordId;
@@ -210,7 +211,9 @@ class FakeRtcApiClient implements RtcApiClient {
     required String roomID,
     required String oldHostUserID,
     required String newHostUserID,
-  }) async {}
+  }) async {
+    transferCalls.add(newHostUserID);
+  }
 
   @override
   Future<void> setLayout({

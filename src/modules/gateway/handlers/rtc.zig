@@ -917,15 +917,6 @@ pub fn handleRTCMeetingVideoOn(ctx: *http.Context, _: *GatewayRoutes.State) anye
 // SFU webhook bridge (public endpoint + shared secret)
 // ============================================================
 
-/// Constant-time shared-secret comparison (length mismatch is still an early
-/// reject; the secret length is not sensitive).
-fn secretEqual(provided: []const u8, expected: []const u8) bool {
-    if (provided.len != expected.len) return false;
-    var diff: u8 = 0;
-    for (provided, expected) |a, b| diff |= a ^ b;
-    return diff == 0;
-}
-
 /// Push one room-roster event to `recipients` on both channels clients watch:
 /// 1004 (protobuf SignalResp, existing signalling path) and 2001 (notification
 /// push, what the official SDK surfaces as `notificationMsgs`).
@@ -986,7 +977,7 @@ pub fn handleRTCMeetingSfuWebhook(ctx: *http.Context, _: *GatewayRoutes.State) a
         return sendFail(ctx, 503, "SFU webhook is not configured");
     }
     const provided = ctx.header("x-sfu-secret") orelse "";
-    if (!secretEqual(provided, cfg.webhook_secret)) {
+    if (!core.secretEquals(provided, cfg.webhook_secret)) {
         return sendFail(ctx, 401, "Unauthorized");
     }
     const body = ctx.body orelse return sendFail(ctx, 400, "empty body");

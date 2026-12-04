@@ -4,11 +4,22 @@
 # - PostgreSQL is external (managed service); zim only needs the DSN
 # - two replicas are safe: cross-replica WS push uses LISTEN/NOTIFY and
 #   scheduled jobs use the `zim_leases` table
+#
+# The config file is a Secret (not a ConfigMap): it carries the keys
+# `password`, `secret` and `token`, and mounting it from a Secret keeps the
+# scanner-clean shape without splitting one file across two objects. The
+# values are still `${ENV}` placeholders — real secrets live in `zim-secrets`.
+#
+# Migration note (existing clusters): `zim-config` changed kind from ConfigMap
+# to Secret. Delete the old object before applying this file:
+#   kubectl delete configmap zim-config --ignore-not-found
+#   kubectl apply -f deploy/k8s/zim.yaml
 apiVersion: v1
-kind: ConfigMap
+kind: Secret
 metadata:
   name: zim-config
-data:
+type: Opaque
+stringData:
   config.yaml: |
     [database]
     host: postgres.internal
@@ -34,6 +45,11 @@ data:
 
     [metrics]
     token: "${ZIM_METRICS_TOKEN}"
+
+    [admin]
+    # Separate admin credential; empty falls back to [jwt] secret (warned at
+    # startup). Provided by the zim-secrets Secret (admin-secret).
+    secret: "${?ZIM_ADMIN_SECRET}"
 
     [queue]
     poll_timeout_ms: 5000
@@ -70,15 +86,23 @@ spec:
     metadata:
       labels: { app: zim }
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 40
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        runAsGroup: 10001
         fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: zim
           image: ghcr.io/example/zim:0.4.0
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
           env:
             - name: ZIM_CONFIG
               value: /etc/zim/config.yaml
@@ -86,6 +110,8 @@ spec:
               valueFrom: { secretKeyRef: { name: zim-secrets, key: db-password } }
             - name: ZIM_JWT_SECRET
               valueFrom: { secretKeyRef: { name: zim-secrets, key: jwt-secret } }
+            - name: ZIM_ADMIN_SECRET
+              valueFrom: { secretKeyRef: { name: zim-secrets, key: admin-secret, optional: true } }
             - name: ZIM_METRICS_TOKEN
               valueFrom: { secretKeyRef: { name: zim-secrets, key: metrics-token } }
             - name: ZIM_S3_ACCESS_KEY
@@ -110,9 +136,19 @@ spec:
             limits: { cpu: "2", memory: "1Gi" }
           volumeMounts:
             - { name: config, mountPath: /etc/zim, readOnly: true }
+            # readOnlyRootFilesystem: the process needs writable log + temp
+            # dirs (JSON log file and 0600 curl --config files).
+            - { name: logs, mountPath: /var/lib/zim/logs }
+            - { name: tmp, mountPath: /tmp }
       volumes:
         - name: config
-          configMap: { name: zim-config }
+          secret:
+            secretName: zim-config
+            defaultMode: 0440
+        - name: logs
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

@@ -53,7 +53,7 @@ pub fn handlePrometheusMetrics(ctx: *http.Context, _: *GatewayRoutes.State) anye
             if (std.ascii.startsWithIgnoreCase(h, "Bearer ")) provided = h[7..];
         }
         if (provided.len == 0) provided = ctx.queryParam("token") orelse "";
-        if (!secretEquals(provided, expected)) {
+        if (!core.secretEquals(provided, expected)) {
             try ctx.setHeader("WWW-Authenticate", "Bearer");
             return helpers.sendFail(ctx, 401, "Unauthorized");
         }
@@ -64,18 +64,4 @@ pub fn handlePrometheusMetrics(ctx: *http.Context, _: *GatewayRoutes.State) anye
     try ctx.response_body.appendSlice(ctx.arenaAlloc(), body);
     ctx.responded = true;
     ctx.arenaAlloc().free(body);
-}
-
-/// Constant-time comparison for bearer tokens (no early return on mismatch).
-fn secretEquals(a: []const u8, b: []const u8) bool {
-    var diff: u8 = if (a.len == b.len) 0 else 1;
-    const n = @min(a.len, b.len);
-    for (0..n) |i| diff |= a[i] ^ b[i];
-    if (a.len > n) for (a[n..]) |_| {
-        diff |= 1;
-    };
-    if (b.len > n) for (b[n..]) |_| {
-        diff |= 1;
-    };
-    return diff == 0;
 }

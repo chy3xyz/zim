@@ -10,9 +10,9 @@ configuration review**, not an external penetration test.
 |----------|--------|
 | Static review of auth/authz, RTC, admin, WS, webhooks, SQL | findings below |
 | `grep` inventory of silent error handling | 95 `catch {}` in `src/modules` (excluding tests) |
-| Dependency audit `pnpm audit --prod` in `ui/admin` (registry.npmjs.org) | **2 high, 5 moderate, 1 low, 0 critical** over 238 prod deps |
+| Dependency audit `pnpm audit --prod` in `ui/admin` (registry.npmjs.org) | **0 vulnerabilities** over 238 prod deps (was 2 high, 5 moderate, 1 low before the override bump) |
 | `gitleaks detect` (v8, docker, `.gitleaks.toml`) | **11 findings** (frontend keys; build artifacts excluded) |
-| `trivy fs` (vuln + secret + misconfig, HIGH/CRITICAL) | **6 high** (2 dependency, 2 k8s, 2 Dockerfile) |
+| `trivy fs` (vuln + misconfig, HIGH/CRITICAL) | **0 findings** (was 6 high: 2 dependency, 2 k8s, 2 Dockerfile) |
 | `semgrep` | not installed in the sandbox; wrapper added |
 | Shell syntax `bash -n` on ops scripts | pass (recorded in §8) |
 | `zig build test` | runs unchanged; see final report |
@@ -114,7 +114,17 @@ Remediation:
 
 ### H-3 — Admin UI dependency CVEs (high)
 
-Severity: **High (scanner)** / Medium in practice · Status: open
+Severity: **High (scanner)** / Medium in practice · Status: **fixed (2026-12-04)**
+
+> **Remediation implemented (2026-12-04):** `pnpm.overrides` pins
+> `lodash@^4.18.1`, `path-to-regexp@2.4.0 → 3.3.0` (pro-layout only; express /
+> umi stay on their own majors), `@babel/runtime@>=7.26.10`, `moment@>=2.31.0`,
+> `uuid@9 → ^11.1.1`, `es5-ext@>=0.10.63`, `yaml@1 → ^1.10.3`; direct deps
+> bumped (`lodash`, `moment`, `uuid`; `@types/uuid` dropped — uuid 11 ships
+> types). `pnpm audit --prod` is now **0 vulnerabilities** (was 2 high, 5
+> moderate, 1 low over 238 prod deps). `pnpm build` and the Docker image build
+> (`node:20.11.0-alpine3.19` + frozen lockfile) pass. Pre-existing, unrelated
+> `tsc` errors in three UI files are unchanged (see §8).
 
 `pnpm audit --prod` (2026-12-04, `ui/admin`):
 
@@ -132,27 +142,35 @@ admin build. Re-scan after every lockfile change.
 
 ### H-4 — Hardcoded client keys in the Flutter app
 
-Severity: **High (credential exposure)** · Status: open (frontend, out of this
-ops change's edit scope)
+Severity: **High (credential exposure)** · Status: partially remediated
+(frontend; OpenIM web keys still defaulted in source)
 
 `gitleaks` found 11 source findings (build artifacts/Podfile.lock excluded):
 
-| File | Finding |
-|------|---------|
-| `ui/zimapp/openim_common/lib/src/config.dart` | `defaultWebKey`, `defaultWebServerKey` |
-| `ui/zimapp/openim_common/lib/src/config_volo.dart` | same keys (variant) |
-| `ui/zimapp/openim_common/lib/src/config.dart.backup` | stale copy with the keys |
-| `ui/zimapp/shell/gen_release.sh` | `PGYER_API_KEY` / `PGYER_APP_KEY` |
-| `ui/zimapp/openim_common/lib/src/apis.dart` | Pgyer `_api_key` |
-| `ui/zimapp/openim_common/lib/src/controller/firebase_options.dart` | Firebase API key |
-| `ui/zimapp/android/app/google-services.json` | Firebase API key |
+| File | Finding | Status |
+|------|---------|--------|
+| `ui/zimapp/openim_common/lib/src/config.dart` | `defaultWebKey`, `defaultWebServerKey` | open |
+| `ui/zimapp/openim_common/lib/src/config_volo.dart` | same keys (variant) | open |
+| `ui/zimapp/openim_common/lib/src/config.dart.backup` | stale copy with the keys | open |
+| `ui/zimapp/shell/gen_release.sh` | `PGYER_API_KEY` / `PGYER_APP_KEY` | fixed: env vars, no defaults |
+| `ui/zimapp/openim_common/lib/src/apis.dart` | Pgyer `_api_key` | fixed: `--dart-define` |
+| `ui/zimapp/openim_common/lib/src/controller/firebase_options.dart` | Firebase API key | fixed: credential-free stub |
+| `ui/zimapp/android/app/google-services.json` | Firebase API key | fixed: untracked + gitignored |
+| `ui/zimapp/ios/Runner/GoogleService-Info.plist` | Firebase API key | fixed: untracked + gitignored |
+| `ui/zimapp/firebase.json` | Firebase project ids | fixed: untracked + gitignored |
 
 Phase 71 made the web keys overridable (`DataSp` + getters) but kept the
-defaults in source, and the release script still embeds the Pgyer upload key.
-These are client-distributed values, not server secrets, but the Pgyer key
-allows upload/replacement of app builds if the account permits it, and the web
-keys are request-signing material for the OpenIM client. Treat them as
-compromised once the repository is public.
+defaults in source. These are client-distributed values, not server secrets,
+but the Pgyer key allows upload/replacement of app builds if the account
+permits it, and the web keys are request-signing material for the OpenIM
+client. Treat them as compromised once the repository is public.
+
+Pgyer/Firebase remediation (see `ui/zimapp/docs/firebase-setup.md`): Pgyer
+keys and Firebase options are injected with `--dart-define` / env vars, both
+integrations are optional no-ops when unconfigured, and the native config
+files are ignored with checked-in `.example` templates. Google OAuth client IDs
+in `config.dart` are separate from Firebase and remain client-side identifiers
+(configure your own OAuth clients for production).
 
 Remediation: rotate the Pgyer keys, delete `config.dart.backup`, inject keys at
 build time (`--dart-define` / CI secret), restrict Firebase keys by package
@@ -161,7 +179,36 @@ the OpenIM web key also requires updating the server's expected key set.
 
 ### H-5 — IaC scanner findings (trivy)
 
-Severity: **High (scanner)** · Status: open/accepted
+Severity: **High (scanner)** · Status: **fixed (2026-12-04)**
+
+> **Remediation implemented (2026-12-04):** `trivy fs` (vuln + misconfig,
+> HIGH/CRITICAL) reports **0 findings** (was 6 high: 2 dependency CVEs, 2 k8s,
+> 2 Dockerfile).
+>
+> - `deploy/k8s/zim.yaml`: `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`,
+>   `capabilities.drop: [ALL]`, pod+container `seccompProfile: RuntimeDefault`,
+>   `runAsNonRoot/runAsUser/runAsGroup/fsGroup: 10001`, `automountServiceAccountToken: false`.
+>   Writable `emptyDir` volumes are mounted at `/var/lib/zim/logs` and `/tmp`
+>   (JSON log file + 0600 curl `--config` files) under the read-only root.
+>   The config object is now a `Secret` (same `config.yaml` file) so the
+>   `password`/`secret`/`token` keys are not flagged as ConfigMap secrets;
+>   values remain `${ENV}` placeholders resolved from `zim-secrets`.
+> - `ui/admin/Dockerfile`: runtime switched to `nginxinc/nginx-unprivileged:1.27-alpine`
+>   (uid 101, `USER 101`, nginx listens on 8080); builder pinned to
+>   `node:20.11.0-alpine3.19` with `pnpm install --frozen-lockfile`.
+>   `node_modules/` + `dist/` added to `ui/admin/.dockerignore`.
+> - `deploy/postgres/pitr/Dockerfile`: `USER postgres`; the archive directory
+>   is pre-created/chowned in the image so a fresh named volume inherits
+>   ownership. The entrypoint only chowns when started as root (legacy
+>   compose overrides); root-owned **bind** mounts must be chowned on the host
+>   (documented error message).
+> - Root `Dockerfile`: runtime base pinned to `debian:12.12-slim`. `curl` is
+>   retained solely for the container `HEALTHCHECK` (debian-slim has no other
+>   HTTP client); the image has no HIGH/CRITICAL misconfiguration finding.
+>
+> Both admin and PITR images build successfully with the new Dockerfiles.
+
+The original findings are kept below for the record.
 
 | Target | Finding | Assessment |
 |--------|---------|------------|
@@ -291,6 +338,18 @@ private ranges, login rate limit, WS upgrade with 1h timeout. However:
 
 ### L-1 — Admin secret comparison is not constant-time
 
+Status: **fixed (2026-12-04)**
+
+> **Remediation implemented (2026-12-04):** new `core.secretEquals` (length
+> folded into the result, loop never exits early) is the single comparison
+> helper for the admin header, `/auth/get_admin_token`, `/metrics` bearer
+> token, SFU webhook `X-SFU-Secret`, legacy MD5 password hashes and
+> verification codes. A separate `[admin] secret` (empty default) now backs
+> `X-Admin-Secret`, admin-token issuance and the seeded `admin` account; an
+> empty value falls back to `[jwt] secret` and logs `admin_secret_fallback`
+> at startup. Unit test:
+> `security: constant-time secret compare + admin secret fallback`.
+
 `std.mem.eql` compares byte-by-byte with early exit. Remote timing is hard due
 to network noise, but the credential is high-value. Use a constant-time compare
 (the metrics token handler already implements `secretEquals`).
@@ -341,14 +400,14 @@ to anyone who can reach it. Set a token in production and keep the port private.
 |------|--------|-------|
 | Authentication | ✅ | JWT + DB token store; 24h expiry; logout/force-logout |
 | Authorization | ⚠️ | strong on HTTP business APIs; RTC body-identity gaps (H-1) |
-| Admin isolation | ⚠️ | gate is strong; operator attribution spoofable (M-1); shared secret with JWT (H-2) |
+| Admin isolation | ✅ | token + app-manager + constant-time admin secret; separate `[admin] secret` supported (L-1); operator attribution from token (M-1) |
 | Input validation | ✅ | JSON binding, explicit length checks; verify SMS/email codes |
 | SQL injection | ✅ | parameterized queries |
-| XSS/CSRF | ⚠️ | JSON API + CSP; admin UI XSS would expose `X-Admin-Secret` (M-5) |
+| XSS/CSRF | ⚠️ | JSON API + CSP; admin UI still stores its credential client-side (M-5) |
 | Secrets management | ⚠️ | env expansion good; repo defaults unsafe (H-2); curl argv (M-3); frontend keys (H-4) |
 | Transport security | ⚠️ | nginx TLS good; backend plaintext must stay private (M-5) |
 | Rate limiting | ⚠️ | login/code/WS covered; register/verify rely on nginx (M-4) |
-| Dependency security | ⚠️ | 2 high in admin UI (H-3); backend deps pinned |
+| Dependency security | ✅ | admin UI 0 known vulns after overrides (H-3); backend deps pinned |
 | Logging/monitoring | ✅ | JSON access/error/slow-query; metrics; alerts |
 | Backup/recovery | ✅ | logical + PITR package; drill required (`docs/pitr.md`) |
 | RTC media | ⚠️ | SFU token TTL 6h; host gaps H-1; no E2EE |
@@ -362,9 +421,9 @@ built-in fallback and the dependency audit completed.
 
 | Scanner | Version | Result |
 |---------|---------|--------|
-| `pnpm audit --prod` | pnpm 11.x | 2 high, 5 moderate, 1 low, 0 critical |
+| `pnpm audit --prod` | pnpm 9.12.1 | **0 vulnerabilities** (after overrides; was 2 high, 5 moderate, 1 low) |
 | `gitleaks detect` | v8 (docker) | 11 findings (H-4); build caches excluded by `.gitleaks.toml` |
-| `trivy fs` | latest (docker) | 6 high: 2 dependency CVEs, 2 k8s misconfig, 2 Dockerfile; no secrets reported |
+| `trivy fs` | latest (docker, 2026-12-04 re-run) | **0 high/critical**: 0 dependency CVEs, 0 k8s misconfig, 0 Dockerfile (was 6 high) |
 | built-in secret regex | — | clean |
 | semgrep | n/a | not run (not installed) |
 
@@ -391,13 +450,13 @@ SECURITY_USE_DOCKER=1 scripts/security-scan.sh
 | P0 | Fix RTC body-identity trust (H-1) — close/transfer/signal/join/record | backend |
 | P0 | Rotate config JWT + object-storage secrets; extend weak-secret denylist (H-2) | ops |
 | P0 | Rotate Pgyer keys, remove `config.dart.backup`, stop embedding client keys (H-4) | frontend |
-| P1 | Update admin UI lockfile / overrides for lodash + path-to-regexp (H-3) | frontend |
+| ✅ P1 | Update admin UI lockfile / overrides for lodash + path-to-regexp (H-3) | frontend |
 | P1 | Derive admin operator from token (M-1) | backend |
 | P1 | Log persistence-path `catch {}` failures (M-2) | backend |
-| P1 | Add `readOnlyRootFilesystem` + log volume; fix admin image user (H-5) | ops |
+| ✅ P1 | Add `readOnlyRootFilesystem` + log volume; fix admin image user (H-5) | ops |
 | P2 | Move curl secrets to stdin/config (M-3) | backend |
 | P2 | Add `/account/*` rate limits (M-4) | gateway/ops |
-| P2 | Separate admin secret from JWT secret; constant-time compare (L-1) | backend |
+| ✅ P2 | Separate admin secret from JWT secret; constant-time compare (L-1) | backend |
 | P2 | Restrict CORS origins if browser SDK is supported (L-3) | gateway |
 | P3 | Set `/metrics` token in every production compose (L-4) | ops |
 | P3 | Run external penetration test + RTC authz fuzzing | security |
@@ -431,11 +490,18 @@ the script overrides `NPM_AUDIT_REGISTRY` to the public npm registry.
 bash -n scripts/security-scan.sh scripts/soak.sh scripts/backup.sh \
         scripts/ci.sh deploy/postgres/pitr/*.sh        # pass
 python3 -m py_compile scripts/load_test.py              # pass
-pnpm audit --prod (ui/admin)                            # 2 high / 5 moderate / 1 low
-gitleaks detect --config .gitleaks.toml                 # 11 findings (H-4)
-trivy fs --severity HIGH,CRITICAL                       # 6 high (H-3/H-5)
-zig build / zig build test                              # unchanged; see final report
+pnpm audit --prod (ui/admin)                            # 0 vulnerabilities (re-run 2026-12-04)
+gitleaks detect --config .gitleaks.toml                 # 11 findings (H-4, frontend)
+trivy fs --severity HIGH,CRITICAL                       # 0 high/critical (re-run 2026-12-04)
+zig build / zig build test                              # 104/104 tests pass
+dart analyze (ui/zimapp)                                # 0 errors, 0 warnings (143 infos)
+flutter test (ui/zimapp)                                # 67/67 pass
 ```
+
+The admin `tsc --noEmit` retains three pre-existing type errors unrelated to
+this change (`ContentType` export, `MessageType.GroupInfoUpdated`,
+`Account.userID`); `pnpm build` and the Docker image build pass. They are
+tracked for the frontend contract round.
 
 Gaps in this audit:
 

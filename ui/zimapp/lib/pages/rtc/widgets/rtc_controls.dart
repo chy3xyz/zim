@@ -105,20 +105,21 @@ class RtcControls extends StatelessWidget {
                     _ControlButton(
                       icon: Icons.grid_view_rounded,
                       label: '布局',
-                      enabled: mediaEnabled,
+                      enabled: mediaEnabled && isHost,
+                      disabledHint: isHost ? null : '仅主持人可以切换布局',
                       onTap: onLayout,
                     ),
-                    if (isHost)
-                      _ControlButton(
-                        icon: recording
-                            ? Icons.stop_circle_rounded
-                            : Icons.fiber_manual_record_rounded,
-                        label: recording ? '停止录制' : '录制',
-                        active: recording,
-                        danger: recording,
-                        enabled: mediaEnabled,
-                        onTap: onRecord,
-                      ),
+                    _ControlButton(
+                      icon: recording
+                          ? Icons.stop_circle_rounded
+                          : Icons.fiber_manual_record_rounded,
+                      label: recording ? '停止录制' : '录制',
+                      active: recording,
+                      danger: recording,
+                      enabled: mediaEnabled && isHost,
+                      disabledHint: isHost ? null : '仅主持人可以控制录制',
+                      onTap: onRecord,
+                    ),
                   ],
                 ),
               ),
@@ -145,6 +146,7 @@ class _ControlButton extends StatelessWidget {
     this.active = false,
     this.danger = false,
     this.enabled = true,
+    this.disabledHint,
     this.compact = true,
     this.onTap,
   });
@@ -154,6 +156,9 @@ class _ControlButton extends StatelessWidget {
   final bool active;
   final bool danger;
   final bool enabled;
+
+  /// Tooltip shown when [enabled] is false (host-only actions explain why).
+  final String? disabledHint;
   final bool compact;
   final VoidCallback? onTap;
 
@@ -166,7 +171,7 @@ class _ControlButton extends StatelessWidget {
     final foreground = danger || !active ? Colors.white : Colors.black87;
     final effectiveOnTap = enabled ? onTap : null;
 
-    return Opacity(
+    final button = Opacity(
       opacity: enabled ? 1 : 0.38,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -205,5 +210,9 @@ class _ControlButton extends StatelessWidget {
         ),
       ),
     );
+
+    final hint = disabledHint;
+    if (hint == null || enabled) return button;
+    return Tooltip(message: hint, child: button);
   }
 }

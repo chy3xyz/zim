@@ -674,6 +674,93 @@ void main() {
     await logic.shutdown();
   });
 
+  test('host transfer succeeds and immediately drops host-only controls',
+      () async {
+    final api = FakeRtcApiClient();
+    final media = FakeRtcMediaService();
+    final logic = buildTestLogic(api: api, media: media);
+    await logic.start();
+    expect(logic.amIHost, isTrue);
+
+    await logic.transferHost('u2');
+    expect(api.transferCalls, ['u2']);
+    expect(logic.isHost.value, isFalse);
+
+    await logic.setLayout(4);
+    expect(logic.layout.value, 1);
+    expect(api.layoutCalls, isEmpty);
+
+    await logic.shutdown();
+  });
+
+  test('non-host cannot close, record, change layout, transfer or moderate',
+      () async {
+    final api = FakeRtcApiClient()
+      ..meetingInfoResult = const RtcMeeting(
+        roomID: 'room_nh',
+        meetingName: 'Standup',
+        hostUserID: 'u9',
+      )
+      ..joinAccess = const RtcSfuAccess(
+        roomID: 'room_nh',
+        sfuToken: 't',
+        sfuUrl: 'wss://sfu',
+        role: 'participant',
+      );
+    final media = FakeRtcMediaService();
+    final logic = buildTestLogic(
+      api: api,
+      media: media,
+      args: const RtcCallArgs(
+        roomID: 'room_nh',
+        meetingName: 'Standup',
+        video: true,
+        userID: 'u1',
+        userName: 'Alice',
+        autoStart: false,
+      ),
+    );
+    await logic.start();
+
+    expect(logic.amIHost, isFalse);
+    expect(logic.hasMediaPlane, isTrue);
+    // Media moderation is only exposed to hosts.
+    expect(logic.canModerateParticipants, isFalse);
+
+    await logic.setLayout(4);
+    await logic.cycleLayout();
+    expect(logic.layout.value, 1);
+    expect(api.layoutCalls, isEmpty);
+
+    await logic.muteParticipant('u2', true);
+    expect(api.muteCalls, isEmpty);
+
+    await logic.kickParticipant('u2');
+    expect(api.kickCalls, isEmpty);
+
+    await logic.transferHost('u2');
+    expect(api.transferCalls, isEmpty);
+
+    await logic.toggleRecording();
+    expect(api.recordStartCalls, 0);
+    expect(api.recordStopCalls, 0);
+
+    // A rogue "close" shortcut is a no-op: the user stays in the meeting and
+    // can then leave with the normal button.
+    await logic.endMeetingForAll();
+    expect(api.closeCalls, 0);
+    expect(api.leaveCalls, 0);
+    expect(logic.status.value, RtcCallStatus.connected);
+
+    // Even an explicit endMeeting request degrades to a plain leave.
+    await logic.leave(endMeeting: true);
+    expect(api.closeCalls, 0);
+    expect(api.leaveCalls, 1);
+    expect(logic.status.value, RtcCallStatus.ended);
+
+    await logic.shutdown();
+  });
+
   test('duration formatting', () {
     expect(RtcCallLogic.formatDuration(0), '00:00');
     expect(RtcCallLogic.formatDuration(5), '00:05');

@@ -82,6 +82,7 @@
 - `/auth/get_admin_token` 拒绝弱/默认 JWT secret。
 - 管理 token 只能签发给 `app_manager_level > 0` 的账号。
 - 管理接口除 token 和 `X-Admin-Secret` 外，还校验 token 用户确实是 app manager。
+- `X-Admin-Secret`、`/auth/get_admin_token` 与内置 `admin` 账号口令统一使用 `[admin] secret`（空则回退 `[jwt] secret`，启动告警）；比较统一走 `core.secretEquals`（常量时间）。
 - 弱/默认 secret 下禁止播种内置 `admin` 账号，避免公开默认凭证。
 - 管理员播种从模块 init 移到 zent 初始化之后，修复此前每次启动都因 zent 未就绪而静默失败的问题。
 

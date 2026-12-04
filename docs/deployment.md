@@ -49,6 +49,10 @@ require_strong_secret: true
 
 [metrics]
 token: "${?ZIM_METRICS_TOKEN}"
+
+[admin]
+# 管理面凭证；留空回退到 [jwt] secret（启动告警）
+secret: "${?ZIM_ADMIN_SECRET}"
 ```
 
 ### 3.2 关键配置
@@ -62,6 +66,7 @@ token: "${?ZIM_METRICS_TOKEN}"
 | `[gateway]` | `login_policy` | 1 = 同端互踢（OpenIM 默认） |
 | | `instance_id` | 每个副本唯一；空则本进程生成 |
 | `[metrics]` | `token` | 非空时 `/metrics` 需要 `Authorization: Bearer` |
+| `[admin]` | `secret` | `X-Admin-Secret`、`/auth/get_admin_token` 与内置 `admin` 账号口令共用；**与 `[jwt] secret` 分开设置**（空 = 回退 JWT secret，启动告警） |
 | `[log]` | `file` | `/var/lib/zim/logs/zim.json`；`max_size` 控制轮转 |
 | `[object_storage]` | `access_key` / `secret_key` | 用 `${ZIM_S3_ACCESS_KEY}` / `${ZIM_S3_SECRET_KEY}`；`zim` / `zim-secret` 会触发启动告警 |
 | | `endpoint` / `public_endpoint` | 见 §3.3；客户端直传，签名 host 必须客户端可达 |
@@ -165,7 +170,7 @@ install -m 0755 zig-out/bin/zim /opt/zim/zim
 # repository's local-dev config/config.yaml unchanged (it contains a dev JWT).
 install -m 0644 deploy/config/docker.yaml /etc/zim/config.yaml
 # Adjust [database] host to localhost for a local PostgreSQL, then fill:
-install -m 0600 deploy/systemd/zim.env /etc/zim/zim.env   # ZIM_DB_PASSWORD / ZIM_JWT_SECRET / ZIM_S3_*
+install -m 0600 deploy/systemd/zim.env /etc/zim/zim.env   # ZIM_DB_PASSWORD / ZIM_JWT_SECRET / ZIM_ADMIN_SECRET / ZIM_S3_*
 install -m 0644 deploy/systemd/zim.service /etc/systemd/system/zim.service
 systemctl daemon-reload && systemctl enable --now zim
 ```
@@ -174,6 +179,7 @@ systemctl daemon-reload && systemctl enable --now zim
 
 ```bash
 export POSTGRES_PASSWORD=... ZIM_JWT_SECRET=... ZIM_METRICS_TOKEN=...
+export ZIM_ADMIN_SECRET=...   # 管理面凭证，建议与 JWT secret 不同
 export ZIM_S3_ACCESS_KEY=... ZIM_S3_SECRET_KEY=...   # 对象存储凭据（可留空禁用上传）
 docker compose up -d --build
 docker compose ps          # healthy = /ready passed

@@ -54,6 +54,22 @@ pub fn getConfig() model.Config {
     return global_config;
 }
 
+/// The credential accepted in `X-Admin-Secret` (and by `/auth/get_admin_token`,
+/// and as the seeded admin account password).
+///
+/// `[admin] secret` when configured; otherwise the legacy `[jwt] secret`
+/// fallback (startup warns). Keeping this in one place means the admin gate,
+/// token issuance and account seeding always agree.
+pub fn effectiveAdminSecret(cfg: model.Config) []const u8 {
+    if (cfg.admin.secret.len > 0) return cfg.admin.secret;
+    return cfg.jwt.secret;
+}
+
+/// True when the admin credential is still the JWT signing secret.
+pub fn adminSecretIsFallback(cfg: model.Config) bool {
+    return cfg.admin.secret.len == 0;
+}
+
 /// Shared production-secret guard. Keep this predicate in one place so startup
 /// checks, admin seeding and admin-token issuance cannot drift apart.
 ///

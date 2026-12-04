@@ -27,6 +27,11 @@ require_strong_secret: true
 [metrics]
 token: "${?ZIM_METRICS_TOKEN}"
 
+[admin]
+# Separate admin credential. Empty falls back to [jwt] secret (startup warns);
+# set ZIM_ADMIN_SECRET in production.
+secret: "${?ZIM_ADMIN_SECRET}"
+
 [auth]
 expose_verification_code: false
 code_delivery_url: ""

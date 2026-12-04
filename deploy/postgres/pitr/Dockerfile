@@ -29,7 +29,19 @@ RUN apt-get update \
  && wal-g --version
 
 COPY entrypoint.sh /usr/local/bin/pitr-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/pitr-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/pitr-entrypoint.sh \
+ # Pre-create the local archive dir owned by postgres: a fresh Docker named
+ # volume mounted here inherits this ownership, so the server can run as
+ # non-root without a root-only chown step. A root-owned *bind* mount still
+ # needs `chown` on the host (documented in docs/pitr.md).
+ && mkdir -p /var/lib/postgresql/wal-archive \
+ && chown postgres:postgres /var/lib/postgresql/wal-archive \
+ && chmod 0700 /var/lib/postgresql/wal-archive
+
+# Run as the postgres user: the official entrypoint drops privileges itself
+# when started as root, but starting non-root is the hardening default and
+# keeps a container escape from landing on uid 0.
+USER postgres
 
 # The wrapper only prepares a file:// archive directory; it then hands off to
 # the official postgres entrypoint unchanged.

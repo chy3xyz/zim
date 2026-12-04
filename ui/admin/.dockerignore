@@ -4,6 +4,10 @@
 _output/
 logs/
 
+# Recreated inside the image by `pnpm install` / `pnpm build`.
+node_modules/
+dist/
+
 README.md
 CONTRIBUTING.md
 

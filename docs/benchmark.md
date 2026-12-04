@@ -79,3 +79,68 @@
 - 同时保持 50 条 WS 连接（`/ready` + 1001）：0 错误，p99 8.4ms。
 - 进程 RSS：启动后 6.7 MB → 压测后 15.8 MB（+8 MB，含连接池/缓存预热）。
 - 结论：30s 持续负载无错误、无线性增长迹象；生产前仍需按目标连接数做 ≥24h soak。
+
+## 10 分钟 soak（2026-12-04）
+
+> 环境：macOS 15.7.7 / Intel Core i9-9880H（x86_64）/ 16 GiB / PostgreSQL 18.3（localhost）
+> 构建：**ReleaseFast**（`zig build -Doptimize=ReleaseFast`，zig 0.17.1，commit `0132c39`）
+> 工具：`scripts/soak.sh`（真实 HTTP + WS，`--reuse-users` 稳定用户集）
+> 产物：`/tmp/zim-soak-10min.csv`、`/tmp/zim-soak-10min.json`、`/tmp/zim-soak-10min.runs.jsonl`
+> 服务日志：`/tmp/zim-soak-server.log`（324 MB，1.93M 行）
+
+### 命令
+
+```bash
+cd src && ulimit -n 4096 && ./zig-out/bin/zim > /tmp/zim-soak-server.log 2>&1 &
+SOAK_PID=$(pgrep -f zig-out/bin/zim)
+
+SOAK_SECONDS=600 SOAK_USERS=20 SOAK_CONNS=100 SOAK_PID="$SOAK_PID" \
+  SOAK_CSV=/tmp/zim-soak-10min.csv scripts/soak.sh
+```
+
+### 结果（soak PASS）
+
+| 指标 | 结果 |
+|------|------|
+| 窗口 / 迭代 | 600 s / 11 次（每次 30 s 发送 + 连接阶段） |
+| HTTP 发送 | **383,511 条**，**0 错误** |
+| HTTP 吞吐 | **1,161.9 msg/s**（330.1 s 发送时间） |
+| HTTP 延迟 | p50 7.26 ms（6.63–8.58）/ p95 11.16 ms（9.78–13.50）/ p99 中位 46.56 ms，**最差 66.06 ms** |
+| WS 握手 + 1001 | **1,100/1,100 成功，0 错误**；p50 1.36 ms / p95 13.77 ms / p99 中位 33.02 ms（单次最差 164.62 ms） |
+| RSS | 基线 6.7 MB → 首分钟 20.5 MB（预热）→ 峰值 23.4 MB → 结束 20.9 MB |
+| RSS 增长 | 全窗口 +14.1 MB（预热为主）；**预热后 20,488 → 20,888 KB = +400 KB / 6 min ≈ +3.9 MB/h** |
+| FD / 队列深度 | 56 个 fd（压测后）/ 0（pgmq 未安装，指标为空） |
+| CPU | 稳态 95–106%（单核 + IO 饱和；`ps` 最后一条 1125.8% 为进程生命周期统计伪值） |
+
+- **无泄漏迹象**：RSS 在首分钟后基本走平（20.4–23.4 MB 区间波动），没有逐分钟线性增长；FD 稳定在 56。10 分钟窗口只能排除快速泄漏，**不能替代 24h 资格验证**。
+- **吞吐稳定**：每轮 1,014–1,314 msg/s，p99 无随时间恶化趋势（首轮 37.9 ms，末轮 40.4 ms，最差 66.06 ms）。
+
+### 日志中发现的真实缺陷（未修改代码）
+
+soak 的 HTTP/WS 错误计数为 0，但服务日志出现 **383,523 条** `ws_fanout_publish_failed` + 同数量 `db_exec_failed`（`err` 为空），10 分钟写满 **324 MB** 日志：
+
+- `src/modules/ws_fanout.zig:127` 用 `execParams("SELECT pg_notify('zim_ws_push', $1)")` 发布跨副本事件；
+- `src/modules/db_postgres/persistence.zig:178-190` 的 `execParamsOn` 只接受 `PGRES_COMMAND_OK`，而 `SELECT` 返回 `PGRES_TUPLES_OK`，因此每次发布都返回 `ExecFailed`，NOTIFY 实际从未执行。
+
+影响：单实例消息投递（push 模块）不受影响，soak 仍 PASS；但**跨副本 WS fanout 在 HEAD 上是失效的**，`scripts/cluster_smoke.sh` 所断言的 LISTEN/NOTIFY 路径需要修复后复测。这是本轮 soak 发现的功能性缺陷（跨副本路径），不是内存泄漏，也不是吞吐回归。
+
+其他日志计数（均非 soak 失败）：1,018 条 `users_pkey` 重复（`--reuse-users` 每轮重注册的预期行为）、3 条 `pgmq` 扩展缺失（指标查询）、1 条 `db_slow_exec` 211 ms、0 条 `db_slow_query`。
+
+### 24h soak 未执行
+
+由于时间/环境限制（单机共享 PostgreSQL，且需 24h 连续窗口），**本轮没有运行 24 小时 soak**；上面的 10 分钟结果不能作为 24h 稳定性/泄漏资格结论。24h 命令（默认窗口 86,400 s，建议独立数据库与磁盘余量）：
+
+```bash
+cd src && ulimit -n 8192 && ./zig-out/bin/zim > /tmp/zim-soak-server.log 2>&1 &
+SOAK_PID=$(pgrep -f zig-out/bin/zim) SOAK_USERS=50 SOAK_CONNS=300 \
+  scripts/soak.sh
+```
+
+生产环境应通过 systemd `LimitNOFILE=65536` / 容器 ulimit 提供 fd 余量，并按 `docs/soak.md` 的监控表观察 RSS 斜率、p99、队列深度与 WAL/磁盘。
+
+## 10 分钟 soak 发现并修复：跨副本 fanout 实际未发送
+
+- 10 分钟 soak（383,511 条、0 错误、1,161.9 msg/s、RSS 预热后基本持平）期间发现 `ws_fanout_publish_failed` 刷屏：
+  `SELECT pg_notify(...)` 返回 `PGRES_TUPLES_OK`，而 `execParamsOn` 只接受 `PGRES_COMMAND_OK`，导致跨副本 NOTIFY 从未执行（单实例推送不受影响）。
+- 修复：`ws_fanout.publishOne` 改用 `queryParams` 并释放结果行。
+- 复测：`scripts/cluster_smoke.sh` → `CLUSTER FANOUT PASS`，两个实例日志中 fanout 错误为 0。

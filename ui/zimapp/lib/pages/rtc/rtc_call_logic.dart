@@ -207,6 +207,15 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
 
   bool get isError => status.value == RtcCallStatus.error;
 
+  /// True when the signed-in user owns the meeting. Host-only actions
+  /// (end-meeting/close, recording, layout, transfer, kick, muting others)
+  /// are gated in the UI *and* here; the backend re-checks authoritative
+  /// ownership on every call.
+  bool get amIHost => isHost.value;
+
+  /// Moderation requires both host rights and a live media plane.
+  bool get canModerateParticipants => isHost.value && hasMediaPlane;
+
   List<RtcCallParticipant> get remoteParticipants =>
       participants.where((e) => !e.isLocal).toList(growable: false);
 
@@ -533,8 +542,15 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   }
 
   /// Grid layout: 1 / 2 / 4 / 9 tiles. Mirrors the backend `layout` field.
+  ///
+  /// Host-only: the backend rejects non-host layout changes (10005), so the
+  /// client side returns before mutating local state.
   Future<void> setLayout(int value) async {
     if (!const [1, 2, 4, 9].contains(value)) return;
+    if (!isHost.value) {
+      _toast('仅主持人可以切换布局');
+      return;
+    }
     layout.value = value;
     if (roomID.value.isEmpty) return;
     try {
@@ -571,6 +587,10 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
 
   Future<void> muteParticipant(String userID, bool muted) async {
     if (userID == myUserID || roomID.value.isEmpty) return;
+    if (!isHost.value) {
+      _toast('仅主持人可以静音其他成员');
+      return;
+    }
     try {
       if (muted) {
         await _api.muteParticipant(roomID: roomID.value, userID: userID);
@@ -602,7 +622,11 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   }
 
   Future<void> transferHost(String userID) async {
-    if (!isHost.value || roomID.value.isEmpty || userID == myUserID) return;
+    if (!isHost.value) {
+      _toast('仅主持人可以转让主持人');
+      return;
+    }
+    if (roomID.value.isEmpty || userID == myUserID) return;
     try {
       await _api.transferHost(
         roomID: roomID.value,
@@ -626,13 +650,19 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   /// ringing on callee devices.
   Future<void> leave({bool endMeeting = false}) async {
     if (_leaving) return;
+    // Closing the room for everyone is host-only. A non-host asking for it is
+    // downgraded to a plain leave (the backend still enforces ownership).
+    final closeForEveryone = endMeeting && isHost.value;
+    if (endMeeting && !isHost.value) {
+      _toast('仅主持人可以结束会议');
+    }
     _leaving = true;
     _stopTimer();
     _stopParticipantsPoll();
     _signallingRoster.clear();
     if (roomID.value.isNotEmpty) {
       try {
-        if (endMeeting) {
+        if (closeForEveryone) {
           await _api.closeMeeting(roomID: roomID.value, userID: myUserID);
         } else if (isRinging) {
           await _api.cancelMeeting(roomID: roomID.value);
@@ -651,6 +681,16 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     await _deactivateAudioSession();
     status.value = RtcCallStatus.ended;
     participants.clear();
+  }
+
+  /// Host-only shortcut for "close/end meeting for everyone". The page keeps
+  /// the confirmation sheet host-only; this is the controller guard.
+  Future<void> endMeetingForAll() async {
+    if (!isHost.value) {
+      _toast('仅主持人可以结束会议');
+      return;
+    }
+    await leave(endMeeting: true);
   }
 
   @override

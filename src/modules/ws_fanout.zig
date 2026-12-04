@@ -123,9 +123,18 @@ fn publishOne(payload: Payload) void {
     const allocator = core.getAllocator();
     const json = std.json.Stringify.valueAlloc(allocator, payload, .{}) catch return;
     defer allocator.free(json);
-    _ = db_mod.getClient().execParams("SELECT pg_notify('zim_ws_push', $1)", &.{.{ .string = json }}) catch |err| {
+    // `pg_notify` is a SELECT (PGRES_TUPLES_OK); `execParams` only accepts
+    // PGRES_COMMAND_OK, so the old call failed silently and cross-replica
+    // fanout never fired. Use the query path and release the row.
+    const result = db_mod.getClient().queryParams("SELECT pg_notify('zim_ws_push', $1)", &.{.{ .string = json }}) catch |err| {
         core.logJson(.{ .event = "ws_fanout_publish_failed", .module = "ws_fanout", .level = "warn", .err = @errorName(err) });
+        return;
     };
+    for (result.rows) |row| {
+        for (row) |cell| allocator.free(cell);
+        allocator.free(row);
+    }
+    allocator.free(result.rows);
 }
 
 fn worker() void {

@@ -921,7 +921,11 @@ class _RtcCallPageState extends State<RtcCallPage> {
         ),
       );
       if (end == null) return;
-      await logic.leave(endMeeting: end);
+      if (end) {
+        await logic.endMeetingForAll();
+      } else {
+        await logic.leave();
+      }
     } else {
       final leave = await showDialog<bool>(
         context: context,
@@ -996,7 +1000,7 @@ class _ParticipantSheet extends StatelessWidget {
                     ),
                     if (logic.hasMediaPlane)
                       Text(
-                        '静音/移除',
+                        logic.amIHost ? '静音/移除' : '仅主持人可管理',
                         style: TextStyle(
                           color: Colors.white38,
                           fontSize: 11.sp,
@@ -1034,7 +1038,12 @@ class _ParticipantRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isSelf = participant.isLocal;
-    final canModerate = logic.isHost.value && !isSelf && logic.hasMediaPlane;
+    final canModerate = logic.canModerateParticipants && !isSelf;
+    final micIcon = Icon(
+      participant.isMicOn ? Icons.mic_rounded : Icons.mic_off_rounded,
+      color: participant.isMicOn ? Colors.white38 : const Color(0xFFFF5A5F),
+      size: 18,
+    );
     return ListTile(
       contentPadding: EdgeInsets.symmetric(horizontal: 16.w),
       leading: CircleAvatar(
@@ -1122,13 +1131,12 @@ class _ParticipantRow extends StatelessWidget {
                 ),
               ],
             )
-          : Icon(
-              participant.isMicOn ? Icons.mic_rounded : Icons.mic_off_rounded,
-              color: participant.isMicOn
-                  ? Colors.white38
-                  : const Color(0xFFFF5A5F),
-              size: 18,
-            ),
+          : (isSelf
+              ? micIcon
+              : Tooltip(
+                  message: '仅主持人可以静音或移除成员',
+                  child: micIcon,
+                )),
     );
   }
 

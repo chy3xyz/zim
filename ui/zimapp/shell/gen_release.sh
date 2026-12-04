@@ -11,9 +11,29 @@ echo "FLUTTER_PROJECT_PATH: $FLUTTER_PROJECT_PATH"
 # Server Configuration
 HOST="web.openim.io"
 
-# Pgyer Upload API
-PGYER_API_KEY="6f43600074306e8bc506ed0cd3275e9e"
-PGYER_APP_KEY="d674f8c66f9247d69fd8b66ca8a28ae7"
+# Pgyer Upload API — never hardcode credentials; export them in CI/local env.
+# PGYER_APP_KEY is only needed for the in-app update check (dart-define below).
+PGYER_API_KEY="${PGYER_API_KEY:-}"
+PGYER_APP_KEY="${PGYER_APP_KEY:-}"
+
+# Optional build-time defines. Set the matching environment variable to inject
+# credentials without committing them (see docs/firebase-setup.md).
+DART_DEFINE_ARGS=()
+if [ -n "$PGYER_API_KEY" ]; then
+    DART_DEFINE_ARGS+=("--dart-define=PGYER_API_KEY=$PGYER_API_KEY")
+fi
+if [ -n "$PGYER_APP_KEY" ]; then
+    DART_DEFINE_ARGS+=("--dart-define=PGYER_APP_KEY=$PGYER_APP_KEY")
+fi
+for _define in FIREBASE_API_KEY FIREBASE_ANDROID_API_KEY FIREBASE_IOS_API_KEY \
+               FIREBASE_ANDROID_APP_ID FIREBASE_IOS_APP_ID \
+               FIREBASE_MESSAGING_SENDER_ID FIREBASE_PROJECT_ID \
+               FIREBASE_STORAGE_BUCKET FIREBASE_IOS_BUNDLE_ID; do
+    _value="${!_define:-}"
+    if [ -n "$_value" ]; then
+        DART_DEFINE_ARGS+=("--dart-define=$_define=$_value")
+    fi
+done
 
 # App Configuration
 ANDROID_APP_ID="io.openim.flutter.enterprise"
@@ -64,6 +84,11 @@ cleanup_backups() {
 
 # Upload build artifacts
 upload_builds() {
+    if [ -z "$PGYER_API_KEY" ]; then
+        echo "PGYER_API_KEY not set; skipping Pgyer upload."
+        return
+    fi
+
     echo "Starting upload process..."
     
     # Upload APK
@@ -381,12 +406,8 @@ fi
 # Update API configuration
 cd "$FLUTTER_PROJECT_PATH" || { echo "Failed to change to project directory"; exit 1; }
 
-API_DART_FILE="./openim_common/lib/src/apis.dart"
-if [ -f "$API_DART_FILE" ]; then
-    echo "Updating API configuration..."
-    sed -i.bak "s/'appKey': '[^']*'/'appKey': '$PGYER_APP_KEY'/" "$API_DART_FILE"
-    rm -f "${API_DART_FILE}.bak"
-fi
+# Pgyer keys are injected via --dart-define (DART_DEFINE_ARGS above), not by
+# rewriting source files.
 
 CONFIG_DART_FILE="./openim_common/lib/src/config.dart"
 if [ -f "$CONFIG_DART_FILE" ]; then
@@ -439,7 +460,7 @@ flutter pub get
 
 if [ "$BUILD_ANDROID" = true ]; then
     echo "Building Flutter APK..."
-    if flutter build apk --release; then
+    if flutter build apk --release "${DART_DEFINE_ARGS[@]}"; then
         echo "Flutter APK build succeeded"
         APK_PATH="$FLUTTER_PROJECT_PATH/build/app/outputs/flutter-apk/app-release.apk"
         echo "APK location: $APK_PATH"
@@ -467,7 +488,7 @@ if [ "$BUILD_IOS" = true ]; then
     
     # Build IPA
     echo "Building IPA..."
-    if flutter build ipa --release --export-method=ad-hoc; then
+    if flutter build ipa --release --export-method=ad-hoc "${DART_DEFINE_ARGS[@]}"; then
         echo "Flutter IPA build succeeded"
         IPA_PATH=$(ls $FLUTTER_PROJECT_PATH/build/ios/ipa/*.ipa | head -1)
         echo "IPA location: $(ls -1 $IPA_PATH | head -1)"
