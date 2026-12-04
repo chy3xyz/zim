@@ -1,0 +1,95 @@
+name: Bug report
+description: Report a reproducible defect in zim
+title: "bug: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search existing issues first.
+
+        **Do not report security vulnerabilities here.** Use
+        [GitHub Security Advisories](https://github.com/chy3xyz/zim/security/advisories/new)
+        as described in SECURITY.md.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the actual behavior.
+      placeholder: "Sending a message in a group returns errCode 10016 ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      placeholder: "The message should be stored and fanned out to group members."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest request/frame sequence, test name, or script.
+      placeholder: |
+        1. Register two users
+        2. Create a group and add both
+        3. POST /msg/send_msg with ...
+        4. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: zim version / commit
+      description: Startup banner version, release tag, or `git rev-parse HEAD`.
+      placeholder: "0.4.0 / abc1234"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Local binary (zig build)
+        - Docker / Compose
+        - systemd
+        - Kubernetes
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS/arch, Zig version, PostgreSQL version, zmodu/zent refs.
+      placeholder: "macOS 15 arm64, Zig 0.17.1, PostgreSQL 17, zmodu v0.43.11, zent v0.97.6"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: JSON log lines around the failure (stderr or `[log] file`). Redact tokens and personal data.
+      render: json
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed secrets, tokens and personal data from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through SECURITY.md).
+          required: true

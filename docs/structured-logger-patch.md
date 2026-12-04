@@ -1,5 +1,9 @@
 # zigmodu StructuredLogger 待修补丁（{any} → {s}）
 
+> **Historical:** zim now emits structured logs through `core.logJson`, so this
+> upstream patch is no longer required for zim. It may still be useful to other
+> zmodu users.
+
 `~/w4_proj/zig_ws/zigmodu/src/log/StructuredLogger.zig` 第 101 行附近，把：
 
 ```zig

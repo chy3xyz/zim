@@ -1,7 +1,14 @@
 ### OpenIM
-A OpenIM flutter demo, only support android and ios.
+An OpenIM Flutter demo; Android and iOS only.
 
-### 当前项目运行环境：flutter stable 3.32.8, XCode: 26.1.1, Android Studio: Koala | 2024.1.1 Patch, JDK: 17
+> **zim backend note:** this app is the bundled client for the zim server in
+> this repository. Point it at the zim HTTP API (`http://<host>:10000`) and
+> WebSocket (`ws://<host>:10001`) — not the multi-service OpenIM ports. The
+> [`zim_sdk`](zim_sdk) package is a pure-Dart SDK for zim; see the root
+> [README](../../README.md) and [docs/flutter-feature-map.md](../../docs/flutter-feature-map.md).
+> The admin console lives in [`../admin`](../admin).
+
+### 当前项目运行环境：flutter stable 3.32+（CI 使用 3.35.7），XCode: 26.1.1, Android Studio: Koala | 2024.1.1 Patch, JDK: 17
 
 ### 源码使用
 

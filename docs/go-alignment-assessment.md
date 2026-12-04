@@ -1,5 +1,9 @@
 # ZIM vs OpenIM Go Server — 业务逻辑对齐评估
 
+> **Historical (2026-05-23):** early alignment snapshot. See
+> [completeness.md](completeness.md) and [ROADMAP.md](ROADMAP.md) for current
+> status.
+
 > 评估日期: 2026-05-23
 > 评估范围: `_ref/openimsdk-open-im-server-enterprise/` (Go) vs `src/modules/` (Zig)
 > 评估维度: 数据模型、API路由、消息生命周期、同步机制、推送系统、回调系统

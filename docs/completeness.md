@@ -36,7 +36,7 @@
 ## 验证
 
 ```text
-zig build test       62/62 通过（0 泄漏）
+zig build test       104/104 通过（0 泄漏）
 sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
 群通知会话           n_<gid>，contentType 1501，unread 0
 好友申请通知         n_<A>_<B>，contentType 1203，unread 0

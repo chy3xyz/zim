@@ -1,5 +1,10 @@
 # 自研 libpq 封装 → zigmodu sqlx 迁移评估
 
+> **Historical / not adopted:** this assessment was written against zmodu
+> v0.15.9. zim kept its libpq layer and added zent for typed persistence; it did
+> not migrate to sqlx. See [zent-migration.md](zent-migration.md) for the path
+> that was actually taken.
+
 > 状态：评估（未实施）。日期：2026-08-05。基于 zigmodu v0.15.9。
 
 ## 现状

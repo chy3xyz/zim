@@ -212,9 +212,9 @@ jobs:
           done
 
       - name: Analyze (must be zero errors)
-        # Gate on error-level findings only: warnings/infos are tracked
-        # locally (24w/127i) but don't fail the gate. dart analyze's exit
-        # code conflates levels (2/64 observed), so grep the report instead.
+        # Gate on error-level findings only: warnings/infos are tracked but
+        # don't fail the gate. dart analyze's exit code conflates levels, so
+        # grep the report instead.
         run: |
           dart analyze --no-fatal-infos > analyze.log 2>&1 || true
           cat analyze.log

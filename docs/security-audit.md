@@ -386,7 +386,7 @@ to anyone who can reach it. Set a token in production and keep the port private.
 | SQL injection | parameterized queries across modules (Phase 16/39); no string-built user input found |
 | Message ownership | recall/edit/delete constrain `sender_id`; physical delete scoped |
 | WS protocol hardening | handshake token auth, per-IP handshake limit, binary frame wire-type validation |
-| RTC host enforcement (partial) | kick/mute/unmute/video/cancel use `requireHost`/host check; transfer SQL checks old host (see H-1) |
+| RTC host enforcement | every handler resolves the caller from the token; close/transfer/layout/record require host, signal requires host/participant, join/leave use token identity (H-1) |
 | Secrets at rest | `${ENV}` expansion fails startup on missing required vars; config reload retains old config on failure |
 | Transport headers | HSTS, `X-Content-Type-Options`, `Referrer-Policy`, CSP via middleware; nginx TLS 1.2/1.3 |
 | Container hardening | non-root uid 10001, read-only config, no-new-privileges (systemd), cap drop (k8s) |
@@ -399,18 +399,18 @@ to anyone who can reach it. Set a token in production and keep the port private.
 | Area | Status | Notes |
 |------|--------|-------|
 | Authentication | ✅ | JWT + DB token store; 24h expiry; logout/force-logout |
-| Authorization | ⚠️ | strong on HTTP business APIs; RTC body-identity gaps (H-1) |
+| Authorization | ✅ | strong on HTTP business APIs; RTC actor is token-derived with host/participant checks (H-1 fixed) |
 | Admin isolation | ✅ | token + app-manager + constant-time admin secret; separate `[admin] secret` supported (L-1); operator attribution from token (M-1) |
 | Input validation | ✅ | JSON binding, explicit length checks; verify SMS/email codes |
 | SQL injection | ✅ | parameterized queries |
 | XSS/CSRF | ⚠️ | JSON API + CSP; admin UI still stores its credential client-side (M-5) |
-| Secrets management | ⚠️ | env expansion good; repo defaults unsafe (H-2); curl argv (M-3); frontend keys (H-4) |
+| Secrets management | ⚠️ | env expansion + weak-secret denylist (H-2 fixed); curl argv fixed (M-3); frontend keys still partially open (H-4) |
 | Transport security | ⚠️ | nginx TLS good; backend plaintext must stay private (M-5) |
 | Rate limiting | ⚠️ | login/code/WS covered; register/verify rely on nginx (M-4) |
 | Dependency security | ✅ | admin UI 0 known vulns after overrides (H-3); backend deps pinned |
 | Logging/monitoring | ✅ | JSON access/error/slow-query; metrics; alerts |
 | Backup/recovery | ✅ | logical + PITR package; drill required (`docs/pitr.md`) |
-| RTC media | ⚠️ | SFU token TTL 6h; host gaps H-1; no E2EE |
+| RTC media | ⚠️ | SFU token TTL 6h; media server is external; no E2EE |
 | Supply chain | ✅ | pinned tags, lockfile, Zig-only CI gate |
 
 ## 5. Scanner results (this run)
@@ -447,14 +447,14 @@ SECURITY_USE_DOCKER=1 scripts/security-scan.sh
 
 | Priority | Item | Owner |
 |----------|------|-------|
-| P0 | Fix RTC body-identity trust (H-1) — close/transfer/signal/join/record | backend |
-| P0 | Rotate config JWT + object-storage secrets; extend weak-secret denylist (H-2) | ops |
+| ✅ P0 | Fix RTC body-identity trust (H-1) — close/transfer/signal/join/record | backend |
+| ✅ P0 | Rotate config JWT + object-storage secrets; extend weak-secret denylist (H-2) — code fixed; rotate live values | ops |
 | P0 | Rotate Pgyer keys, remove `config.dart.backup`, stop embedding client keys (H-4) | frontend |
 | ✅ P1 | Update admin UI lockfile / overrides for lodash + path-to-regexp (H-3) | frontend |
-| P1 | Derive admin operator from token (M-1) | backend |
-| P1 | Log persistence-path `catch {}` failures (M-2) | backend |
+| ✅ P1 | Derive admin operator from token (M-1) | backend |
+| ✅ P1 | Log persistence-path `catch {}` failures (M-2) | backend |
 | ✅ P1 | Add `readOnlyRootFilesystem` + log volume; fix admin image user (H-5) | ops |
-| P2 | Move curl secrets to stdin/config (M-3) | backend |
+| ✅ P2 | Move curl secrets to stdin/config (M-3) | backend |
 | P2 | Add `/account/*` rate limits (M-4) | gateway/ops |
 | ✅ P2 | Separate admin secret from JWT secret; constant-time compare (L-1) | backend |
 | P2 | Restrict CORS origins if browser SDK is supported (L-3) | gateway |
@@ -495,8 +495,12 @@ gitleaks detect --config .gitleaks.toml                 # 11 findings (H-4, fron
 trivy fs --severity HIGH,CRITICAL                       # 0 high/critical (re-run 2026-12-04)
 zig build / zig build test                              # 104/104 tests pass
 dart analyze (ui/zimapp)                                # 0 errors, 0 warnings (143 infos)
-flutter test (ui/zimapp)                                # 67/67 pass
+flutter test (ui/zimapp)                                # 67/67 pass at audit time
 ```
+
+> The Flutter/Dart suite has expanded since this audit (RTC, design-system and
+> integration tests). Run `flutter test` or check the `frontend` CI job for the
+> current count.
 
 The admin `tsc --noEmit` retains three pre-existing type errors unrelated to
 this change (`ContentType` export, `MessageType.GroupInfoUpdated`,

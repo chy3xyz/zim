@@ -1,0 +1,217 @@
+# Changelog
+
+All notable changes to zim are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). zim is pre-1.0:
+minor versions may include behavior changes, and the wire contracts are kept
+compatible with OpenIM.
+
+## [Unreleased]
+
+No changes yet.
+
+## [0.4.0] - 2026-12-04
+
+The production-hardening and protocol-parity release: official SDK alignment,
+system notifications, admin APIs, persistent RTC meetings, cross-replica
+fanout, deployment assets and the first security audit.
+
+### Added
+
+- **Official OpenIM SDK protocol alignment**
+  - `?v=<base64url JSON>` WebSocket handshake, with legacy query-parameter
+    fallbacks.
+  - `PushMessages` (2001) encoded as the OpenIM map of conversation ID →
+    messages; system notifications use `notificationMsgs`.
+  - Server config (2100) is no longer sent to GOB clients, which reject
+    unknown binary frames.
+  - gzip/GOB transport (`compression=gzip`) across handshake, requests and
+    pushes; per-message gzip round-trip tests.
+  - `get_incremental_conversations` / `get_owner_conversation` accept the
+    upstream `userID` shape; `get_joined_group_list` accepts `fromUserID`.
+- **Bundled Zig SDK** (`src/sdk/`) with a minimal HTTP/1.1 client and RFC 6455
+  WebSocket client; `sdk_smoke` runs connect → login → send → push in CI.
+  Two-instance `sdk_cluster_smoke` verifies cross-replica delivery.
+- **OpenIM system notifications** 1201–1599 (friend, group, user, conversation),
+  2101 recall notices and 2001 business notifications. Notifications are
+  persisted in `n_*` conversations with `isUnreadCount=false`, pushed through
+  `notificationMsgs`, and fanned out across replicas.
+- **Admin surface** (`src/modules/admin/`): admin login, registration toggle,
+  user blocks (with login refusal and kick), app release versions, default
+  friends/groups, notification accounts, log deletion and user-management
+  aliases. Admin identity is token-derived; `X-Admin-Secret` is compared in
+  constant time and can be separate from the JWT secret.
+- **RTC meetings**: persisted rooms and participants (migration 014), 22
+  endpoints, host authorization for destructive actions, host transfer,
+  participant roster, recorder/layout controls, invite/accept/reject/cancel,
+  1004 signalling scoped to room participants, SFU token issuance and a
+  shared-secret SFU webhook.
+- **Cross-replica WebSocket fanout** via PostgreSQL `LISTEN/NOTIFY`, including
+  kick broadcasts and a two-instance CI smoke test.
+- **Singleton cron leases** (`zim_leases`) so hourly/daily cleanup and webhook
+  jobs run on one replica and recover after a crash.
+- **Incremental sync retention**: version log with `min_version`, automatic
+  full-sync fallback when history has aged out, group `__group__` marker
+  sentinel and batch group-member sync.
+- **Deployment and operations assets**: multi-stage `Dockerfile`, Compose,
+  systemd unit, nginx TLS config, Kubernetes manifests (2 replicas, PDB,
+  probes, hardened security context), Prometheus alerts and a Grafana
+  dashboard, logical backup/restore scripts and a WAL-G PITR package.
+- **Operational endpoints and configuration**: `/live`, `/ready`, Bearer-token
+  `/metrics`, per-request `X-Request-ID`, JSON log file output with rotation,
+  `${ENV}` / `${?ENV}` expansion, `ZIM_CONFIG`, strict startup validation and
+  config hot reload.
+- **Observability**: push/queue/DB metrics, slow-query and slow-exec logs, and a
+  request access log with request IDs.
+
+### Changed
+
+- Upgraded **zmodu v0.43.11**, **zent v0.97.6** and pinned **Zig 0.17.1**.
+- Legacy PostgreSQL pool raised to 64 connections and the zent pool scaled with
+  `max_conns`; `exec` no longer serializes through a process-wide mutex.
+- Token validation is cached for 10 seconds; `forceLogout` invalidates
+  immediately. Database errors during auth return 503 instead of 401.
+- Group message conversation fanout uses batched multi-row upserts with
+  monotonic `GREATEST` guards.
+- Protobuf decoding rejects invalid wire types with an error instead of
+  panicking.
+
+### Fixed
+
+- libpq result lifetime: all returned strings are duplicated before `PQclear`
+  (previously a latent use-after-free affecting every query).
+- Result-set cleanup now frees inner row strings, eliminating non-arena leaks.
+- WebSocket registry no longer shares the key and client `user_id` allocation;
+  reconnects cannot free a live key.
+- RTC maps no longer store request-arena strings or double-free shared
+  allocations.
+- Admin `get_admin_token` now persists the issued token (previously a
+  non-existent token that always 401'd).
+- Mark-as-read advances conversation `has_read_seq` with a monotonic guard.
+- Cross-replica fanout publishes with `queryParams`, so `pg_notify` actually
+  executes (previously `execParams` rejected `PGRES_TUPLES_OK`).
+- `area_code` is threaded through verification-code issuance and verification.
+- Group creation/ownership transfer, friend accept/delete, group dismissal,
+  user deletion, message send + conversation sync and RTC create/close are
+  atomic on zent `TxClient`.
+
+### Security
+
+- RTC handlers derive the actor from the token and enforce host/participant
+  authorization; body-supplied identities are rejected.
+- Shipped JWT/object-storage secrets are rejected when
+  `require_strong_secret = true`; admin and metrics secrets support separate
+  values and constant-time comparison.
+- FCM/APNs/SFU/webhook credentials are passed to `curl` through a 0600 config
+  file instead of argv.
+- Admin block operations record the authenticated operator, not a body field.
+- Persistence-path `catch {}` blocks log failures; token storage and
+  verification-code consumption fail closed.
+- Container and Kubernetes manifests run non-root, read-only and with dropped
+  capabilities; admin/pitr images were hardened. Admin dependency overrides
+  bring `pnpm audit --prod` to zero known vulnerabilities at release time.
+- Code/configuration security review published in
+  [docs/security-audit.md](docs/security-audit.md); external penetration test is
+  still pending.
+
+### Validation
+
+- **104 backend tests** pass with zero leaks; the Flutter/Dart suites (unit,
+  contract, RTC, design-system) pass and `dart analyze` reports zero errors.
+- CI: backend build/test/fmt/audit/deadcode, real WS/gzip/SDK/signal/cluster
+  smoke, Docker image build, Flutter analyze + SDK tests + backend E2E.
+- ReleaseFast load test: 1,082 msg/s, 0 errors, p99 39.4 ms; WS 150/150.
+- 10-minute soak: 383,511 messages, 0 errors, 1,161.9 msg/s, RSS stable after
+  warmup. A 24-hour soak is **not** yet qualified.
+
+## [0.3.0] - 2026-11-21
+
+The zent migration and enterprise-feature release.
+
+### Added
+
+- zent ORM layer (`zent_db.zig`, `zent_schemas.zig`) with pooled PostgreSQL
+  clients and `sql_scan` DTO reads.
+- Migrated persistence slices: users, collections, statistics aggregates,
+  auth tokens/verification codes, FCM tokens, app logs, webhook events, work
+  moments/tags/client config and conversations.
+- All multi-statement transactions moved to zent `TxClient`: message send +
+  conversation sync, group create, batch member invite, ownership transfer,
+  group dismissal, friend accept/delete, user deletion cascade and RTC
+  create/close.
+- RTC persistence (meetings, participants, stale-room archival on startup) and
+  camelCase RTC DTOs.
+- Batch conversation upserts for large groups, with per-owner deduplication.
+- Group @all and @mention conversation markers (`group_at_type` 2/3).
+- Read receipts (2200) delivered to the peer without overwriting conversation
+  previews.
+- Verification-code `area_code` support.
+
+### Changed
+
+- Conversation upserts use `SaveOrUpdateOnWith` with `GREATEST` monotonic
+  expressions; explicitly generated UUIDs for zent text primary keys.
+- Group message fanout writes one batched upsert instead of N round-trips.
+- zmodu per-module bulkheads cover WebSocket and push paths.
+
+### Fixed
+
+- Conversation `group_at_type` was hardcoded to 0 when reading rows.
+- Message search time comparisons and paging offsets in office/organization.
+- Cross-allocator frees in RTC state and response cleanup.
+- Transaction allocator mismatch between `TxClient` and entity cleanup.
+
+## [0.2.0] - 2026-08-10
+
+The framework-alignment and data-integrity release.
+
+### Added
+
+- Full migration to zmodu `http.Server` + `ComptimeRouter`; all handlers use the
+  native `http.Context` API.
+- WebSocket server on zmodu routes with protobuf push, handshake token auth,
+  kick/logout and online-status events.
+- PostgreSQL-backed auth tokens, verification codes and login rate limiting.
+- Message options (`isHistory`, `isPersistent`, `isSenderSync`,
+  `isOfflinePush`, `isUnreadCount`, `isNotNotification`), edit, recall and
+  physical delete.
+- Conversation seq/unread enrichment, incremental sync with `updated_at`
+  triggers, and Go-compatible conversation IDs.
+- PGMQ offline push queue, DND filtering, FCM token storage and webhook
+  delivery crons.
+- Object storage presigned URLs (RustFS/S3), third-party logs and webhook
+  events.
+- Transaction support for group create, friend accept, friend delete, group
+  dismissal and user deletion.
+- Per-request arena allocator, JSON access logs and Prometheus metrics.
+
+### Changed
+
+- Configuration moved to INI-style sections parsed by zmodu `YamlParser`
+  (legacy indented YAML remains a fallback).
+- All SQL parameterized; dynamic `IN`/`ORDER BY` values bind through `$N`.
+- Password hashing moved to PBKDF2-HMAC-SHA256.
+
+### Fixed
+
+- Double PBKDF2 hashing on registration.
+- libpq string lifetime and pool concurrency issues.
+- Group creation `RETURNING` column mapping and timestamp units.
+- Pagination offset errors across office/organization.
+
+## [0.1.0] - 2026-08-05
+
+Initial rewrite: OpenIM Server semantics on a Zig modulith.
+
+### Added
+
+- Core modulith: config, event bus, PostgreSQL client, auth, user, friend,
+  group, message, conversation, gateway, WebSocket, queue, push, third-party
+  services and cron tasks.
+- OpenIM-compatible HTTP envelope and camelCase DTOs; conversation ID format,
+  seq allocation and unread counts.
+- JWT authentication, basic login policies, message send/pull, group and friend
+  management.
+- WebSocket identifiers 1001–1007 for seq/message pull and send.
+- PostgreSQL schema and migrations, including JSONB message content.
+- Initial PGMQ-backed push and webhook scaffolding.

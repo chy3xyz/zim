@@ -1,5 +1,9 @@
 # zim 完善评估（基于 zigmodu v0.14.17 现状）
 
+> **Historical (2026-07-31):** kept as a milestone record. Current status is in
+> [production-readiness.md](production-readiness.md),
+> [completeness.md](completeness.md) and [ROADMAP.md](ROADMAP.md).
+
 > 评估时间：2026-07-31。基线：`zig build` / `zig build test` 通过，Debug 退出 0 泄漏，HTTP（ComptimeRouter + 185 原生 handler）、WS（zigmodu ws_routes）、config（YamlParser）、PBKDF2、HealthEndpoint/Prometheus 均已落地。
 
 ## 现状基线（已完成项）

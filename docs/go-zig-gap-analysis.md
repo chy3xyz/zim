@@ -1,5 +1,9 @@
 # Go 参考代码 vs Zig 实现 — 功能缺失分析报告
 
+> **Historical (2026-05-21):** early gap inventory. See
+> [completeness.md](completeness.md) and [ROADMAP.md](ROADMAP.md) for current
+> status.
+
 > 基于对 `_ref/openimsdk-open-im-server-enterprise` (Go) 和 `src/` (Zig) 的深入代码对比
 > 生成时间: 2026-05-21
 

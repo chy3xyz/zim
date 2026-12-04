@@ -1,7 +1,8 @@
 # zimapp Flutter 前端质量提升方案（目标 9+）
 
-> 前置说明：本方案面向 **Flutter 环境**执行（当前沙箱无法运行 flutter/dart 工具链，
-> 以下改动已评估、部分已实现，需在本地 Flutter 环境 `flutter analyze` + `flutter test` 验证后合入）。
+> **状态（2026-12）**：Flutter 工具链已恢复；`dart analyze` 为 0 error，
+> `chat_logic` 已按本方案拆分为 4 个 mixin，`zim_sdk` 契约测试与真实后端 E2E
+> 已进入 CI。以下内容保留为当时的评估与实施记录。
 
 ## 现状（评估基线 5.5/10）
 - 架构分层 7（本地包体系优秀）、状态管理 7（get 全局一致）

@@ -4,10 +4,10 @@
 
 ## 1. 运行模型
 
-- **形态**：单进程 Modulith（18 个模块），HTTP `:10000` + WebSocket `:10001`。
-- **必需依赖**：PostgreSQL 14+（`pgcrypto` 用于 `gen_random_uuid()`）。
-- **可选**：PGMQ 扩展（离线推送队列；缺失时服务自动降级）、RustFS/S3（预签名上传）、FCM 网关（`[push] offline_url`）。
-- **状态**：业务状态全部在 PostgreSQL；进程内存只保留 WS 连接表和每 IP 握手限流窗口。
+- **形态**：单进程 Modulith（19 个模块），HTTP `:10000` + WebSocket `:10001`。
+- **必需依赖**：PostgreSQL 14+（`uuid-ossp` 提供 `uuid_generate_v4()`）。
+- **可选**：PGMQ 扩展（离线推送队列；缺失时服务自动降级）、RustFS/S3（预签名上传）、FCM/APNs 厂商推送（或 `[push] offline_url` 外部网关）。
+- **状态**：业务状态全部在 PostgreSQL；进程内存只保留可重建的运行态（WS 连接表、10 秒 token 校验缓存、2005 在线状态订阅、指标、限流窗口）。
 
 > **扩容**：跨实例在线推送已通过 PostgreSQL `LISTEN/NOTIFY` 实现 fanout（消息只携带 serverMsgID，接收实例回查数据库后推送本地连接）。HTTP 与 WS 均可水平扩展；无需 sticky session。事件总线、2005 在线状态订阅仍是进程内的，见 §9。
 
@@ -60,7 +60,7 @@ secret: "${?ZIM_ADMIN_SECRET}"
 | 段 | 键 | 生产建议 |
 |----|----|----------|
 | `[database]` | `password` | 用 `${ZIM_DB_PASSWORD}`，不要落盘明文 |
-| | `max_conns` | 每实例 20（默认）；实际占用 = `max_conns` + zent 池（`max_conns/4`，4–16）。`(max_conns + zent) × 副本数` 应 < `max_connections` 的 70% |
+| | `max_conns` | 每实例 20（默认）；实际占用 = `max_conns` + zent 池（`max(max_conns/2, 8)`，上限 16）。`(max_conns + zent) × 副本数` 应 < `max_connections` 的 70% |
 | `[jwt]` | `secret` | ≥32 字节随机值；`require_strong_secret: true`（默认已开启）；仓库默认值/`zim-*` 前缀会被拒绝 |
 | | `expiry_hours` | 24 |
 | `[gateway]` | `login_policy` | 1 = 同端互踢（OpenIM 默认） |

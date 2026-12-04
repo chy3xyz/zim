@@ -1,0 +1,71 @@
+name: Feature request
+description: Propose a capability or compatibility improvement
+title: "feat: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the proposal. Please check the [roadmap](https://github.com/chy3xyz/zim/blob/main/docs/ROADMAP.md)
+        and existing issues first. Feature requests that affect the OpenIM wire
+        contract should reference the corresponding upstream proto/behavior.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What problem are you trying to solve? Who is affected?
+      placeholder: "OpenIM clients expect endpoint X / frame Y, but zim currently ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the expected API, frame, configuration or behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds, upstream behavior, or designs you rejected.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Core IM (user/friend/group/message/conversation)
+        - OpenIM HTTP/WS protocol compatibility
+        - RTC meetings / signalling
+        - Admin / organization / enterprise
+        - Object storage / push / webhooks
+        - Deployment / operations / observability
+        - Zig SDK / Flutter client
+        - Documentation / tooling / CI
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links to OpenIM protos, SDK code, prior art, or a draft design.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I searched existing issues and the roadmap for this proposal.
+          required: true
+        - label: I am willing to help implement or test this change.
+          required: false

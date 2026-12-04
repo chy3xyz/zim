@@ -148,7 +148,7 @@
 - 真实增量 version log：首次 full、好友新增 insert、删除 delete；
 - 群资料哨兵 `__group__` 与版本日志保留/过期回退。
 
-验证环境：Zig 0.17.1、zmodu v0.43.11、zent `v0.97.6`、PostgreSQL。当前测试：60/60。
+验证环境：Zig 0.17.1、zmodu v0.43.11、zent `v0.97.6`、PostgreSQL。当前测试：104/104。
 
 ## 仍需完成
 

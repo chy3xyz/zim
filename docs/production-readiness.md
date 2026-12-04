@@ -7,9 +7,9 @@
 
 | 维度 | 分数 | 关键证据 |
 |------|------|----------|
-| 架构与代码质量 | 9.5 | 20 模块 Modulith、边界清晰、0 TODO/FIXME、audit/deadcode 全绿 |
-| 协议兼容 | 9.5 | 官方 openim-sdk-core E2E（`?v=` 握手 → 1001 → 1003 → 2001）、193 路由、增量版本日志 |
-| 测试 | 9.5 | 62 项测试（真实 PG）+ 单实例/双实例/信令/gzip 冒烟 + 压测脚本 + CI 七门禁 |
+| 架构与代码质量 | 9.5 | 19 模块 Modulith、边界清晰、0 TODO/FIXME、audit/deadcode 全绿 |
+| 协议兼容 | 9.5 | 官方 openim-sdk-core 本地 E2E（`?v=` 握手 → 1001 → 1003 → 2001）、238 条路由、增量版本日志 |
+| 测试 | 9.5 | 104 项测试（真实 PG）+ 单实例/双实例/信令/gzip 冒烟 + 压测脚本 + CI 七门禁 |
 | 安全 | 9.5 | 环境变量注入、缺失即拒启、强 secret 默认开启、`/metrics` Bearer、限流、CSP、非 root |
 | 数据可靠性 | 9.5 | 全部多语句事务、自动迁移、备份/恢复脚本 + 演练手册、任务租约、保留策略 |
 | 可扩展性/HA | 9.5 | 跨副本 WS fanout（LISTEN/NOTIFY）、单实例任务选举、无 sticky 依赖 |
@@ -23,7 +23,7 @@
 ### 依赖升级
 - zmodu `v0.43.9 → v0.43.11`（HTTP/ops polish、zent adapter、集群门禁）
 - zent `snap-2026-11-20 → v0.97.6`（连接池死锁修复、fail-open 收口、strict-scan、宽结构 comptime 修复）
-- 零代码适配；60 项回归测试通过。
+- 零代码适配；104 项回归测试通过。
 
 ### 跨副本扩展（最大短板）
 - `src/modules/ws_fanout.zig`：PostgreSQL `LISTEN/NOTIFY`。
@@ -52,7 +52,7 @@
 ## 验证记录
 
 ```text
-zig build test         62/62 通过（0 泄漏，含租约、配置展开、PushMessages map）
+zig build test         104/104 通过（0 泄漏，含租约、配置展开、PushMessages map）
 scripts/ci.sh          七门禁全绿（build/test/fmt/audit/deadcode/smoke/cluster）
 cluster_smoke.sh       CLUSTER FANOUT PASS（2001 由实例 2 投递）
 官方 Go SDK E2E        CONNECT → SEND → PUSH → PASS（本地交叉验证）

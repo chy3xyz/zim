@@ -5,25 +5,28 @@
 > + 迁移切片 3（Phase 79：office 工作圈全量 + tags + clientConfig，低冲突层收尾）
 > + 迁移切片 4（Phase 80：conversation 全量 —— 核心域第一片， BEST_PRACTICES
 > 对齐的类型化升级：SaveOrUpdateOnWith 业务键 upsert + GREATEST 单调表达式）
-> + 切片 A/B（Phase 86-87：全部 8 处多语句原子事务迁 TxClient —— LegacyExecAdapter
-> 把 legacy SQL 桥到事务连接，conversation upsert 事务内 typed；核心域数据栈迁移完成）；
+> + 切片 A/B（Phase 86-87：核心多语句原子事务迁 TxClient —— LegacyExecAdapter
+> 把 legacy SQL 桥到事务连接，conversation upsert 事务内 typed；核心域数据栈迁移完成）
+> + RTC 事务（Phase 84 起：创建/关闭/取消/结束会议）；
+> 当前 zent `v0.97.6` / zmodu `v0.43.11`，zent 可用时全部多语句事务均运行在
+> `TxClient` 上（legacy `db_postgres.Tx` 作为回退保留）。
 > 本文档记录可行性结论与逐表迁移路线。
 
 ## 背景
 
-[zent](https://github.com/chy3xyz/zent)（v0.34.0，本地 `~/w4_proj/zig_ws/zent`）是 Zig 版
+[zent](https://github.com/chy3xyz/zent)（当前 `v0.97.6`，本地 `~/zig_ws/zent`）是 Zig 版
 Entity Framework（对标 Go ent）：Schema as Code、comptime 类型安全查询/变更 builder、
 libpq 直连 PostgreSQL、连接池、事务（TxClient）、拦截器、软删除、raw DTO 扫描
 （`sql_scan.queryAll`）等。
 
-zim 现状：全部持久化走自研 `db_postgres.zig`（libpq + 参数化 SQL + 8 连接池 + `Tx`），
-17 个模块约 50+ 表手工 SQL。
+zim 现状：全部持久化以自研 `db_postgres.zig`（libpq + 参数化 SQL + 连接池 + `Tx`）为
+基线，zent 按表迁移并保留双路径回退；19 个模块约 50+ 表手工 SQL。
 
 ## 结论：可行，且与 zmodu 无冲突
 
 - zent 是 **数据层**，zmodu 是 **应用框架**（模块/HTTP/事件总线）——正交组合，
   `zmshop_zent` / `zmcanyin_zent` 已在生产规模验证 zmodu + zent 同进程共存。
-- zmodu v0.15.31+ 官方适配 zent（见 zmodu CHANGELOG `chore(zent): 适配 zent v0.32.x`）。
+- zmodu v0.43.11 与 zent v0.97.6 同进程共存；zmodu 自 v0.15.31 起官方适配 zent。
 - 本机 libpq 经 `pg_config` 发现（homebrew postgresql@17）；链接复用 zmodu sqlx 已有的
   `-lpq`（同一可执行文件链接一次即可），zent 自身 build 负责头文件 discovery。
 - 真实 PG 双向互通已验证（`tests.zig` "zent: ORM client interops with zim persistence"）：
@@ -36,7 +39,7 @@ zim 现状：全部持久化走自研 `db_postgres.zig`（libpq + 参数化 SQL 
 | `src/build.zig.zon` | `zent` path 依赖（fingerprint 0xc7cc6523fbab2ba2） |
 | `src/build.zig` | exe + tests 模块 `addImport("zent", ...)` |
 | `src/zent_schemas.zig` | `users` 表 Schema-as-Code 映射（SELECT 按列名生成，未声明的列如 TIMESTAMPTZ 不会被触碰） |
-| `src/zent_db.zig` | `ConnPool(PostgresDriver)`（min 1 / max 4，`health_check_on_borrow=false`）+ client 持有 + `init/deinit`；配置串 dupe（防 config 热加载悬空） |
+| `src/zent_db.zig` | `ConnPool(PostgresDriver)`（min 1 / max `min(max_conns/2, 16)`，下限 8；`health_check_on_borrow=false`）+ client 持有 + `init/deinit`；配置串 dupe（防 config 热加载悬空） |
 | `src/main.zig` | `app.start()` 后初始化（**非致命**：失败仅告警，db_postgres 仍是权威路径）；停机时先于 app/core 关闭连接池 |
 | `src/tests.zig` | 双向互通集成测试（PG 不可用优雅跳过） |
 
@@ -124,9 +127,10 @@ zim 现状：全部持久化走自研 `db_postgres.zig`（libpq + 参数化 SQL 
   conversation delete 的 bool 签名 + try 函数体）直到首次实例化才编译 ——
   迁移补测试时可能翻出潜伏错误（Phase 80 修复 delete → `!bool`）。
 - **事务边界的 comptime 守卫**：`exec: anytype` 双态参数（client/Tx）里，
-  zent 分支必须以 `@TypeOf(exec) == *db_mod.PostgresClient` 守卫 —— 事务内
-  调用（*Tx）必须留在 legacy 分支，混用 zent 池会拿到另一个连接、破坏原子性
-  （conversation upsert 的生产调用全部 Tx-bound，zent 分支待 TxClient 迁移激活）。
+  zent 分支必须以 `@TypeOf(exec) == *db_mod.PostgresClient` 守卫；事务内调用
+  必须走 `TxClient` + `LegacyExecAdapter`（Phase 86 起），不能用普通 zent
+  池连接，否则会拿到另一个连接、破坏原子性。conversation upsert 的 typed
+  分支已在 `TxClient` 内激活，legacy `db_postgres.Tx` 作为回退保留。
 - **jsonb_build_object 参数必须显式转型**（Phase 79 踩坑）：zent 驱动不带类型 OID
   发送参数，`jsonb_build_object('k', $N)` 的 `any` 形参令 PG 无法推断类型
   （`could not determine data type of parameter $N`）—— zent 分支的裸参数要写
@@ -140,7 +144,7 @@ zim 现状：全部持久化走自研 `db_postgres.zig`（libpq + 参数化 SQL 
 - **不替换** `migrations/*.sql`：zent schema 只做查询映射，DDL 仍以迁移文件为准
   （`sql_schema.migrateSchema` 仅用于纯 zent 新表）。
 - `seq` 分配（`SELECT ... FOR UPDATE` + 原子 `UPDATE ... RETURNING`）迁移时用
-  `Selector.forUpdateWith(LockOpts{ .skip_locked = ... })`（v0.34.0 行锁变体）。
+  `Selector.forUpdateWith(LockOpts{ .skip_locked = ... })`（当前 zent 行锁变体）。
 - webhook / push 等 EventBus 异步消费路径迁移时保持"结果落 arena / 全局"的内存契约不变。
 - libpq 是硬依赖：无 libpq 头文件的机器上 zent 的 `pg_c` 不会被接线，`zent_db.zig`
   将无法编译（与 zim 本身需要 libpq 的前提一致）。

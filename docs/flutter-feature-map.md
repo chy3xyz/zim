@@ -150,7 +150,7 @@
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
-| 后端 RTC 19 个端点 | ✅ | zim 服务端已持久化（`rtc_meetings` / `rtc_participants`） |
+| 后端 RTC 22 个端点 | ✅ | zim 服务端已持久化（`rtc_meetings` / `rtc_participants`） |
 | 会议邀请卡片 | ✅ | `ChatMeetingView`，仅展示 |
 | 通话记录卡片 | ✅ | `ChatCallItemView`，仅展示 |
 | 通话记录本地缓存 | ✅ | Hive `callRecordBox` |
@@ -227,7 +227,7 @@ Page/Controller (GetX)
 | 项 | 结果 |
 |---|---|
 | 静态检查 | 主 App 0 error（53 warning/info）；`openim_common` 0 error；`zim_sdk` 0 error；根目录 0 error |
-| 测试 | `openim_common` 4、`zim_sdk` 35（协议 + content + push codec + HTTP client + 媒体上传 24）全过；`backend_integration_test` 需真实后端（本机未启动时跳过） |
+| 测试 | `openim_common` 安全测试、`zim_sdk` 协议/content/push codec/HTTP client/媒体上传/RTC 信号测试全过；`backend_integration_test` 需真实后端（本机未启动时跳过） |
 | 真实后端 E2E | 注册→登录→加好友→发消息（含内容校验）→编辑消息（is_edit/新内容）→**WS 2001 实时接收**→会话同步 全过 |
 | Android release | arm64 58.9 MB / v7a 55.8 MB / x86_64 62.1 MB；x86_64 包已在模拟器冷启动验证 |
 | Web release | 41 MB（CanvasKit 26 MB + JS 9.2 MB + assets 5 MB） |

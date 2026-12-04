@@ -65,7 +65,7 @@
 
 1. **legacy 连接池 8 → 64**（`db_postgres.MAX_POOL`）；池满时 `acquire` 改为 `Thread.yield`，不再空转烧 CPU。
 2. **`exec` 去掉进程级互斥**：每条语句独占池连接，不再串行化所有写路径。
-3. **zent 池 4 → 32**（`max_conns/2`，上限 32）：鉴权 token 查询走 zent，旧池在 700 req/s 时出现 `PoolExhausted`。
+3. **zent 池 4 → 32**（`max_conns/2`，当时上限 32；当前代码上限为 16）：鉴权 token 查询走 zent，旧池在 700 req/s 时出现 `PoolExhausted`。
 4. **鉴权 DB 错误不再映射为 401**：池/数据库故障返回 503，避免高负载下把用户全部登出。
 5. **Token 验证缓存（10s TTL）**：每个 token 的鉴权查询从"每请求一次"降为"每 10 秒一次"；`forceLogout` 立即清空缓存。鉴权查询不再占用 zent 池热路径。
 

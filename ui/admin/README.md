@@ -1,33 +1,46 @@
-# OpenIM-Admin
+# zim Admin Console
 
-## Installing dependencies
+The web console for managing a zim deployment. It is based on
+[Ant Design Pro](https://pro.ant.design/) and talks to the zim HTTP API.
 
-Install `node_modules`:
+## Requirements
+
+- Node.js 20+
+- pnpm 9+
+- A running zim server (HTTP `:10000`, WebSocket `:10001`)
+
+## Configure
+
+Edit `src/config/index.ts` and point the API/WS URLs at your zim instance:
+
+```ts
+export const API_URL = 'http://your-server-ip:10000';
+export const WS_URL = 'ws://your-server-ip:10001';
+```
+
+zim does not run the separate `open-im-chat` service on ports 10008/10009.
+Pages backed by the zim admin surface (login, registration toggle, user
+blocks, app versions, default friends/groups, notification accounts) work
+against `:10000`; pages that require the full `open-im-chat` API are not
+available yet. See the root [README](../../README.md) and
+[docs/ROADMAP.md](../../docs/ROADMAP.md).
+
+The admin login uses the zim admin credential (`[admin] secret`, falling back
+to `[jwt] secret`) to obtain an admin token; set `X-Admin-Secret` as described
+in [SECURITY.md](../../SECURITY.md).
+
+## Develop
 
 ```bash
-pnpm i
+pnpm install
+pnpm start          # dev server
+pnpm build          # production bundle
 ```
 
-## Modify config
+The production image uses an unprivileged nginx; see `Dockerfile` and
+`nginx.conf` in this directory.
 
-> Modify the request address to your own OpenIM Server IP in the following files
+## License
 
-```javascript
-// src/config/index.ts
-export const WS_URL = 'wss://your-server-ip:10001';
-export const API_URL = 'http://your-server-ip:10002';
-export const CHAT_URL = 'http://your-server-ip:10008';
-export const ACCOUNT_URL = 'http://your-server-ip:10009';
-```
-
-### Start project
-
-```bash
-pnpm run start
-```
-
-### Build project
-
-```bash
-pnpm run build
-```
+MIT for this console; Ant Design Pro and other dependencies retain their own
+licenses. See [NOTICE.md](NOTICE.md).
