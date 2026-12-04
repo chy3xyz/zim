@@ -146,6 +146,36 @@ fn onMessageSent(ev: core.Event) void {
                 ws_fanout.publishMessage(conversation_id, server_msg_id, remote.items);
             }
         },
+        3 => { // System notification (friend/group tips, revoke notices)
+            if (group_id.len > 0) {
+                const members = group.getGroupMembers(group_id) catch |e| {
+                    core.logWarn("Failed to get group members for notification push: {s}", .{@errorName(e)});
+                    return;
+                };
+                defer {
+                    for (members) |m| allocator.free(m.user_id);
+                    allocator.free(members);
+                }
+                var remote = std.ArrayList([]const u8).empty;
+                defer remote.deinit(allocator);
+                for (members) |member| {
+                    if (ws_module.hasLocalClient(member.user_id)) {
+                        ws_module.pushNotificationProtobuf(member.user_id, conversation_id, msg_data);
+                    } else if (ws_fanout.isEnabled()) {
+                        remote.append(allocator, member.user_id) catch {};
+                    }
+                }
+                if (ws_fanout.isEnabled() and remote.items.len > 0) {
+                    ws_fanout.publishNotification(conversation_id, server_msg_id, remote.items);
+                }
+            } else if (receiver_id.len > 0) {
+                if (ws_module.hasLocalClient(receiver_id)) {
+                    ws_module.pushNotificationProtobuf(receiver_id, conversation_id, msg_data);
+                } else if (ws_fanout.isEnabled()) {
+                    ws_fanout.publishNotification(conversation_id, server_msg_id, &.{receiver_id});
+                }
+            }
+        },
         else => {},
     }
 
@@ -197,6 +227,45 @@ fn onMessageRecalled(ev: core.Event) void {
     defer allocator.free(recall_json);
     ws_module.broadcast(recall_json);
 
+    // OpenIM revoke notification (2101): the official client shows the
+    // "message recalled" tip from `notificationMsgs`, not from the legacy
+    // JSON frame above (kept for the local zim_sdk).
+    const recall_msg = db_postgres.getClient().queryParams(
+        "SELECT sender_id, receiver_id, group_id, client_msg_id, server_msg_id FROM messages WHERE conversation_id = $1 AND seq = $2 LIMIT 1",
+        &.{ .{ .string = conversation_id }, .{ .int = seq } },
+    ) catch null;
+    if (recall_msg) |result| {
+        defer {
+            for (result.rows) |row| {
+                for (row) |cell| allocator.free(cell);
+                allocator.free(row);
+            }
+            allocator.free(result.rows);
+        }
+        if (result.rows.len > 0 and result.rows[0].len >= 5) {
+            const row = result.rows[0];
+            const revoker = if (root.get("user_id")) |v| switch (v) {
+                .string => |x| x,
+                else => "",
+            } else "";
+            const content = std.json.Stringify.valueAlloc(allocator, .{
+                .clientMsgID = row[3],
+                .serverMsgID = row[4],
+                .revokeTime = core.unixNowMillis(),
+                .adminRevoke = false,
+            }, .{}) catch null;
+            if (content) |c| {
+                defer allocator.free(c);
+                if (row[2].len > 0) {
+                    sendTip(row[0], "", row[2], .revoke_notification, c);
+                } else {
+                    const target = if (std.mem.eql(u8, revoker, row[0])) row[1] else row[0];
+                    sendTip(revoker, target, "", .revoke_notification, c);
+                }
+            }
+        }
+    }
+
     push.onMessageRecalled(ev);
 }
 
@@ -208,36 +277,190 @@ fn onConversationCreated(ev: core.Event) void {
     core.logInfo("[EventBus] Conversation created: {s}", .{ev.payload});
 }
 
+fn payloadField(obj: std.json.ObjectMap, name: []const u8) []const u8 {
+    const v = obj.get(name) orelse return "";
+    return switch (v) {
+        .string => |s| s,
+        else => "",
+    };
+}
+
+fn sendTip(send_id: []const u8, recv_id: []const u8, group_id: []const u8, content_type: message.ContentType, content: []const u8) void {
+    _ = message.sendNotification(send_id, recv_id, group_id, content_type, content) catch |e| {
+        core.logWarn("[Notification] send failed ({s}): {s}", .{ @tagName(content_type), @errorName(e) });
+    };
+}
+
 fn onGroupCreated(ev: core.Event) void {
     core.logInfo("[EventBus] Group created: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    if (gid.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .groupID = gid,
+        .groupName = payloadField(obj, "name"),
+        .creatorUserID = payloadField(obj, "creator"),
+        .notification = "group created",
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(payloadField(obj, "creator"), "", gid, .group_created, content);
 }
 
 fn onGroupMemberJoined(ev: core.Event) void {
     core.logInfo("[EventBus] Group member joined: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    const uid = payloadField(obj, "user_id");
+    if (gid.len == 0 or uid.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .groupID = gid,
+        .invitedUserIDList = [_][]const u8{uid},
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(uid, "", gid, .member_invited, content);
 }
 
 fn onGroupMemberLeft(ev: core.Event) void {
     core.logInfo("[EventBus] Group member left: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    const uid = payloadField(obj, "user_id");
+    if (gid.len == 0 or uid.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .groupID = gid,
+        .quitUserID = uid,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(uid, "", gid, .member_quit, content);
 }
 
 fn onGroupMemberRoleChanged(ev: core.Event) void {
     core.logInfo("[EventBus] Group member role changed: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    const uid = payloadField(obj, "user_id");
+    if (gid.len == 0 or uid.len == 0) return;
+    const role: i64 = if (obj.get("role")) |v| switch (v) {
+        .integer => |i| i,
+        else => 0,
+    } else 0;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .groupID = gid,
+        .userID = uid,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    const ct: message.ContentType = switch (role) {
+        2 => .group_owner_transferred,
+        1 => .group_member_set_admin,
+        else => .group_member_set_ordinary,
+    };
+    sendTip(uid, "", gid, ct, content);
+}
+
+fn onGroupUpdated(ev: core.Event) void {
+    core.logInfo("[EventBus] Group updated: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const gid = payloadField(parsed.value.object, "group_id");
+    if (gid.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{ .groupID = gid }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip("", "", gid, .group_info_set, content);
+}
+
+fn onGroupMemberMuted(ev: core.Event) void {
+    core.logInfo("[EventBus] Group member mute: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    const uid = payloadField(obj, "user_id");
+    if (gid.len == 0 or uid.len == 0) return;
+    const muted = if (obj.get("muted")) |v| switch (v) {
+        .bool => |b| b,
+        else => false,
+    } else false;
+    const content = std.json.Stringify.valueAlloc(allocator, .{ .groupID = gid, .userID = uid }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(uid, "", gid, if (muted) .group_member_muted else .group_member_cancel_muted, content);
 }
 
 fn onFriendRequested(ev: core.Event) void {
     core.logInfo("[EventBus] Friend requested: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const from = payloadField(obj, "from");
+    const to = payloadField(obj, "to");
+    if (from.len == 0 or to.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .fromUserID = from,
+        .toUserID = to,
+        .reqMsg = "",
+        .handleResult = 0,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(from, to, "", .friend_request, content);
 }
 
 fn onFriendAccepted(ev: core.Event) void {
     core.logInfo("[EventBus] Friend accepted: {s}", .{ev.payload});
+    friendResultTip(ev, .friend_approved, 1);
 }
 
 fn onFriendDeclined(ev: core.Event) void {
     core.logInfo("[EventBus] Friend declined: {s}", .{ev.payload});
+    friendResultTip(ev, .friend_rejected, 0);
+}
+
+fn friendResultTip(ev: core.Event, content_type: message.ContentType, handle_result: i64) void {
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const from = payloadField(obj, "from");
+    const to = payloadField(obj, "to");
+    if (from.len == 0 or to.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .fromUserID = from,
+        .toUserID = to,
+        .handleResult = handle_result,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    // The requester (`from`) learns the result.
+    sendTip(to, from, "", content_type, content);
 }
 
 fn onFriendDeleted(ev: core.Event) void {
     core.logInfo("[EventBus] Friend deleted: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const owner = payloadField(obj, "owner");
+    const friend_id = payloadField(obj, "friend");
+    if (owner.len == 0 or friend_id.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .ownerUserID = owner,
+        .friendUserID = friend_id,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(owner, friend_id, "", .friend_deleted, content);
 }
 
 fn onBlackAdded(ev: core.Event) void {
@@ -259,14 +482,16 @@ fn subscribeEvents() !void {
     try eb.subscribeAsync(.message_recalled, onMessageRecalled, "push");
     try eb.subscribe(.message_deleted, onMessageDeleted, "push");
     try eb.subscribe(.conversation_created, onConversationCreated, "gateway");
-    try eb.subscribe(.group_created, onGroupCreated, "gateway");
-    try eb.subscribe(.group_member_joined, onGroupMemberJoined, "gateway");
-    try eb.subscribe(.group_member_left, onGroupMemberLeft, "gateway");
-    try eb.subscribe(.group_member_role_changed, onGroupMemberRoleChanged, "gateway");
-    try eb.subscribe(.friend_requested, onFriendRequested, "gateway");
-    try eb.subscribe(.friend_accepted, onFriendAccepted, "gateway");
-    try eb.subscribe(.friend_declined, onFriendDeclined, "gateway");
-    try eb.subscribe(.friend_deleted, onFriendDeleted, "gateway");
+    try eb.subscribeAsync(.group_created, onGroupCreated, "gateway");
+    try eb.subscribeAsync(.group_member_joined, onGroupMemberJoined, "gateway");
+    try eb.subscribeAsync(.group_member_left, onGroupMemberLeft, "gateway");
+    try eb.subscribeAsync(.group_member_role_changed, onGroupMemberRoleChanged, "gateway");
+    try eb.subscribeAsync(.group_updated, onGroupUpdated, "gateway");
+    try eb.subscribeAsync(.group_member_muted, onGroupMemberMuted, "gateway");
+    try eb.subscribeAsync(.friend_requested, onFriendRequested, "gateway");
+    try eb.subscribeAsync(.friend_accepted, onFriendAccepted, "gateway");
+    try eb.subscribeAsync(.friend_declined, onFriendDeclined, "gateway");
+    try eb.subscribeAsync(.friend_deleted, onFriendDeleted, "gateway");
     try eb.subscribe(.black_added, onBlackAdded, "gateway");
     try eb.subscribe(.black_removed, onBlackRemoved, "gateway");
 
@@ -276,6 +501,12 @@ fn subscribeEvents() !void {
         const et: core.EventType = @fromBackingInt(@intCast(value));
         try eb.subscribeAsync(et, onWebhookAfter, "webhook");
     }
+
+    // Group application tips (contentType 1503/1505/1506) are emitted by the
+    // group service through this injected sink: persisted in the `n_*`
+    // notification conversations and pushed via `notificationMsgs`, without a
+    // group → message module import (message already depends on group).
+    group.setNotificationSink(sendTip);
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -397,6 +628,8 @@ pub fn main(init: std.process.Init) !void {
         .bucket = cfg.object_storage.bucket,
         .region = cfg.object_storage.region,
         .use_ssl = cfg.object_storage.use_ssl,
+        .force_path_style = cfg.object_storage.force_path_style,
+        .public_endpoint = cfg.object_storage.public_endpoint,
     }, db_postgres.getClient(), allocator);
 
     // Subscribe to cross-module events

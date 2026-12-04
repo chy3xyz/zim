@@ -330,6 +330,25 @@ class GroupSetupLogic extends GetxController {
         groupInfo: groupInfo.value,
       );
 
+  /// Starts a group meeting and invites the current member list.
+  void startGroupMeeting() {
+    final groupID =
+        groupInfo.value.groupID.isNotEmpty ? groupInfo.value.groupID : null;
+    if (groupID == null || groupID.isEmpty) return;
+    final invitees = memberList
+        .map((e) => e.userID)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toList(growable: false);
+    AppNavigator.startGroupRtcMeeting(
+      groupID: groupID,
+      title: (groupInfo.value.groupName?.isNotEmpty == true)
+          ? '${groupInfo.value.groupName} 会议'
+          : '群会议',
+      inviteeIDs: invitees.isEmpty ? null : invitees,
+    );
+  }
+
   void searchChatHistory() => AppNavigator.startSearchChatHistory(
         conversationInfo: conversationInfo.value,
       );

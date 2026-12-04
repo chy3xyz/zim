@@ -50,6 +50,14 @@ pub fn getFCMToken(user_id: []const u8, platform_id: i32) !?[]const u8 {
     return root.getService().getFCMToken(user_id, platform_id);
 }
 
+pub fn getDeviceTokens(allocator: std.mem.Allocator, user_id: []const u8) ![]model.DeviceToken {
+    return root.getService().getDeviceTokens(allocator, user_id);
+}
+
+pub fn deleteDeviceToken(user_id: []const u8, token: []const u8) !void {
+    return root.getService().deleteDeviceToken(user_id, token);
+}
+
 pub fn saveLog(user_id: []const u8, platform: i32, file_url: []const u8) !void {
     return root.getService().saveLog(user_id, platform, file_url);
 }

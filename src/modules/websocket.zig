@@ -44,8 +44,16 @@ pub fn pushMsgProtobuf(user_id: []const u8, conversation_id: []const u8, msg_dat
     root.pushMsgProtobuf(user_id, conversation_id, msg_data);
 }
 
+pub fn pushNotificationProtobuf(user_id: []const u8, conversation_id: []const u8, msg_data: @import("sdkws").MsgData) void {
+    root.pushNotificationProtobuf(user_id, conversation_id, msg_data);
+}
+
 pub fn pushMsgProtobufToUsers(user_ids: []const []const u8, conversation_id: []const u8, msg_data: @import("sdkws").MsgData) void {
     root.pushMsgProtobufToUsers(user_ids, conversation_id, msg_data);
+}
+
+pub fn pushSignalToUsers(user_ids: []const []const u8, room_id: []const u8, signal_type: i32, from_user_id: []const u8, data: []const u8) void {
+    root.pushSignalToUsers(user_ids, room_id, signal_type, from_user_id, data);
 }
 
 pub fn kickUser(user_id: []const u8, reason: []const u8) void {

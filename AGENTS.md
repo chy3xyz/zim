@@ -446,6 +446,24 @@ Edit `config/config.yaml`:
 - **压测与热路径修复**：`scripts/load_test.py`（HTTP 发送吞吐 + WS 握手/1001）。修复 legacy 池 8→64、zent 池 4→`max_conns/2`（≤16）、`acquire` yield、`exec` 去全局锁、鉴权 DB 错误 503 而非 401、**token 验证缓存 10s TTL**（forceLogout 立即失效）。ReleaseFast 实测 **1082 msg/s、0 错误、p99 39ms**；WS 150/150、p99 10.8ms；`docs/benchmark.md` 已记录。
 - 验证：**62/62 测试**、`scripts/ci.sh` 七门禁（含 cluster smoke）、官方 Go SDK E2E 保持通过；评分卡见 `docs/production-readiness.md`（9.5/10 单区域）。
 
+## Phase 93: 系统通知消息 + 业务通知修正 + 解码健壮性（完成度 93%）
+
+- **OpenIM 系统通知消息**（此前完全缺失，官方客户端的"好友/群提示"依赖它）：
+  - `ContentType` 补齐 1201–1599 通知枚举（好友/群/用户/会话/撤回/业务通知）。
+  - `message.sendNotification(send_id, recv_id, group_id, ct, content)`：落库 + 会话同步 + 2001 推送；`isUnreadCount=false` 不污染角标。
+  - 好友事件（1203 申请 / 1201 通过 / 1202 拒绝 / 1205 删除）与群事件（1501 创建 / 1504 退出 / 1509 邀请 / 1507 转让 / 1517/1518 角色）接入 main.zig 事件订阅（async，避免事件总线重入）。
+  - 会话 ID 使用真实操作者：`n_<A>_<B>` / `n_<groupID>`；修复 `getConversationID` 对 group notification 的分支。
+  - 群通知在 `syncConversationTx`/`syncConversationZent` 中按成员批量 upsert `n_<gid>`。
+  - 2001 推送走 `notificationMsgs`（`pushNotificationProtobuf`），跨副本 fanout 增加 `n` 标志。
+- **业务通知 contentType**：`/msg/send_business_notification` 由 1000 改为官方 `2001`。
+- **群资料/禁言通知**：1502 群资料变更、1512 禁言、1513 取消禁言（新增 `group_member_muted` 事件 + webhook 映射）。
+- **2101 撤回通知**：`onMessageRecalled` 回查 `messages`（sender/receiver/group/clientMsgID/serverMsgID），按单聊对端或群成员投递 2101；遗留 JSON 撤回帧保留给本地 zim_sdk。
+- **protobuf 解码健壮性**：`decodeTag` 对 wire type 3/4/6/7 返回 `error.InvalidWireType`，不再 panic（客户端可构造帧的 DoS 面）。
+- **SDK 冒烟**：`sdk_smoke` 新增群创建通知断言（2001 `notificationMsgs`，ct=1501）；`recvNotificationPush` 客户端实现。
+- **WS 注册表崩溃修复**（通知/重连压测暴露）：`g_clients` 的 key 与 `client.user_id` 曾共用同一块内存，`onClose` 释放后 key 悬空 → 重连时 `put` 断言 `reached unreachable code` 崩溃。修复为 key/client 各自 dupe，并在最后一条连接关闭时 `fetchRemove` + 释放空列表。
+- **SDK `recvPush` 修复**：通知曾从 `notification_msgs` 回落到 `recvPush`，导致冒烟把 1203 当普通消息；`recvPush` 现在只返回 `msgs`，通知走 `recvNotificationPush`。
+- 验证：**62/62 测试**、`sdk_smoke` 全链路（CONNECT/1001/1003/2001/NOTIFY）**连续 10 次通过**、好友/群通知会话实测（unread=0）；完成度评估见 `docs/completeness.md`（原始目标 93%）。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

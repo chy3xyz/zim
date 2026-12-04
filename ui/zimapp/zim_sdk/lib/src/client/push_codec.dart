@@ -13,31 +13,98 @@ import '../models/message.dart';
 class PushCodec {
   PushCodec._();
 
+  /// True when a 2001 `data` payload is a JSON envelope instead of the
+  /// base64 protobuf `PushMessages` (the backend still emits the legacy
+  /// recall frame for old clients).
+  static bool isJsonPayload(String data) => data.trimLeft().startsWith('{');
+
+  /// Parses the legacy JSON recall frame:
+  /// `{"conversationID":"si_a_b","seq":5,"isRecall":true}`.
+  ///
+  /// Returns null when the payload is not a JSON object, is not a recall, or
+  /// lacks the conversation/seq pair.
+  static RecallFrame? decodeLegacyRecall(String data) {
+    if (!isJsonPayload(data)) return null;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(data);
+    } catch (_) {
+      return null;
+    }
+    if (decoded is! Map) return null;
+    if (decoded['isRecall'] != true) return null;
+    final conversationID = '${decoded['conversationID'] ?? ''}';
+    final seq = _asInt(decoded['seq']);
+    if (conversationID.isEmpty || seq <= 0) return null;
+    return RecallFrame(
+      conversationID: conversationID,
+      seq: seq,
+      revokeTime: _asIntOrNull(decoded['revokeTime']),
+      userID: decoded['userID'] is String ? decoded['userID'] as String : null,
+    );
+  }
+
+  static int _asInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse('$value') ?? 0;
+  }
+
+  static int? _asIntOrNull(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse('$value');
+  }
+
+  /// All pushed messages (normal + `notification_msgs`), retained for
+  /// backwards compatibility. Prefer [decodePushPayload] to keep them apart.
   static List<Message> decodePushMessages(String base64Data) {
-    if (base64Data.isEmpty) return const [];
+    final payload = decodePushPayload(base64Data);
+    return [...payload.messages, ...payload.notifications];
+  }
+
+  /// Full 2001 payload, keeping normal messages and system notifications
+  /// (`notificationMsgs`) separate so the dispatcher can route them.
+  static PushPayload decodePushPayload(String base64Data) {
+    if (base64Data.isEmpty) return PushPayload.empty;
     final bytes = base64Decode(base64Data);
     final reader = _PbReader(bytes);
-    final out = <Message>[];
+    final messages = <Message>[];
+    final notifications = <Message>[];
     while (!reader.eof) {
       final tag = reader.readTag();
-      if (tag.field == 1 || tag.field == 2) {
-        out.addAll(_decodeEntry(reader.readBytes()));
+      if (tag.field == 1) {
+        messages.addAll(_decodeEntry(reader.readBytes()));
+      } else if (tag.field == 2) {
+        notifications.addAll(_decodeEntry(reader.readBytes()));
       } else {
         reader.skip(tag.wire);
       }
     }
-    return out;
+    return PushPayload(messages: messages, notifications: notifications);
   }
 
   static List<Message> _decodeEntry(Uint8List bytes) {
     final reader = _PbReader(bytes);
-    final out = <Message>[];
+    var conversationID = '';
+    final pulls = <Uint8List>[];
     while (!reader.eof) {
       final tag = reader.readTag();
-      if (tag.field == 2) {
-        out.addAll(_decodePull(reader.readBytes()));
+      if (tag.field == 1) {
+        conversationID = reader.readString();
+      } else if (tag.field == 2) {
+        pulls.add(reader.readBytes());
       } else {
         reader.skip(tag.wire);
+      }
+    }
+    final out = <Message>[];
+    for (final pull in pulls) {
+      for (final msg in _decodePull(pull)) {
+        msg.conversationID =
+            conversationID.isEmpty ? msg.conversationID : conversationID;
+        out.add(msg);
       }
     }
     return out;
@@ -152,6 +219,39 @@ class PushCodec {
       if (atUserIDList.isNotEmpty) 'atUserIDList': atUserIDList,
     });
   }
+}
+
+/// Parsed legacy JSON recall frame (`isRecall: true`).
+class RecallFrame {
+  const RecallFrame({
+    required this.conversationID,
+    required this.seq,
+    this.revokeTime,
+    this.userID,
+  });
+
+  final String conversationID;
+  final int seq;
+  final int? revokeTime;
+  final String? userID;
+}
+
+class PushPayload {
+  const PushPayload({
+    required this.messages,
+    required this.notifications,
+  });
+
+  static const empty = PushPayload(messages: [], notifications: []);
+
+  /// Regular chat messages delivered through `PushMessages.msgs`.
+  final List<Message> messages;
+
+  /// System tips (friend/group/revoke/read-receipt) delivered through
+  /// `PushMessages.notification_msgs`.
+  final List<Message> notifications;
+
+  bool get isEmpty => messages.isEmpty && notifications.isEmpty;
 }
 
 class _PbReader {

@@ -3,7 +3,6 @@ import avatar_upload from '@/assets/images/avatar_upload.png';
 import { areaCode } from '@/constants/areaCode';
 import { ProForm, ProFormDatePicker, ProFormSelect, ProFormText } from '@ant-design/pro-components';
 import { Avatar, Drawer, Form, Input, message, Select, Space, TreeSelect, Upload } from 'antd';
-import md5 from 'md5';
 import moment from 'moment';
 import { UploadRequestOption } from 'rc-upload/lib/interface';
 import { FC, useEffect, useState } from 'react';
@@ -85,7 +84,7 @@ const UserDrawer: FC<UserDrawerProps> = ({
           faceURL: uploadUrl,
           areaCode: '+86',
           gender: Number(values.gender),
-          password: md5(values.password),
+          password: values.password,
         },
         departments: [
           {

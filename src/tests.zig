@@ -2298,6 +2298,8 @@ test "config: reload is safe" {
         .bucket = cfg_before.object_storage.bucket,
         .region = cfg_before.object_storage.region,
         .use_ssl = cfg_before.object_storage.use_ssl,
+        .force_path_style = cfg_before.object_storage.force_path_style,
+        .public_endpoint = cfg_before.object_storage.public_endpoint,
     };
     try third_mod.initStorage(third_cfg, db_mod.getClient(), allocator);
     const endpoint_before = third_mod.getConfig().endpoint;
@@ -2312,6 +2314,123 @@ test "config: reload is safe" {
     try std.testing.expect(auth.secret.ptr != cfg.jwt.secret.ptr);
     try std.testing.expectEqualStrings(cfg.object_storage.endpoint, endpoint_before);
     try std.testing.expect(endpoint_before.ptr != cfg.object_storage.endpoint.ptr);
+}
+
+// ============================================================
+// Object storage presign: path-style RustFS, virtual-host S3,
+// and public_endpoint override (URL and signed Host must agree)
+// ============================================================
+const presign_mod = @import("modules/third/presign.zig");
+const storage_model = @import("modules/third/model.zig");
+
+fn expectUrlAuthority(url: []const u8, scheme: []const u8, expected_host: []const u8) !void {
+    try std.testing.expect(std.mem.startsWith(u8, url, scheme));
+    const after_scheme = url[scheme.len..];
+    const slash = std.mem.indexOf(u8, after_scheme, "/") orelse return error.NoPath;
+    try std.testing.expectEqualStrings(expected_host, after_scheme[0..slash]);
+}
+
+test "object storage: path-style presign for RustFS (http, custom port)" {
+    const allocator = std.testing.allocator;
+    const cfg = storage_model.ObjectStorageConfig{
+        .endpoint = "rustfs.internal:9000",
+        .access_key = "rustfs-ak",
+        .secret_key = "rustfs-sk",
+        .bucket = "zim-files",
+        .region = "us-east-1",
+        .use_ssl = false,
+        .force_path_style = true,
+        .public_endpoint = "",
+    };
+    var signed = try presign_mod.presignAt(allocator, cfg, "PUT", "uploads/chat/photo.jpg", 3600, 1767225600);
+    defer signed.deinit(allocator);
+
+    try std.testing.expectEqualStrings("rustfs.internal:9000", signed.host);
+    try std.testing.expectEqualStrings("/zim-files/uploads/chat/photo.jpg", signed.canonical_uri);
+    try std.testing.expect(std.mem.startsWith(u8, signed.url, "http://rustfs.internal:9000/zim-files/uploads/chat/photo.jpg?"));
+    try expectUrlAuthority(signed.url, "http://", signed.host);
+
+    // The canonical request (what SigV4 actually hashes) must use the same
+    // path and Host header as the emitted URL.
+    try std.testing.expect(std.mem.startsWith(u8, signed.canonical_request, "PUT\n/zim-files/uploads/chat/photo.jpg\n"));
+    try std.testing.expect(std.mem.indexOf(u8, signed.canonical_request, "host:rustfs.internal:9000\n\nhost\nUNSIGNED-PAYLOAD") != null);
+
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "X-Amz-Credential=rustfs-ak%2F20260101%2Fus-east-1%2Fs3%2Faws4_request") != null);
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "X-Amz-Date=20260101T000000Z") != null);
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "X-Amz-Expires=3600") != null);
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "X-Amz-SignedHeaders=host") != null);
+
+    const marker = "X-Amz-Signature=";
+    const sig = signed.url[std.mem.indexOf(u8, signed.url, marker).? + marker.len ..];
+    try std.testing.expectEqual(@as(usize, 64), sig.len);
+    for (sig) |ch| try std.testing.expect(std.ascii.isHex(ch));
+
+    // RustFS/custom endpoints default to path-style with no public override.
+    const defaults = @import("modules/config/service.zig").ConfigService.defaultConfig();
+    try std.testing.expect(defaults.object_storage.force_path_style);
+    try std.testing.expectEqualStrings("", defaults.object_storage.public_endpoint);
+}
+
+test "object storage: virtual-host presign for AWS S3 (https, region)" {
+    const allocator = std.testing.allocator;
+    const cfg = storage_model.ObjectStorageConfig{
+        .endpoint = "s3.us-west-2.amazonaws.com",
+        .access_key = "AKIAEXAMPLE",
+        .secret_key = "secret",
+        .bucket = "my-bucket",
+        .region = "us-west-2",
+        .use_ssl = true,
+        .force_path_style = false,
+        .public_endpoint = "",
+    };
+    var signed = try presign_mod.presignAt(allocator, cfg, "PUT", "uploads/chat/photo.jpg", 900, 1767225600);
+    defer signed.deinit(allocator);
+
+    try std.testing.expectEqualStrings("my-bucket.s3.us-west-2.amazonaws.com", signed.host);
+    try std.testing.expectEqualStrings("/uploads/chat/photo.jpg", signed.canonical_uri);
+    try std.testing.expect(std.mem.startsWith(u8, signed.url, "https://my-bucket.s3.us-west-2.amazonaws.com/uploads/chat/photo.jpg?"));
+    try expectUrlAuthority(signed.url, "https://", signed.host);
+
+    // Bucket lives in the Host header, never in the path.
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "/my-bucket/") == null);
+    try std.testing.expect(std.mem.startsWith(u8, signed.canonical_request, "PUT\n/uploads/chat/photo.jpg\n"));
+    try std.testing.expect(std.mem.indexOf(u8, signed.canonical_request, "host:my-bucket.s3.us-west-2.amazonaws.com\n\nhost\nUNSIGNED-PAYLOAD") != null);
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "%2Fus-west-2%2Fs3%2Faws4_request") != null);
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "X-Amz-Expires=900") != null);
+}
+
+test "object storage: public_endpoint overrides host for URL and signature" {
+    const allocator = std.testing.allocator;
+    const cfg = storage_model.ObjectStorageConfig{
+        .endpoint = "rustfs.internal:9000",
+        .access_key = "rustfs-ak",
+        .secret_key = "rustfs-sk",
+        .bucket = "zim-files",
+        .region = "us-east-1",
+        .use_ssl = true,
+        .force_path_style = true,
+        .public_endpoint = "files.example.com:8443",
+    };
+    var signed = try presign_mod.presignAt(allocator, cfg, "PUT", "uploads/chat/photo.jpg", 3600, 1767225600);
+    defer signed.deinit(allocator);
+
+    try std.testing.expectEqualStrings("files.example.com:8443", signed.host);
+    try std.testing.expectEqualStrings("/zim-files/uploads/chat/photo.jpg", signed.canonical_uri);
+    try std.testing.expect(std.mem.startsWith(u8, signed.url, "https://files.example.com:8443/zim-files/uploads/chat/photo.jpg?"));
+    try expectUrlAuthority(signed.url, "https://", signed.host);
+    try std.testing.expect(std.mem.indexOf(u8, signed.canonical_request, "host:files.example.com:8443\n\nhost\nUNSIGNED-PAYLOAD") != null);
+    // The internal endpoint must not leak into the client-visible URL/signature.
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "rustfs.internal") == null);
+    try std.testing.expect(std.mem.indexOf(u8, signed.canonical_request, "rustfs.internal") == null);
+
+    // Virtual-host addressing also applies the public host as the bucket suffix.
+    var virtual_cfg = cfg;
+    virtual_cfg.force_path_style = false;
+    var virtual = try presign_mod.presignAt(allocator, virtual_cfg, "PUT", "uploads/chat/photo.jpg", 3600, 1767225600);
+    defer virtual.deinit(allocator);
+    try std.testing.expectEqualStrings("zim-files.files.example.com:8443", virtual.host);
+    try std.testing.expect(std.mem.startsWith(u8, virtual.url, "https://zim-files.files.example.com:8443/uploads/chat/photo.jpg?"));
+    try std.testing.expect(std.mem.indexOf(u8, virtual.canonical_request, "host:zim-files.files.example.com:8443\n\nhost\nUNSIGNED-PAYLOAD") != null);
 }
 
 // ============================================================
@@ -2423,6 +2542,8 @@ test "handler contract: statistics/office/rtc/organization/third" {
         .bucket = cfg.object_storage.bucket,
         .region = cfg.object_storage.region,
         .use_ssl = cfg.object_storage.use_ssl,
+        .force_path_style = cfg.object_storage.force_path_style,
+        .public_endpoint = cfg.object_storage.public_endpoint,
     };
     try @import("modules/third.zig").initStorage(third_cfg, db_client, allocator);
     const fcm_body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"fcmToken\":\"fcm-xc-1\",\"platformID\":2}}", .{a});
@@ -2521,6 +2642,183 @@ test "handler contract: user/group/conversation" {
     defer gc.deinit(kit_arena.allocator());
     try std.testing.expect(std.mem.indexOf(u8, gc.body, "\"errCode\":0") != null);
     try std.testing.expect(std.mem.indexOf(u8, gc.body, "\"conversationID\"") != null);
+}
+
+// ============================================================
+// Group message receipt detail: read members page + counters
+// (`/msg/get_group_message_read_members`), membership enforcement,
+// and the small 2155 push payload contract.
+// ============================================================
+test "group read: members page, counts, pagination, membership" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const group_mod = @import("modules/group.zig");
+    const message_mod = @import("modules/message.zig");
+
+    const a = try ctx.register("gr_a");
+    const b = try ctx.register("gr_b");
+    const c = try ctx.register("gr_c");
+    const outsider = try ctx.register("gr_o");
+    const tok_a = try auth_mod.loginWithPassword(a, "test1234", 1);
+    const tok_b = try auth_mod.loginWithPassword(b, "test1234", 1);
+    const tok_c = try auth_mod.loginWithPassword(c, "test1234", 1);
+    const tok_o = try auth_mod.loginWithPassword(outsider, "test1234", 1);
+
+    const gid = try group_mod.createGroup(.{
+        .group_name = "GR Group",
+        .creator_user_id = a,
+        .member_user_ids = &.{ b, c },
+    });
+    defer {
+        core.getAllocator().free(gid.group_id);
+        core.getAllocator().free(gid.group_name);
+        core.getAllocator().free(gid.creator_user_id);
+    }
+
+    // Deterministic client ID so the receipt rows can be looked up by message.
+    const cid = try ctx.uid("grmsg");
+    const sent = try message_mod.sendMessage(.{
+        .send_id = a,
+        .group_id = gid.group_id,
+        .client_msg_id = cid,
+        .session_type = .group,
+        .content_type = .text,
+        .content = "read receipt target",
+    });
+    const conv = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "sg_{s}", .{gid.group_id});
+
+    const mk = struct {
+        fn hdr(t: []const u8) zmodu.http.Testkit.HeaderPair {
+            return .{ "token", t };
+        }
+    }.hdr;
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    // 1) Mark read with the zim SDK shape ({groupID, msgIDs}).
+    var mark_b = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/mark_group_message_read", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\",\"msgIDs\":[\"{s}\"]}}", .{ gid.group_id, cid }),
+        .headers = &.{mk(tok_b.token)},
+    });
+    defer mark_b.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, mark_b.body, "\"errCode\":0") != null);
+
+    // 1b) `/msg/pull_msg_by_seq` also accepts the OpenIM begin/end/num/order
+    // shape used by the client recall fetch-on-miss path — and an empty result
+    // must serialize [] instead of indexing messages[0].
+    var pull_one = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/pull_msg_by_seq", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"conversationID\":\"{s}\",\"begin\":{d},\"end\":{d},\"num\":1,\"order\":1}}", .{ a, conv, sent.seq, sent.seq }),
+        .headers = &.{mk(tok_a.token)},
+    });
+    defer pull_one.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, pull_one.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, pull_one.body, cid) != null);
+
+    var pull_none = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/pull_msg_by_seq", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"conversationID\":\"{s}\",\"begin\":999999999,\"end\":999999999,\"num\":1,\"order\":1}}", .{conv}),
+        .headers = &.{mk(tok_a.token)},
+    });
+    defer pull_none.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, pull_none.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, pull_none.body, "\"messages\":[]") != null);
+
+    // Outsiders cannot mark read or inspect the reader list.
+    var mark_o = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/mark_group_message_read", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\",\"msgIDs\":[\"{s}\"]}}", .{ gid.group_id, cid }),
+        .headers = &.{mk(tok_o.token)},
+    });
+    defer mark_o.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, mark_o.body, "\"errCode\":10005") != null);
+
+    // 2) First page: one reader, two members still unread.
+    var page1 = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/get_group_message_read_members", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\",\"clientMsgID\":\"{s}\"}}", .{ gid.group_id, cid }),
+        .headers = &.{mk(tok_a.token)},
+    });
+    defer page1.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "\"total\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "\"hasReadCount\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "\"unreadCount\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, b) != null);
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "\"nickname\":\"A2 gr_b\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "\"faceURL\":\"\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "\"readTime\":") != null);
+    // Push payloads stay small: the detail page is the only place readers
+    // (and their profiles) are exposed.
+    try std.testing.expect(std.mem.indexOf(u8, page1.body, "readMembers") != null);
+
+    var mark_c = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/mark_group_message_read", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"conversationID\":\"{s}\",\"clientMsgID\":\"{s}\"}}", .{ conv, cid }),
+        .headers = &.{mk(tok_c.token)},
+    });
+    defer mark_c.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, mark_c.body, "\"errCode\":0") != null);
+
+    // 3) Pagination: total reflects every reader, one row per page.
+    var p1s1 = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/get_group_message_read_members", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\",\"clientMsgID\":\"{s}\",\"page\":1,\"size\":1}}", .{ gid.group_id, cid }),
+        .headers = &.{mk(tok_a.token)},
+    });
+    defer p1s1.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, p1s1.body, "\"total\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, p1s1.body, "\"hasReadCount\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, p1s1.body, "\"unreadCount\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, p1s1.body, b) != null);
+    try std.testing.expect(std.mem.indexOf(u8, p1s1.body, c) == null);
+
+    var p2s1 = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/get_group_message_read_members", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\",\"clientMsgID\":\"{s}\",\"page\":2,\"size\":1}}", .{ gid.group_id, cid }),
+        .headers = &.{mk(tok_a.token)},
+    });
+    defer p2s1.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, p2s1.body, "\"total\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, p2s1.body, c) != null);
+    try std.testing.expect(std.mem.indexOf(u8, p2s1.body, b) == null);
+
+    // 4) Counters endpoint stays consistent with the page.
+    var counts = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/get_group_message_read_num", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"conversationID\":\"{s}\",\"clientMsgID\":\"{s}\"}}", .{ conv, cid }),
+        .headers = &.{mk(tok_a.token)},
+    });
+    defer counts.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, counts.body, "\"readNum\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, counts.body, "\"unreadNum\":1") != null);
+
+    // 5) Membership rejection for the detail page.
+    var page_o = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/get_group_message_read_members", .{
+        .body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"groupID\":\"{s}\",\"clientMsgID\":\"{s}\"}}", .{ gid.group_id, cid }),
+        .headers = &.{mk(tok_o.token)},
+    });
+    defer page_o.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, page_o.body, "\"errCode\":10005") != null);
+
+    // 6) The 2155 receipt notification stays tiny: groupID + msgIDList only.
+    const notifications = try message_mod.getMessages(
+        try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "n_{s}", .{gid.group_id}),
+        0,
+        10,
+    );
+    try std.testing.expect(notifications.len > 0);
+    var receipt_tips: usize = 0;
+    for (notifications) |n| {
+        if (n.content_type != .group_has_read_receipt) continue;
+        receipt_tips += 1;
+        try std.testing.expect(std.mem.indexOf(u8, n.content, "\"groupID\"") != null);
+        try std.testing.expect(std.mem.indexOf(u8, n.content, cid) != null);
+        try std.testing.expect(std.mem.indexOf(u8, n.content, "readMembers") == null);
+        try std.testing.expect(std.mem.indexOf(u8, n.content, "nickname") == null);
+    }
+    try std.testing.expectEqual(@as(usize, 2), receipt_tips);
 }
 
 // ============================================================
@@ -2858,6 +3156,320 @@ test "admin: allow_register toggle + user blocks + secret gate" {
 }
 
 // ============================================================
+// Phase 94: remaining open-im-chat admin endpoints used by
+// ui/admin (app versions, default friends/groups, notification
+// accounts, log deletion, account aliases)
+// ============================================================
+test "admin: app versions + defaults + notifications + logs HTTP contract" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const admin_mod = @import("modules/admin.zig");
+    const admin_pers = @import("modules/admin/persistence.zig");
+    const config_mod = @import("modules/config.zig");
+    const auth_mod = @import("modules/auth.zig");
+    const group_mod = @import("modules/group.zig");
+    const user_mod = @import("modules/user.zig");
+    const third_mod = @import("modules/third.zig");
+    const zent_db = @import("zent_db.zig");
+    const arena = ctx.arena_ptr.allocator();
+    const secret = config_mod.getConfig().jwt.secret;
+    if (config_mod.isWeakJwtSecret(secret)) return;
+
+    // Built-in admin account (password = [jwt] secret).
+    try admin_mod.ensureAdminSeed();
+    const admin_tok = try auth_mod.loginWithPassword("admin", secret, 1);
+
+    const target = try ctx.register("adm_target");
+    const gid = try std.fmt.allocPrint(arena, "adm_g_{d}", .{ctx.suffix});
+    _ = try group_mod.createGroup(.{ .group_id = gid, .group_name = "Admin default group", .creator_user_id = target });
+    const platform = try std.fmt.allocPrint(arena, "en_US_test_{d}", .{ctx.suffix});
+    const log_url = try std.fmt.allocPrint(arena, "https://logs.test/adm_{d}.log", .{ctx.suffix});
+    try third_mod.saveLog(target, 1, log_url);
+    defer {
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec("DELETE FROM app_versions WHERE platform = $1", &.{.{ .string = platform }}) catch {};
+            _ = drv.exec("DELETE FROM default_users WHERE user_id = $1", &.{.{ .string = target }}) catch {};
+            _ = drv.exec("DELETE FROM default_groups WHERE group_id = $1", &.{.{ .string = gid }}) catch {};
+            _ = drv.exec("DELETE FROM notification_accounts WHERE user_id = $1", &.{.{ .string = target }}) catch {};
+            _ = drv.exec("DELETE FROM app_logs WHERE file_url = $1", &.{.{ .string = log_url }}) catch {};
+        }
+    }
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const admin_headers = [_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", admin_tok.token },
+        .{ "X-Admin-Secret", secret },
+    };
+    const token_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "token", admin_tok.token }};
+    const kit = kit_arena.allocator();
+
+    // --- allow_register POST aliases ---
+    var get_reg = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer get_reg.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, get_reg.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, get_reg.body, "\"allowRegister\":") != null);
+
+    var set_reg = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/set", .{
+        .body = "{\"allowRegister\":true}",
+        .headers = &admin_headers,
+    });
+    defer set_reg.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, set_reg.body, "\"errCode\":0") != null);
+
+    // --- app versions: add → page → update → delete ---
+    const add_body = try std.fmt.allocPrint(arena, "{{\"platform\":\"{s}\",\"version\":\"1.0.0\",\"url\":\"https://dl/1.apk\",\"text\":\"first\",\"force\":true,\"latest\":true,\"hot\":false}}", .{platform});
+    var add_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/application/add_version", .{
+        .body = add_body,
+        .headers = &admin_headers,
+    });
+    defer add_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_resp.body, "\"errCode\":0") != null);
+    const parsed_add = try std.json.parseFromSlice(std.json.Value, kit, add_resp.body, .{});
+    const version_id = parsed_add.value.object.get("data").?.object.get("id").?.string;
+
+    const page_body = try std.fmt.allocPrint(arena, "{{\"platform\":[\"{s}\"],\"pagination\":{{\"pageNumber\":1,\"showNumber\":10}}}}", .{platform});
+    var page_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/application/page_versions", .{
+        .body = page_body,
+        .headers = &admin_headers,
+    });
+    defer page_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "\"versions\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "\"force\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "\"latest\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "\"text\":\"first\"") != null);
+
+    const update_body = try std.fmt.allocPrint(arena, "{{\"id\":\"{s}\",\"platform\":\"{s}\",\"version\":\"1.0.1\",\"url\":\"https://dl/1.apk\",\"text\":\"second\",\"force\":false,\"latest\":true,\"hot\":true}}", .{ version_id, platform });
+    var update_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/application/update_version", .{
+        .body = update_body,
+        .headers = &admin_headers,
+    });
+    defer update_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, update_resp.body, "\"errCode\":0") != null);
+    // persistence check
+    const stored = try admin_pers.listAppVersions(arena, &.{platform}, 0, 10);
+    try std.testing.expectEqual(@as(usize, 1), stored.len);
+    try std.testing.expectEqualStrings("1.0.1", stored[0].version_str);
+    try std.testing.expectEqualStrings("second", stored[0].description);
+
+    const del_body = try std.fmt.allocPrint(arena, "{{\"id\":[\"{s}\"]}}", .{version_id});
+    var del_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/application/delete_version", .{
+        .body = del_body,
+        .headers = &admin_headers,
+    });
+    defer del_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, del_resp.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(i64, 0), admin_pers.countAppVersions(&.{platform}));
+
+    // --- default friends ---
+    const d_user_add = try std.fmt.allocPrint(arena, "{{\"userIDs\":[\"{s}\"]}}", .{target});
+    var du_add = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/default/user/add", .{
+        .body = d_user_add,
+        .headers = &admin_headers,
+    });
+    defer du_add.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, du_add.body, "\"errCode\":0") != null);
+    const d_user_search = try std.fmt.allocPrint(arena, "{{\"keyword\":\"{s}\",\"pagination\":{{\"pageNumber\":1,\"showNumber\":10}}}}", .{target});
+    var du_search = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/default/user/search", .{
+        .body = d_user_search,
+        .headers = &admin_headers,
+    });
+    defer du_search.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, du_search.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, du_search.body, "\"users\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, du_search.body, target) != null);
+    try std.testing.expect(std.mem.indexOf(u8, du_search.body, "\"user\":{") != null);
+    var du_del = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/default/user/del", .{
+        .body = d_user_add,
+        .headers = &admin_headers,
+    });
+    defer du_del.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, du_del.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(i64, 0), admin_pers.countDefaultUsers(target));
+
+    // --- default groups ---
+    const d_group_add = try std.fmt.allocPrint(arena, "{{\"groupIDs\":[\"{s}\"]}}", .{gid});
+    var dg_add = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/default/group/add", .{
+        .body = d_group_add,
+        .headers = &admin_headers,
+    });
+    defer dg_add.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, dg_add.body, "\"errCode\":0") != null);
+    var dg_search = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/default/group/search", .{
+        .body = "{\"pagination\":{\"pageNumber\":1,\"showNumber\":10}}",
+        .headers = &admin_headers,
+    });
+    defer dg_search.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, dg_search.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, dg_search.body, gid) != null);
+    try std.testing.expect(std.mem.indexOf(u8, dg_search.body, "\"groupID\":") != null);
+    var dg_del = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/default/group/del", .{
+        .body = d_group_add,
+        .headers = &admin_headers,
+    });
+    defer dg_del.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, dg_del.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(i64, 0), admin_pers.countDefaultGroups(gid));
+
+    // --- notification accounts ---
+    const n_add = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"nickName\":\"SysBot\",\"faceURL\":\"face://bot\"}}", .{target});
+    var n_add_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/add_notification_account", .{
+        .body = n_add,
+        .headers = &admin_headers,
+    });
+    defer n_add_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, n_add_resp.body, "\"errCode\":0") != null);
+    var n_search = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/search_notification_account", .{
+        .body = "{\"keyword\":\"SysBot\",\"pagination\":{\"pageNumber\":1,\"showNumber\":10}}",
+        .headers = &admin_headers,
+    });
+    defer n_search.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, n_search.body, "\"notificationAccounts\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, n_search.body, "\"nickName\":\"SysBot\"") != null);
+    const n_update = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"nickName\":\"SysBot2\"}}", .{target});
+    var n_update_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/update_notification_account", .{
+        .body = n_update,
+        .headers = &admin_headers,
+    });
+    defer n_update_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, n_update_resp.body, "\"errCode\":0") != null);
+    var n_search2 = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/search_notification_account", .{
+        .body = "{\"keyword\":\"SysBot2\",\"pagination\":{\"pageNumber\":1,\"showNumber\":10}}",
+        .headers = &admin_headers,
+    });
+    defer n_search2.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, n_search2.body, "\"nickName\":\"SysBot2\"") != null);
+
+    // --- logs: search exposes logID, delete round-trips it ---
+    const log_query = try std.fmt.allocPrint(arena, "{{\"keyword\":\"{s}\",\"startTime\":{d},\"endTime\":{d},\"pagination\":{{\"pageNumber\":1,\"showNumber\":10}}}}", .{ target, core.unixNowMillis() - 60_000, core.unixNowMillis() + 60_000 });
+    var logs_search = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/third/logs/search", .{
+        .body = log_query,
+        .headers = &token_headers,
+    });
+    defer logs_search.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, logs_search.body, "\"logsInfos\":[") != null);
+    const parsed_logs = try std.json.parseFromSlice(std.json.Value, kit, logs_search.body, .{});
+    const log_id = parsed_logs.value.object.get("data").?.object.get("logsInfos").?.array.items[0].object.get("logID").?.string;
+    const log_del = try std.fmt.allocPrint(arena, "{{\"logIDs\":[\"{s}\"]}}", .{log_id});
+    var log_del_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/third/logs/delete", .{
+        .body = log_del,
+        .headers = &admin_headers,
+    });
+    defer log_del_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, log_del_resp.body, "\"errCode\":0") != null);
+    const after = try third_mod.searchLogs(arena, target, null, null, null, 1, 10);
+    try std.testing.expectEqual(@as(usize, 0), after.logs.len);
+
+    // --- /user/update + /user/password/reset admin aliases ---
+    const admin_update = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"nickname\":\"Admin Renamed\"}}", .{target});
+    var au_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/update", .{
+        .body = admin_update,
+        .headers = &admin_headers,
+    });
+    defer au_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, au_resp.body, "\"errCode\":0") != null);
+    try std.testing.expectEqualStrings("Admin Renamed", (try user_mod.getUser(target)).?.nickname);
+
+    const reset_body = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"newPassword\":\"reset123\"}}", .{target});
+    var reset_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/password/reset", .{
+        .body = reset_body,
+        .headers = &admin_headers,
+    });
+    defer reset_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, reset_resp.body, "\"errCode\":0") != null);
+    _ = try auth_mod.loginWithPassword(target, "reset123", 1);
+
+    // --- self-service account aliases ---
+    const self = try ctx.register("adm_self");
+    const self_tok = try auth_mod.loginWithPassword(self, "test1234", 1);
+    const self_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "token", self_tok.token }};
+    const self_update = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"nickname\":\"Self Renamed\"}}", .{self});
+    var su_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/update", .{
+        .body = self_update,
+        .headers = &self_headers,
+    });
+    defer su_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, su_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, su_resp.body, "\"nickname\":\"Self Renamed\"") != null);
+    const self_pwd = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"currentPassword\":\"test1234\",\"newPassword\":\"self5678\"}}", .{self});
+    var sp_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/change_password", .{
+        .body = self_pwd,
+        .headers = &self_headers,
+    });
+    defer sp_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, sp_resp.body, "\"errCode\":0") != null);
+    _ = try auth_mod.loginWithPassword(self, "self5678", 1);
+}
+
+test "admin: app versions latest exclusivity + default lists persistence" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const admin_pers = @import("modules/admin/persistence.zig");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) return;
+    const arena = ctx.arena_ptr.allocator();
+    const platform = try std.fmt.allocPrint(arena, "persist_{d}", .{ctx.suffix});
+    defer {
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec("DELETE FROM app_versions WHERE platform = $1", &.{.{ .string = platform }}) catch {};
+            _ = drv.exec("DELETE FROM default_users WHERE user_id LIKE 'persist_u_%'", &.{}) catch {};
+            _ = drv.exec("DELETE FROM default_groups WHERE group_id LIKE 'persist_g_%'", &.{}) catch {};
+            _ = drv.exec("DELETE FROM notification_accounts WHERE user_id LIKE 'persist_n_%'", &.{}) catch {};
+        }
+    }
+
+    const first = try admin_pers.addAppVersion(platform, "1.0.0", "u1", "d1", true, true, false);
+    const second = try admin_pers.addAppVersion(platform, "1.1.0", "u2", "d2", false, true, true);
+    const rows = try admin_pers.listAppVersions(arena, &.{platform}, 0, 10);
+    try std.testing.expectEqual(@as(usize, 2), rows.len);
+    for (rows) |r| {
+        if (std.mem.eql(u8, r.id, first)) try std.testing.expect(!r.is_latest);
+        if (std.mem.eql(u8, r.id, second)) try std.testing.expect(r.is_latest);
+    }
+    try std.testing.expect(try admin_pers.updateAppVersion(second, platform, "1.2.0", "u3", "d3", false, true, false));
+    const updated = try admin_pers.listAppVersions(arena, &.{platform}, 0, 10);
+    for (updated) |r| {
+        if (std.mem.eql(u8, r.id, second)) try std.testing.expectEqualStrings("1.2.0", r.version_str);
+    }
+    try admin_pers.deleteAppVersions(&.{ first, second });
+    try std.testing.expectEqual(@as(i64, 0), admin_pers.countAppVersions(&.{platform}));
+
+    try admin_pers.addDefaultUsers(&.{ "persist_u_a", "persist_u_b" });
+    try std.testing.expectEqual(@as(i64, 2), admin_pers.countDefaultUsers("persist_u_"));
+    try admin_pers.removeDefaultUsers(&.{"persist_u_a"});
+    try std.testing.expectEqual(@as(i64, 1), admin_pers.countDefaultUsers("persist_u_"));
+    try admin_pers.removeDefaultUsers(&.{"persist_u_b"});
+
+    try admin_pers.addDefaultGroups(&.{"persist_g_a"});
+    try std.testing.expectEqual(@as(i64, 1), admin_pers.countDefaultGroups("persist_g_a"));
+    try admin_pers.removeDefaultGroups(&.{"persist_g_a"});
+    try std.testing.expectEqual(@as(i64, 0), admin_pers.countDefaultGroups("persist_g_a"));
+
+    try admin_pers.addNotificationAccount("persist_n_a", "Bot", "face");
+    try std.testing.expectEqual(@as(i64, 1), admin_pers.countNotificationAccounts("persist_n_a"));
+    try std.testing.expect(try admin_pers.updateNotificationAccount("persist_n_a", "Bot2", null));
+    const accounts = try admin_pers.listNotificationAccounts(arena, "persist_n_a", 0, 10);
+    try std.testing.expectEqual(@as(usize, 1), accounts.len);
+    try std.testing.expectEqualStrings("Bot2", accounts[0].nickname);
+    if (zent_db.getDriver()) |drv| {
+        _ = try drv.exec("DELETE FROM notification_accounts WHERE user_id = $1", &.{.{ .string = "persist_n_a" }});
+    }
+}
+
+// ============================================================
 // Phase 90: BeforeSendMsg webhook callback — response contract
 // parser (allow / reject / modify) + send-path integration
 // ============================================================
@@ -2943,4 +3555,359 @@ test "crontask: instance lease is exclusive and recoverable" {
     try std.testing.expect(pers.acquireLease(name, "owner-b"));
 
     _ = try db_mod.getClient().execParams("DELETE FROM zim_leases WHERE name = $1", &.{.{ .string = name }});
+}
+
+// ============================================================
+// Organization: department tree + membership CRUD (Phase 94)
+// create tree → add member → move member → sort → delete → verify
+// ============================================================
+test "organization: department tree + member CRUD lifecycle" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const org_mod = @import("modules/organization.zig");
+    const user_mod = @import("modules/user.zig");
+    const arena = ctx.arena_ptr.allocator();
+
+    const a = try ctx.register("org_a");
+    const b = try ctx.register("org_b");
+
+    // Organization settings round-trip
+    const org_name = try std.fmt.allocPrint(arena, "Org {d}", .{ctx.suffix});
+    try org_mod.setOrganization(.{
+        .logo_url = "https://example.com/logo.png",
+        .name = org_name,
+        .homepage = "https://example.com",
+        .introduction = "integration test org",
+    });
+    const org = (try org_mod.getOrganization()).?;
+    try std.testing.expectEqualStrings(org_name, org.name);
+    try std.testing.expectEqualStrings("https://example.com/logo.png", org.logo_url);
+
+    // Department tree: parent → (child_a, child_b)
+    const parent_name = try std.fmt.allocPrint(arena, "Engineering {d}", .{ctx.suffix});
+    const parent_id = try org_mod.createDepartment(.{ .name = parent_name });
+    const child_a_id = try org_mod.createDepartment(.{ .name = "Platform", .parent_department_id = parent_id });
+    const child_b_id = try org_mod.createDepartment(.{ .name = "Mobile", .parent_department_id = parent_id });
+
+    const parent = (try org_mod.getDepartment(arena, parent_id)).?;
+    try std.testing.expectEqualStrings("", parent.parent_department_id);
+    try std.testing.expectEqual(@as(i32, 2), parent.sub_department_num);
+
+    var found_a = false;
+    var found_b = false;
+    const all = try org_mod.getAllDepartments(arena);
+    for (all) |d| {
+        if (std.mem.eql(u8, d.department_id, child_a_id)) found_a = true;
+        if (std.mem.eql(u8, d.department_id, child_b_id)) found_b = true;
+    }
+    try std.testing.expect(found_a and found_b);
+
+    // Members: a in parent, b in child_a
+    try org_mod.addDepartmentMember(.{ .user_id = a, .department_id = parent_id, .position = "Manager" });
+    try org_mod.addDepartmentMember(.{ .user_id = b, .department_id = child_a_id, .position = "Engineer" });
+    const parent_members = try org_mod.getDepartmentMembers(arena, parent_id);
+    try std.testing.expectEqual(@as(usize, 1), parent_members.len);
+    try std.testing.expectEqualStrings(a, parent_members[0].user_id);
+    try std.testing.expectEqualStrings("Manager", parent_members[0].position);
+
+    // Membership-aware list groups multiple departments under one user
+    const org_users = try org_mod.getOrganizationUsers(arena, null, &.{ a, b });
+    var a_memberships: usize = 0;
+    var b_memberships: usize = 0;
+    for (org_users) |row| {
+        if (std.mem.eql(u8, row.user_id, a) and row.department_id.len > 0) a_memberships += 1;
+        if (std.mem.eql(u8, row.user_id, b) and row.department_id.len > 0) b_memberships += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), a_memberships);
+    try std.testing.expectEqual(@as(usize, 1), b_memberships);
+
+    // Move a from parent → child_b (atomic delete + upsert)
+    try org_mod.moveDepartmentMember(.{
+        .user_id = a,
+        .current_department_id = parent_id,
+        .department_id = child_b_id,
+        .position = "Lead",
+    });
+    const parent_after_move = try org_mod.getDepartmentMembers(arena, parent_id);
+    try std.testing.expectEqual(@as(usize, 0), parent_after_move.len);
+    const child_b_members = try org_mod.getDepartmentMembers(arena, child_b_id);
+    try std.testing.expectEqual(@as(usize, 1), child_b_members.len);
+    try std.testing.expectEqualStrings("Lead", child_b_members[0].position);
+
+    // In-place membership update keeps the row and updates metadata
+    try org_mod.updateDepartmentMember(.{
+        .user_id = a,
+        .department_id = child_b_id,
+        .position = "Staff Engineer",
+        .station = "Remote",
+    });
+    const updated_members = try org_mod.getDepartmentMembers(arena, child_b_id);
+    try std.testing.expectEqualStrings("Staff Engineer", updated_members[0].position);
+    try std.testing.expectEqualStrings("Remote", updated_members[0].station);
+
+    // Sort siblings: move child_b before child_a
+    try org_mod.sortDepartment(child_b_id, child_a_id);
+    const children = try org_mod.getSubDepartments(arena, parent_id);
+    try std.testing.expectEqual(@as(usize, 2), children.len);
+    try std.testing.expectEqualStrings(child_b_id, children[0].department_id);
+    try std.testing.expectEqual(@as(i32, 0), children[0].order);
+    try std.testing.expectEqual(@as(i32, 1), children[1].order);
+
+    // Rename a department
+    try std.testing.expect(try org_mod.updateDepartment(.{
+        .department_id = child_a_id,
+        .name = "Client",
+    }));
+    const renamed = (try org_mod.getDepartment(arena, child_a_id)).?;
+    try std.testing.expectEqualStrings("Client", renamed.name);
+
+    // Delete the parent subtree (parent + 2 children)
+    const deleted = try org_mod.deleteDepartments(&.{parent_id});
+    try std.testing.expectEqual(@as(usize, 3), deleted);
+    try std.testing.expect((try org_mod.getDepartment(arena, parent_id)) == null);
+    try std.testing.expect((try org_mod.getDepartment(arena, child_a_id)) == null);
+    try std.testing.expect((try org_mod.getDepartment(arena, child_b_id)) == null);
+    const orphan_members = try org_mod.getDepartmentMembers(arena, child_b_id);
+    try std.testing.expectEqual(@as(usize, 0), orphan_members.len);
+
+    // Deleting a department never deletes the user accounts
+    try std.testing.expect((try user_mod.getUser(a)) != null);
+    try std.testing.expect((try user_mod.getUser(b)) != null);
+}
+
+// ============================================================
+// Organization: admin HTTP surface (routes + camelCase shapes)
+// ============================================================
+test "organization: admin CRUD HTTP contract" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const org_mod = @import("modules/organization.zig");
+    const user_mod = @import("modules/user.zig");
+    const a = try ctx.register("och_a");
+    const tok = try auth_mod.loginWithPassword(a, "test1234", 1);
+    const arena = ctx.arena_ptr.allocator();
+    const suffix = try std.fmt.allocPrint(arena, "{d}", .{ctx.suffix});
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const mk = struct {
+        fn hdr(t: []const u8) zmodu.http.Testkit.HeaderPair {
+            return .{ "token", t };
+        }
+    }.hdr;
+
+    // /organization/set + /organization/get
+    const set_body = try std.fmt.allocPrint(arena, "{{\"name\":\"HTTP Org {s}\",\"logoURL\":\"logo\",\"homepage\":\"home\",\"introduction\":\"intro\"}}", .{suffix});
+    var set_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/set", .{
+        .body = set_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer set_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, set_resp.body, "\"errCode\":0") != null);
+
+    var get_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/get", .{
+        .body = "{}",
+        .headers = &.{mk(tok.token)},
+    });
+    defer get_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, get_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, get_resp.body, "\"logoURL\":") != null);
+    try std.testing.expect(std.mem.indexOf(u8, get_resp.body, "logo_url") == null);
+
+    // /organization/department/add
+    const dept_name = try std.fmt.allocPrint(arena, "HTTP Dept {s}", .{suffix});
+    const add_body = try std.fmt.allocPrint(arena, "{{\"name\":\"{s}\",\"parentDepartmentID\":\"\"}}", .{dept_name});
+    var add_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/add", .{
+        .body = add_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer add_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, add_resp.body, "\"errCode\":0") != null);
+    const parsed_add = try std.json.parseFromSlice(std.json.Value, kit_arena.allocator(), add_resp.body, .{});
+    const dept_id = parsed_add.value.object.get("data").?.object.get("departmentID").?.string;
+
+    // /organization/department/update + /organization/department/sort
+    const rename_body = try std.fmt.allocPrint(arena, "{{\"departmentID\":\"{s}\",\"name\":\"HTTP Dept renamed\"}}", .{dept_id});
+    var rename_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/update", .{
+        .body = rename_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer rename_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, rename_resp.body, "\"errCode\":0") != null);
+
+    const sort_body = try std.fmt.allocPrint(arena, "{{\"departmentID\":\"{s}\",\"nextDepartmentID\":\"\"}}", .{dept_id});
+    var sort_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/sort", .{
+        .body = sort_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer sort_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, sort_resp.body, "\"errCode\":0") != null);
+
+    // /organization/department/expand without a department (initial table view)
+    var all_expand_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/expand", .{
+        .body = "{}",
+        .headers = &.{mk(tok.token)},
+    });
+    defer all_expand_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, all_expand_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all_expand_resp.body, a) != null);
+
+    // /organization/department/all — nested tree contract
+    var all_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/all", .{
+        .body = "{}",
+        .headers = &.{mk(tok.token)},
+    });
+    defer all_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, all_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all_resp.body, "\"departments\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all_resp.body, "\"subdepartments\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all_resp.body, dept_id) != null);
+
+    // /organization/department/member/add
+    const member_body = try std.fmt.allocPrint(arena, "{{\"departmentID\":\"{s}\",\"userID\":\"{s}\",\"position\":\"Engineer\"}}", .{ dept_id, a });
+    var member_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/member/add", .{
+        .body = member_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer member_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, member_resp.body, "\"errCode\":0") != null);
+
+    // /organization/department/expand — UserInfo shape
+    const expand_body = try std.fmt.allocPrint(arena, "{{\"departmentID\":\"{s}\"}}", .{dept_id});
+    var expand_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/expand", .{
+        .body = expand_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer expand_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, expand_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, expand_resp.body, "\"members\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, expand_resp.body, "\"departments\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, expand_resp.body, a) != null);
+    try std.testing.expect(std.mem.indexOf(u8, expand_resp.body, "\"member\":{") != null);
+
+    // /organization/department/member/update
+    const update_body = try std.fmt.allocPrint(arena, "{{\"departmentID\":\"{s}\",\"userID\":\"{s}\",\"position\":\"Senior\",\"station\":\"HQ\"}}", .{ dept_id, a });
+    var update_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/member/update", .{
+        .body = update_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer update_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, update_resp.body, "\"errCode\":0") != null);
+
+    // /organization/department/user — grouped memberships
+    const du_body = try std.fmt.allocPrint(arena, "{{\"userIDs\":[\"{s}\"]}}", .{a});
+    var du_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/user", .{
+        .body = du_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer du_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, du_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, du_resp.body, "\"members\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, du_resp.body, "\"Senior\"") != null);
+
+    // /organization/user/add + /organization/user/update
+    const new_uid = try std.fmt.allocPrint(arena, "http_u_{s}", .{suffix});
+    const add_user_body = try std.fmt.allocPrint(arena, "{{\"user\":{{\"nickname\":\"HTTP User\",\"account\":\"{s}\",\"password\":\"test1234\",\"gender\":1}},\"departments\":[{{\"departmentID\":\"{s}\",\"position\":\"Analyst\"}}]}}", .{ new_uid, dept_id });
+    var add_user_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/user/add", .{
+        .body = add_user_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer add_user_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, add_user_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect((try user_mod.getUser(new_uid)) != null);
+
+    const upd_user_body = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"nickname\":\"HTTP User v2\",\"gender\":2}}", .{new_uid});
+    var upd_user_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/user/update", .{
+        .body = upd_user_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer upd_user_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, upd_user_resp.body, "\"errCode\":0") != null);
+    const updated_user = (try user_mod.getUser(new_uid)).?;
+    try std.testing.expectEqualStrings("HTTP User v2", updated_user.nickname);
+    try std.testing.expectEqual(@as(i16, 2), updated_user.gender);
+
+    // /organization/department/member/move (single target)
+    const move_body = try std.fmt.allocPrint(arena, "{{\"moves\":[{{\"userID\":\"{s}\",\"departmentID\":\"{s}\",\"currentDepartmentID\":\"{s}\",\"position\":\"Moved\"}}]}}", .{ new_uid, dept_id, dept_id });
+    var move_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/member/move", .{
+        .body = move_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer move_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, move_resp.body, "\"errCode\":0") != null);
+
+    // /organization/import/template is public (window.open cannot send headers)
+    var tpl = try zmodu.http.Testkit.dispatch(&holder.server, .GET, "/organization/import/template", null);
+    defer tpl.deinit(kit_arena.allocator());
+    try std.testing.expectEqual(@as(u16, 200), tpl.status_code);
+    try std.testing.expect(std.mem.indexOf(u8, tpl.body, "department,parentDepartment") != null);
+
+    // /organization/import — JSON payload
+    const imp_uid = try std.fmt.allocPrint(arena, "imp_{s}", .{suffix});
+    const import_body = try std.fmt.allocPrint(arena, "{{\"departments\":[{{\"name\":\"Imported {s}\",\"parentDepartmentID\":\"\"}}],\"users\":[{{\"nickname\":\"Imported User\",\"account\":\"{s}\",\"password\":\"test1234\"}}]}}", .{ suffix, imp_uid });
+    var import_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/import", .{
+        .body = import_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer import_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, import_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, import_resp.body, "\"departments\":1") != null);
+
+    // /organization/import — multipart CSV upload
+    const csv_uid = try std.fmt.allocPrint(arena, "csv_{s}", .{suffix});
+    const csv_body = try std.fmt.allocPrint(arena, "--zim-boundary\r\nContent-Disposition: form-data; name=\"data\"; filename=\"org.csv\"\r\nContent-Type: text/csv\r\n\r\n" ++
+        "department,parentDepartment,userID,nickname,account,password,position\n" ++
+        "CSV {s},,,CSV User,{s},123456,Dev\n" ++
+        "--zim-boundary--\r\n", .{ suffix, csv_uid });
+    var csv_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/import", .{
+        .body = csv_body,
+        .headers = &.{
+            mk(tok.token),
+            .{ "content-type", "multipart/form-data; boundary=zim-boundary" },
+        },
+    });
+    defer csv_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, csv_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, csv_resp.body, "\"users\":1") != null);
+    try std.testing.expect((try user_mod.getUser(csv_uid)) != null);
+    _ = user_mod.deleteUser(csv_uid);
+
+    // /organization/department/member/del
+    const del_member_body = try std.fmt.allocPrint(arena, "{{\"departmentID\":\"{s}\",\"userID\":\"{s}\"}}", .{ dept_id, a });
+    var del_member_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/member/del", .{
+        .body = del_member_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer del_member_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, del_member_resp.body, "\"errCode\":0") != null);
+
+    // /organization/department/del removes the tree
+    const del_body = try std.fmt.allocPrint(arena, "{{\"departmentIDs\":[\"{s}\"]}}", .{dept_id});
+    var del_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/department/del", .{
+        .body = del_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer del_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, del_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect((try org_mod.getDepartment(arena, dept_id)) == null);
+
+    // Cleanup imported users and departments created by the import checks.
+    _ = user_mod.deleteUser(new_uid);
+    _ = user_mod.deleteUser(imp_uid);
+    const remaining = try org_mod.getAllDepartments(arena);
+    for (remaining) |d| {
+        if (std.mem.startsWith(u8, d.name, "Imported ") or std.mem.startsWith(u8, d.name, "CSV ")) {
+            _ = try org_mod.deleteDepartments(&.{d.department_id});
+        }
+    }
 }

@@ -136,6 +136,8 @@ import '../pages/register/set_self_info/set_self_info_binding.dart';
 import '../pages/register/set_self_info/set_self_info_view.dart';
 import '../pages/register/verify_phone/verify_phone_binding.dart';
 import '../pages/register/verify_phone/verify_phone_view.dart';
+import '../pages/rtc/rtc_call_binding.dart';
+import '../pages/rtc/rtc_call_page.dart';
 import '../pages/splash/splash_binding.dart';
 import '../pages/splash/splash_view.dart';
 
@@ -180,6 +182,13 @@ class AppPages {
       page: () => ChatPage(),
       binding: ChatBinding(),
       preventDuplicates: false,
+    ),
+    _pageBuilder(
+      name: AppRoutes.rtcCall,
+      page: () => RtcCallPage(),
+      binding: RtcCallBinding(),
+      preventDuplicates: true,
+      popGesture: false,
     ),
     _pageBuilder(
       name: AppRoutes.myQrcode,

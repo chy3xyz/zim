@@ -158,11 +158,23 @@ pub const ConfigService = struct {
                 .bucket = "zim-files",
                 .region = "us-east-1",
                 .use_ssl = false,
+                // RustFS/custom endpoints default to path-style; AWS S3 users
+                // set false for virtual-host addressing.
+                .force_path_style = true,
+                .public_endpoint = "",
             },
             .push = .{
                 .offline_url = "",
                 .offline_secret = "",
                 .timeout_ms = 5000,
+                .fcm_service_account_json = "",
+                .fcm_project_id = "",
+                .apns_key_path = "",
+                .apns_key_id = "",
+                .apns_team_id = "",
+                .apns_topic = "",
+                .apns_use_sandbox = false,
+                .vendor_timeout_ms = 5000,
             },
             .webhook = .{
                 .url = "",
@@ -175,6 +187,7 @@ pub const ConfigService = struct {
                 .before_url = "",
                 .before_timeout_ms = 3000,
             },
+            .rtc = .{},
         };
     }
 
@@ -225,6 +238,20 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     defer parser.deinitMap(&map);
     if (map.count() == 0) return false;
 
+    // Indented YAML has no `[section]` headers: YamlParser drops the
+    // section prefix (it treats `push:` as an empty value/array key), so the
+    // map contains flat keys like `offline_url`. Hand that shape to the
+    // legacy parser instead of silently ignoring the whole file.
+    var has_section_key = false;
+    var it = map.iterator();
+    while (it.next()) |entry| {
+        if (std.mem.indexOfScalar(u8, entry.key_ptr.*, '.') != null) {
+            has_section_key = true;
+            break;
+        }
+    }
+    if (!has_section_key) return false;
+
     if (map.get("database.host")) |v| cfg.database.host = try dupeStr(allocator, v);
     if (map.get("database.port")) |v| cfg.database.port = parseUInt(u16, v, cfg.database.port);
     if (map.get("database.name")) |v| cfg.database.name = try dupeStr(allocator, v);
@@ -263,10 +290,20 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("object_storage.bucket")) |v| cfg.object_storage.bucket = try dupeStr(allocator, v);
     if (map.get("object_storage.region")) |v| cfg.object_storage.region = try dupeStr(allocator, v);
     if (map.get("object_storage.use_ssl")) |v| cfg.object_storage.use_ssl = std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n"), "true");
+    if (map.get("object_storage.force_path_style")) |v| cfg.object_storage.force_path_style = parseBool(v, cfg.object_storage.force_path_style);
+    if (map.get("object_storage.public_endpoint")) |v| cfg.object_storage.public_endpoint = try dupeStr(allocator, v);
 
     if (map.get("push.offline_url")) |v| cfg.push.offline_url = try dupeStr(allocator, v);
     if (map.get("push.offline_secret")) |v| cfg.push.offline_secret = try dupeStr(allocator, v);
     if (map.get("push.timeout_ms")) |v| cfg.push.timeout_ms = parseUInt(u32, v, cfg.push.timeout_ms);
+    if (map.get("push.fcm_service_account_json")) |v| cfg.push.fcm_service_account_json = try dupeStr(allocator, v);
+    if (map.get("push.fcm_project_id")) |v| cfg.push.fcm_project_id = try dupeStr(allocator, v);
+    if (map.get("push.apns_key_path")) |v| cfg.push.apns_key_path = try dupeStr(allocator, v);
+    if (map.get("push.apns_key_id")) |v| cfg.push.apns_key_id = try dupeStr(allocator, v);
+    if (map.get("push.apns_team_id")) |v| cfg.push.apns_team_id = try dupeStr(allocator, v);
+    if (map.get("push.apns_topic")) |v| cfg.push.apns_topic = try dupeStr(allocator, v);
+    if (map.get("push.apns_use_sandbox")) |v| cfg.push.apns_use_sandbox = parseBool(v, cfg.push.apns_use_sandbox);
+    if (map.get("push.vendor_timeout_ms")) |v| cfg.push.vendor_timeout_ms = parseUInt(u32, v, cfg.push.vendor_timeout_ms);
 
     if (map.get("webhook.url")) |v| cfg.webhook.url = try dupeStr(allocator, v);
     if (map.get("webhook.secret")) |v| cfg.webhook.secret = try dupeStr(allocator, v);
@@ -277,6 +314,11 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("webhook.before_send_url")) |v| cfg.webhook.before_send_url = try dupeStr(allocator, v);
     if (map.get("webhook.before_url")) |v| cfg.webhook.before_url = try dupeStr(allocator, v);
     if (map.get("webhook.before_timeout_ms")) |v| cfg.webhook.before_timeout_ms = parseUInt(u32, v, cfg.webhook.before_timeout_ms);
+    if (map.get("rtc.sfu_url")) |v| cfg.rtc.sfu_url = try dupeStr(allocator, v);
+    if (map.get("rtc.api_key")) |v| cfg.rtc.api_key = try dupeStr(allocator, v);
+    if (map.get("rtc.api_secret")) |v| cfg.rtc.api_secret = try dupeStr(allocator, v);
+    if (map.get("rtc.token_ttl_seconds")) |v| cfg.rtc.token_ttl_seconds = parseUInt(u32, v, cfg.rtc.token_ttl_seconds);
+    if (map.get("rtc.webhook_secret")) |v| cfg.rtc.webhook_secret = try dupeStr(allocator, v);
     if (map.get("log.file")) |v| cfg.log.file = try dupeStr(allocator, v);
     if (map.get("log.max_size")) |v| cfg.log.max_size = std.fmt.parseInt(u64, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.log.max_size;
 
@@ -285,6 +327,13 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
 
 fn parseUInt(comptime T: type, v: []const u8, default: T) T {
     return std.fmt.parseInt(T, std.mem.trim(u8, v, " \t\r\n\"'"), 10) catch default;
+}
+
+fn parseBool(v: []const u8, default: bool) bool {
+    const trimmed = std.mem.trim(u8, v, " \t\r\n\"'");
+    if (std.mem.eql(u8, trimmed, "true")) return true;
+    if (std.mem.eql(u8, trimmed, "false")) return false;
+    return default;
 }
 
 /// Legacy fallback: hand-rolled parsing of indented YAML sections.
@@ -324,10 +373,22 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
         const trimmed = std.mem.trim(u8, v, " \t\r\n");
         cfg.object_storage.use_ssl = std.mem.eql(u8, trimmed, "true");
     }
+    if (parseString(c, "force_path_style:", "object_storage")) |v| {
+        cfg.object_storage.force_path_style = parseBool(v, cfg.object_storage.force_path_style);
+    }
+    if (parseString(c, "public_endpoint:", "object_storage")) |v| cfg.object_storage.public_endpoint = try dupeStr(allocator, v);
 
     if (parseString(c, "offline_url:", "push")) |v| cfg.push.offline_url = try dupeStr(allocator, v);
     if (parseString(c, "offline_secret:", "push")) |v| cfg.push.offline_secret = try dupeStr(allocator, v);
     if (parseString(c, "timeout_ms:", "push")) |v| cfg.push.timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.push.timeout_ms;
+    if (parseString(c, "fcm_service_account_json:", "push")) |v| cfg.push.fcm_service_account_json = try dupeStr(allocator, v);
+    if (parseString(c, "fcm_project_id:", "push")) |v| cfg.push.fcm_project_id = try dupeStr(allocator, v);
+    if (parseString(c, "apns_key_path:", "push")) |v| cfg.push.apns_key_path = try dupeStr(allocator, v);
+    if (parseString(c, "apns_key_id:", "push")) |v| cfg.push.apns_key_id = try dupeStr(allocator, v);
+    if (parseString(c, "apns_team_id:", "push")) |v| cfg.push.apns_team_id = try dupeStr(allocator, v);
+    if (parseString(c, "apns_topic:", "push")) |v| cfg.push.apns_topic = try dupeStr(allocator, v);
+    if (parseString(c, "apns_use_sandbox:", "push")) |v| cfg.push.apns_use_sandbox = parseBool(v, cfg.push.apns_use_sandbox);
+    if (parseString(c, "vendor_timeout_ms:", "push")) |v| cfg.push.vendor_timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.push.vendor_timeout_ms;
 
     if (parseString(c, "url:", "webhook")) |v| cfg.webhook.url = try dupeStr(allocator, v);
     if (parseString(c, "secret:", "webhook")) |v| cfg.webhook.secret = try dupeStr(allocator, v);
@@ -337,6 +398,11 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     if (parseString(c, "before_send_url:", "webhook")) |v| cfg.webhook.before_send_url = try dupeStr(allocator, v);
     if (parseString(c, "before_url:", "webhook")) |v| cfg.webhook.before_url = try dupeStr(allocator, v);
     if (parseString(c, "before_timeout_ms:", "webhook")) |v| cfg.webhook.before_timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.webhook.before_timeout_ms;
+    if (parseString(c, "sfu_url:", "rtc")) |v| cfg.rtc.sfu_url = try dupeStr(allocator, v);
+    if (parseString(c, "api_key:", "rtc")) |v| cfg.rtc.api_key = try dupeStr(allocator, v);
+    if (parseString(c, "api_secret:", "rtc")) |v| cfg.rtc.api_secret = try dupeStr(allocator, v);
+    if (parseString(c, "token_ttl_seconds:", "rtc")) |v| cfg.rtc.token_ttl_seconds = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.rtc.token_ttl_seconds;
+    if (parseString(c, "webhook_secret:", "rtc")) |v| cfg.rtc.webhook_secret = try dupeStr(allocator, v);
     if (parseString(c, "file:", "log")) |v| cfg.log.file = try dupeStr(allocator, v);
     if (parseString(c, "max_size:", "log")) |v| cfg.log.max_size = std.fmt.parseInt(u64, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.log.max_size;
     if (parseString(c, "enabled:", "webhook")) |v| {

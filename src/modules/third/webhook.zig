@@ -41,6 +41,7 @@ pub fn afterEventName(event: core.Event) []const u8 {
         .group_member_joined => "after_join_group",
         .group_member_left => "after_quit_group",
         .group_member_role_changed => "after_set_group_member_info",
+        .group_member_muted => "after_mute_group_member",
         .friend_requested => "friend_application",
         .friend_accepted => "after_add_friend",
         .friend_declined => "after_refuse_friend",

@@ -431,6 +431,95 @@ class GroupManager {
     return Utils.toList(result, (map) => GroupInfo.fromJson(map));
   }
 
+  /// Full joined-group ID list (OpenIM `getFullJoinGroupIDs`).
+  Future<List<String>> getFullJoinGroupIDs({String? operationID}) async {
+    final value = await _channel.invokeMethod(
+      'getFullJoinGroupIDs',
+      _buildParam({'operationID': Utils.checkOperationID(operationID)}),
+    );
+    return _stringList(value, const ['groupIDs']);
+  }
+
+  /// Full member user ID list for one group.
+  Future<List<String>> getFullGroupMemberUserIDs({
+    required String groupID,
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getFullGroupMemberUserIDs',
+      _buildParam({
+        'groupID': groupID,
+        'operationID': Utils.checkOperationID(operationID),
+      }),
+    );
+    return _stringList(value, const ['userIDs']);
+  }
+
+  /// Incremental joined-group sync.
+  Future<IncrementalSyncResult<GroupInfo>> getIncrementalJoinGroups({
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getIncrementalJoinGroups',
+      _buildParam({'operationID': Utils.checkOperationID(operationID)}),
+    );
+    return IncrementalSyncResult.fromJson(
+      _asMap(value),
+      (json) => GroupInfo.fromJson(json),
+      listKeys: const ['groups'],
+    );
+  }
+
+  /// Incremental member sync for one group.
+  Future<IncrementalSyncResult<GroupMembersInfo>> getIncrementalGroupMembers({
+    required String groupID,
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getIncrementalGroupMembers',
+      _buildParam({
+        'groupID': groupID,
+        'operationID': Utils.checkOperationID(operationID),
+      }),
+    );
+    return IncrementalSyncResult.fromJson(
+      _asMap(value),
+      (json) => GroupMembersInfo.fromJson(json),
+      listKeys: const ['members'],
+    );
+  }
+
+  /// Batch incremental member sync (OpenIM
+  /// `getIncrementalGroupMembersBatch`).
+  Future<Map<String, IncrementalSyncResult<GroupMembersInfo>>>
+      getIncrementalGroupMembersBatch({
+    required List<GroupMemberSyncRequest> reqList,
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getIncrementalGroupMembersBatch',
+      _buildParam({
+        'reqList': reqList.map((e) => e.toJson()).toList(),
+        'operationID': Utils.checkOperationID(operationID),
+      }),
+    );
+    final data = _asMap(value);
+    final rawResp = data['respList'];
+    final out = <String, IncrementalSyncResult<GroupMembersInfo>>{};
+    if (rawResp is Map) {
+      for (final entry in rawResp.entries) {
+        final delta = entry.value;
+        if (delta is! Map) continue;
+        out['${entry.key}'] = IncrementalSyncResult.fromJson(
+          Map<String, dynamic>.from(delta),
+          (json) => GroupMembersInfo.fromJson(json),
+          listKeys: const ['members'],
+        );
+      }
+    }
+    return out;
+  }
+
   Future<void> _syncJoinedGroupList() async {
     const pageSize = 100;
     var offset = 0;
@@ -731,5 +820,26 @@ class GroupManager {
     log('param: $param');
 
     return param;
+  }
+
+  static Map<String, dynamic> _asMap(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return <String, dynamic>{};
+  }
+
+  static List<String> _stringList(dynamic value, List<String> keys) {
+    if (value is List) {
+      return value.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+    }
+    if (value is Map) {
+      for (final key in keys) {
+        final raw = value[key];
+        if (raw is List) {
+          return raw.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+        }
+      }
+    }
+    return const [];
   }
 }

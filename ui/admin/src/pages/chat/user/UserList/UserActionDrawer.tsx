@@ -5,7 +5,6 @@ import { splitUpload } from '@/services/upload';
 import { UploadRequestOption } from 'rc-upload/lib/interface';
 import avatar_upload from '@/assets/images/avatar_upload.png';
 import { registerUser, updateUserInfo } from '@/services/user';
-import md5 from 'md5';
 import dayjs from 'dayjs';
 import { useIntl } from '@umijs/max';
 import { Space } from 'antd/lib';
@@ -77,7 +76,7 @@ const UserActionDrawer: FC<UserActionDrawerProps> = ({
           gender: values.gender,
           areaCode: values.areaCode,
           phoneNumber: values.phoneNumber,
-          password: md5(values.password),
+          password: values.password,
         },
       });
       reloadTable();

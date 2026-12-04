@@ -183,6 +183,17 @@ pub fn startHttpServer(io: std.Io, allocator: std.mem.Allocator, port: u16) !voi
     // before accepting clients so stale rooms cannot be joined.
     @import("gateway/rtc_persistence.zig").archiveStaleMeetings();
 
+    // Media plane is optional: report whether joins can hand out SFU tokens.
+    const rtc_sfu = @import("gateway/rtc_sfu.zig");
+    const rtc_cfg = @import("config.zig").getConfig().rtc;
+    core.logJson(.{
+        .event = "rtc_media_plane",
+        .configured = rtc_sfu.isConfigured(rtc_cfg),
+        .sfu_url = rtc_cfg.sfu_url,
+        .webhook = rtc_cfg.webhook_secret.len > 0,
+        .token_ttl_seconds = rtc_cfg.token_ttl_seconds,
+    });
+
     g_server_thread = try server.runInBackground();
     std.log.info("HTTP server started on http://0.0.0.0:{d} (zmodu http.Server + ComptimeRouter)", .{port});
 }

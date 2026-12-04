@@ -347,7 +347,7 @@ pub const MessageService = struct {
             .recv_id = recv_id,
             .group_id = "",
             .session_type = .notification,
-            .content_type = .system_notification,
+            .content_type = .business_notification,
             .content = content,
             .sender_platform_id = 0,
             .sender_nickname = "System",
@@ -357,6 +357,38 @@ pub const MessageService = struct {
             return e;
         };
         return notif;
+    }
+
+    /// Persist + fan out an OpenIM system notification (friend/group tips).
+    /// `recv_id` is set for single-target tips; `group_id` for group tips.
+    pub fn sendNotification(
+        self: *MessageService,
+        send_id: []const u8,
+        recv_id: []const u8,
+        group_id: []const u8,
+        content_type: model.ContentType,
+        content: []const u8,
+    ) !model.Message {
+        return self.sendMessage(.{
+            .send_id = if (send_id.len > 0) send_id else "system",
+            .recv_id = recv_id,
+            .group_id = group_id,
+            .session_type = .notification,
+            .content_type = content_type,
+            .content = content,
+            .sender_platform_id = 0,
+            .sender_nickname = "System",
+            .sender_face_url = "",
+            .options = .{
+                .is_history = true,
+                .is_persistent = true,
+                .is_sender_sync = false,
+                .is_offline_push = false,
+                // Tips must not inflate the unread badge.
+                .is_unread_count = false,
+                .is_not_notification = false,
+            },
+        });
     }
 
     pub fn deleteMsgPhysical(self: *MessageService, conversation_id: []const u8, msg_ids: []const []const u8, user_id: []const u8) !usize {
@@ -371,8 +403,26 @@ pub const MessageService = struct {
         return self.pers.getClientMsgIdBySeq(conversation_id, seq);
     }
 
-    pub fn trackGroupMessageRead(self: *MessageService, conversation_id: []const u8, client_msg_id: []const u8, user_id: []const u8) void {
-        self.pers.trackGroupMessageRead(conversation_id, client_msg_id, user_id);
+    pub fn trackGroupMessageRead(self: *MessageService, conversation_id: []const u8, client_msg_id: []const u8, user_id: []const u8) bool {
+        const advanced = self.pers.trackGroupMessageRead(conversation_id, client_msg_id, user_id);
+        // Group read receipt (contentType 2155): only when the read row is new
+        // (repeat marks from the same user must not spam the group with tips).
+        if (advanced) self.sendGroupReadReceipt(conversation_id, client_msg_id, user_id);
+        return advanced;
+    }
+
+    /// Persist + fan out a 2155 group read receipt on the standard notification
+    /// path (`n_<groupID>` conversations, pushed via `notificationMsgs`).
+    fn sendGroupReadReceipt(self: *MessageService, conversation_id: []const u8, client_msg_id: []const u8, user_id: []const u8) void {
+        if (!model.shouldEmitGroupReadReceipt(conversation_id, true)) return;
+        const group_id = model.groupIDFromConversationID(conversation_id) orelse return;
+        const allocator = core.getAllocator();
+        const ids = [_][]const u8{client_msg_id};
+        const content = model.groupReadReceiptContent(allocator, group_id, &ids) catch return;
+        defer allocator.free(content);
+        _ = self.sendNotification(user_id, "", group_id, .group_has_read_receipt, content) catch |e| {
+            core.logJson(.{ .event = "group_read_receipt_failed", .module = "message", .level = "warn", .err = @errorName(e) });
+        };
     }
 
     pub fn getGroupMessageReadNum(self: *MessageService, conversation_id: []const u8, client_msg_id: []const u8) model.GroupMessageReadResult {
@@ -381,6 +431,18 @@ pub const MessageService = struct {
 
     pub fn getGroupMessageHasRead(self: *MessageService, conversation_id: []const u8, client_msg_id: []const u8, user_id: []const u8) bool {
         return self.pers.getGroupMessageHasRead(conversation_id, client_msg_id, user_id);
+    }
+
+    /// Reader list page + receipt counters for a group message.
+    pub fn getGroupMessageReadMembers(
+        self: *MessageService,
+        allocator: std.mem.Allocator,
+        conversation_id: []const u8,
+        client_msg_id: []const u8,
+        offset: i64,
+        limit: i64,
+    ) !model.GroupMessageReadPage {
+        return self.pers.getGroupMessageReadMembers(allocator, conversation_id, client_msg_id, offset, limit);
     }
 };
 
@@ -550,6 +612,31 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
             // preview (Go sends them via NotificationWithSessionType, clients
             // hide them). Skip the conversation upsert entirely.
             if (msg.content_type == .read_receipt) return;
+            // Group notifications (friend/group tips) live in `n_<groupID>`
+            // and must reach every member, not just `receiver_id`.
+            if (msg.group_id.len > 0) {
+                var batch = std.ArrayList(conversation_mod.ConversationStorage.UpsertItem).empty;
+                defer batch.deinit(allocator);
+                const members = group_mod.getGroupMembers(msg.group_id) catch return;
+                for (members) |m| {
+                    try batch.append(allocator, .{
+                        .owner_user_id = m.user_id,
+                        .conversation_id = msg.conversation_id,
+                        .conversation_type = 3,
+                        .user_id = "",
+                        .group_id = msg.group_id,
+                        .latest_msg = latest_msg_json,
+                        .latest_send_time = msg.send_time,
+                        .latest_send_id = msg.sender_id,
+                        .latest_content_type = ct,
+                        .max_seq = msg.seq,
+                        .group_at_type = 0,
+                        .has_read_seq = if (options.is_unread_count) 0 else msg.seq,
+                    });
+                }
+                try conv_pers.upsertWithLatestBatch(tx, batch.items);
+                return;
+            }
             try conv_pers.upsertWithLatest(tx, msg.receiver_id, msg.conversation_id, 3, msg.sender_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, if (options.is_unread_count) 0 else msg.seq);
         },
     }
@@ -626,6 +713,29 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
         },
         .notification => {
             if (msg.content_type == .read_receipt) return;
+            if (msg.group_id.len > 0) {
+                var upserts = std.ArrayList(conversation_mod.ConversationStorage.UpsertItem).empty;
+                defer upserts.deinit(allocator);
+                const members = group_mod.getGroupMembers(msg.group_id) catch return;
+                for (members) |m| {
+                    try upserts.append(allocator, .{
+                        .owner_user_id = m.user_id,
+                        .conversation_id = msg.conversation_id,
+                        .conversation_type = 3,
+                        .user_id = "",
+                        .group_id = msg.group_id,
+                        .latest_msg = latest_msg_json,
+                        .latest_send_time = msg.send_time,
+                        .latest_send_id = msg.sender_id,
+                        .latest_content_type = ct,
+                        .max_seq = msg.seq,
+                        .group_at_type = 0,
+                        .has_read_seq = if (options.is_unread_count) 0 else msg.seq,
+                    });
+                }
+                try conv_pers.upsertWithLatestBatchZent(tx.tx, upserts.items);
+                return;
+            }
             try conv_pers.upsertWithLatest(tx.client, msg.receiver_id, msg.conversation_id, 3, msg.sender_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, if (options.is_unread_count) 0 else msg.seq);
         },
     }

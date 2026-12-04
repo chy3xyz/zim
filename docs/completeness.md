@@ -1,0 +1,57 @@
+# 完成度评估（2026-12-03）
+
+> 口径：① 原始目标 = OpenIM Server 的 Zig 重写 + 协议兼容；② 企业版全功能 = 含 chat 管理面/RTC 媒体/系统通知；③ 端到端产品 = 后端 + zimapp 实际可用功能。
+
+## 总览
+
+| 口径 | 完成度 | 主要剩余 |
+|------|--------|----------|
+| 原始目标（Server 重写） | **95%** | 边缘回调、multipart 上传、FCM 厂商投递 |
+| 企业版全功能 | **80%** | open-im-chat 管理面（35）、组织 CRUD（15）、RTC 媒体 |
+| 端到端产品 | **85%** | RTC 通话 UI、WS 事件接线、真实 RustFS 联调 |
+
+## 本轮新增（Phase 93）
+
+- **OpenIM 系统通知消息**（1201–1599 枚举 + 落库 + 会话同步 + 推送）：
+  - 好友：1201 通过 / 1202 拒绝 / 1203 申请 / 1205 删除
+  - 群：1501 创建 / 1502 资料变更 / 1504 退出 / 1507 转让 / 1509 邀请 / 1512 禁言 / 1513 取消禁言 / 1517 管理员 / 1518 取消管理员
+  - 消息：2101 撤回通知（回查消息后按单聊/群聊投递）
+  - 通知进入 `n_<pair>` / `n_<groupID>` 会话，`isUnreadCount=false` 不污染角标
+  - 2001 推送走 `notificationMsgs`（官方 SDK 的提示通道），跨副本 fanout 同样支持
+  - 会话 ID 使用真实操作者（不再出现 `n_<user>_system`）
+- **业务通知 contentType 修正**：`/msg/send_business_notification` 从 1000 改为官方 `2001`
+- **protobuf 解码健壮性**：非法 wire type 返回 `InvalidWireType` 而不是 panic（客户端可构造的帧不再能打崩进程）
+- **SDK 冒烟扩展**：`sdk_smoke` 断言群创建通知以 2001 `notificationMsgs` 到达（`ct=1501`）
+- **稳定性修复**：WS 注册表 key/client 内存共用导致的 `onClose` 悬空 key 崩溃（重连压测复现）；`recvPush` 不再把 `notificationMsgs` 当普通消息返回
+
+## 本轮新增（Flutter 客户端媒体上传）
+
+- `zim_sdk` 新增对象存储上传链路：`/object/auth_sign`（PUT 签名）→ HTTP PUT 原始字节 → `/object/access_url`（写入消息 content 的 URL）
+- `IMManager.uploadFile` 返回 OpenIM 兼容的 `{"url": ...}` JSON 字符串；头像、收藏表情、标签语音等依赖上传的入口恢复可用
+- `createImageMessageFromFullPath` / `createVideoMessageFromFullPath` / `createFileMessageFromFullPath` / `createSoundMessageFromFullPath` 读文件、上传并填充元素 URL / 尺寸（PNG/JPEG/GIF/WebP/BMP 头部解析）
+- `sendMessageNotOss` 与 `sendMessage` 发送前自动 hydrate（本地路径 → 远端 URL，幂等）；`sendMessageNotOss` 的 `userID` 参数此前落到空 recvID，已一并修正
+- 校验：`zim_sdk` 35 个测试全过（新增 24 个：fake transport 覆盖 sign/PUT/access 协议，回环 HTTP 服务器覆盖真实 Dio 直传与发送链路）
+- 约束：本机未运行 RustFS（:9000），未做真实对象存储联调；上传为单次 PUT（无分片/multipart）
+
+## 验证
+
+```text
+zig build test       62/62 通过（0 泄漏）
+sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
+群通知会话           n_<gid>，contentType 1501，unread 0
+好友申请通知         n_<A>_<B>，contentType 1203，unread 0
+```
+
+## 剩余清单（按影响）
+
+| 项 | 影响 | 预估 |
+|----|------|------|
+| 真实 RustFS 联调（客户端媒体上传已实现，本地 :9000 未运行） | 图片/视频/文件端到端验证 | 0.5–1 天 |
+| RTC 媒体面 + 通话 UI | 音视频不可用 | 4–8 周 |
+| open-im-chat 管理 API（35） | 管理后台版本/默认账号/组织不可用 | 1–2 周 |
+| 组织架构部门/成员 CRUD（15） | 企业组织管理不完整 | 3–5 天 |
+| 更多通知类型（资料变更/禁言/踢人细分） | 提示完整度 | 1–2 天 |
+| WS 客户端事件接线（撤回/已读/好友/群） | 前端实时性 | 3–5 天 |
+| 历史/增量同步时序 | 首登偶发缺失 | 2–3 天 |
+| Third multipart 分片上传 | 大文件上传 | 2–3 天 |
+| FCM/APNs 厂商投递 | 离线推送到手机 | 1 周 + 证书 |

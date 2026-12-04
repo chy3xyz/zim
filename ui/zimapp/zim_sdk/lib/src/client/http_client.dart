@@ -3,7 +3,18 @@ import 'dart:developer';
 
 import 'package:dio/dio.dart';
 
-class ZimHttpClient {
+/// Minimal HTTP seam used by [ZimSdkMethodChannel] and the sync service.
+///
+/// Production code uses the shared [httpClient] singleton; tests inject a
+/// fake transport so protocol handling can be asserted without a backend.
+abstract class ZimHttpTransport {
+  Future<Map<String, dynamic>> postRaw(
+    String path, {
+    Map<String, dynamic>? data,
+  });
+}
+
+class ZimHttpClient implements ZimHttpTransport {
   static final ZimHttpClient _instance = ZimHttpClient._internal();
   factory ZimHttpClient() => _instance;
   ZimHttpClient._internal();
@@ -23,7 +34,9 @@ class ZimHttpClient {
   Dio get dio => _dio;
 
   void init({required String baseUrl, String? token}) {
-    _baseUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+    _baseUrl = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
     _dio.options.baseUrl = _baseUrl!;
     setToken(token);
   }
@@ -37,7 +50,8 @@ class ZimHttpClient {
     }
   }
 
-  Future<T> post<T>(String path, {
+  Future<T> post<T>(
+    String path, {
     Map<String, dynamic>? data,
     required T Function(dynamic json) fromJson,
   }) async {
@@ -45,7 +59,8 @@ class ZimHttpClient {
     return _parseResponse(response, fromJson);
   }
 
-  Future<List<T>> postList<T>(String path, {
+  Future<List<T>> postList<T>(
+    String path, {
     Map<String, dynamic>? data,
     required T Function(dynamic json) fromJson,
   }) async {
@@ -55,14 +70,17 @@ class ZimHttpClient {
     return list.map(fromJson).toList();
   }
 
-  Future<Map<String, dynamic>> postRaw(String path, {
+  @override
+  Future<Map<String, dynamic>> postRaw(
+    String path, {
     Map<String, dynamic>? data,
   }) async {
     final response = await _dio.post(path, data: data ?? {});
     return _checkError(response);
   }
 
-  Future<T> get<T>(String path, {
+  Future<T> get<T>(
+    String path, {
     Map<String, dynamic>? queryParameters,
     required T Function(dynamic json) fromJson,
   }) async {
@@ -79,7 +97,8 @@ class ZimHttpClient {
     final resp = response.data as Map<String, dynamic>;
     final errCode = resp['errCode'] as int? ?? 0;
     if (errCode != 0) {
-      throw ZimSdkException(errCode, resp['errMsg'] as String? ?? 'Unknown error');
+      throw ZimSdkException(
+          errCode, resp['errMsg'] as String? ?? 'Unknown error');
     }
     return resp;
   }
@@ -91,8 +110,10 @@ class _RetryInterceptor extends Interceptor {
   _RetryInterceptor({this.maxRetries = 3});
 
   @override
-  Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
-    if (_shouldRetry(err) && err.requestOptions.extra['retryCount'] != maxRetries) {
+  Future<void> onError(
+      DioException err, ErrorInterceptorHandler handler) async {
+    if (_shouldRetry(err) &&
+        err.requestOptions.extra['retryCount'] != maxRetries) {
       final retryCount = (err.requestOptions.extra['retryCount'] ?? 0) + 1;
       err.requestOptions.extra['retryCount'] = retryCount;
       final delay = Duration(milliseconds: 500 * (retryCount as int));

@@ -1,0 +1,936 @@
+import 'dart:async';
+
+import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:openim_common/openim_common.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:zim_sdk/zim_sdk.dart' show OfflinePushInfo, OpenIM;
+
+import 'rtc_api.dart';
+import 'rtc_call_args.dart';
+import 'rtc_media_service.dart';
+
+enum RtcCallStatus {
+  idle,
+  preparing,
+  connecting,
+  reconnecting,
+  connected,
+  signallingOnly,
+  ended,
+  error,
+}
+
+/// One row in the call UI. Combines the media-plane participant with the
+/// backend meeting roster / IM profile information.
+class RtcCallParticipant {
+  final String userID;
+  final String name;
+  final String? faceURL;
+  final RtcTrackRef? cameraTrack;
+  final RtcTrackRef? screenTrack;
+  final bool isCameraOn;
+  final bool isMicOn;
+  final bool isSpeaking;
+  final bool isLocal;
+  final bool isHost;
+
+  const RtcCallParticipant({
+    required this.userID,
+    required this.name,
+    this.faceURL,
+    this.cameraTrack,
+    this.screenTrack,
+    this.isCameraOn = false,
+    this.isMicOn = true,
+    this.isSpeaking = false,
+    this.isLocal = false,
+    this.isHost = false,
+  });
+
+  RtcCallParticipant copyWith({
+    String? name,
+    bool? isMicOn,
+    bool? isCameraOn,
+    bool? isSpeaking,
+    bool? isHost,
+  }) =>
+      RtcCallParticipant(
+        userID: userID,
+        name: name ?? this.name,
+        faceURL: faceURL,
+        cameraTrack: cameraTrack,
+        screenTrack: screenTrack,
+        isCameraOn: isCameraOn ?? this.isCameraOn,
+        isMicOn: isMicOn ?? this.isMicOn,
+        isSpeaking: isSpeaking ?? this.isSpeaking,
+        isLocal: isLocal,
+        isHost: isHost ?? this.isHost,
+      );
+}
+
+typedef RtcProfileResolver = Future<Map<String, String>> Function(
+  Set<String> userIDs,
+);
+
+typedef RtcPermissionRequester = Future<({bool microphone, bool camera})>
+    Function({required bool camera});
+
+/// Controller for one RTC call/meeting page.
+///
+/// Lifecycle: `start()` creates/joins the backend meeting, obtains the SFU
+/// access token, requests device permissions and connects the media service.
+/// The UI only watches reactive fields; all API/media interactions live here.
+class RtcCallLogic extends GetxController with WidgetsBindingObserver {
+  final RtcCallArgs args;
+  final RtcApiClient _api;
+  final RtcMediaService _media;
+  final RtcProfileResolver? _profileResolver;
+  final RtcPermissionRequester _permissionRequester;
+
+  /// Mobile communication audio-session tuning. Disabled in tests (the
+  /// platform channel has no handler under flutter_tester).
+  final bool manageAudioSession;
+
+  /// Send a clickable meeting card into the originating chat after creating
+  /// the room. This is what makes an invite actionable for the recipient
+  /// until WS 1004 ringing is surfaced by the SDK.
+  final bool sendMeetingCard;
+
+  RtcCallLogic({
+    required this.args,
+    RtcApiClient? api,
+    RtcMediaService? media,
+    RtcProfileResolver? profileResolver,
+    RtcPermissionRequester? permissionRequester,
+    this.manageAudioSession = true,
+    this.sendMeetingCard = true,
+  })  : _api = api ?? const HttpRtcApiClient(),
+        _media = media ?? RtcMediaServiceFactory.create(),
+        _profileResolver = profileResolver,
+        _permissionRequester = permissionRequester ?? _requestDevicePermissions;
+
+  final status = RtcCallStatus.idle.obs;
+  final errorMessage = ''.obs;
+  final connectingMessage = '正在准备会议…'.obs;
+  final permissionWarning = ''.obs;
+  final meeting = Rxn<RtcMeeting>();
+  final roomID = ''.obs;
+  final isHost = false.obs;
+  final sfuRole = 'participant'.obs;
+  final durationSeconds = 0.obs;
+  final micOn = false.obs;
+  final cameraOn = false.obs;
+  final screenSharing = false.obs;
+  final recording = false.obs;
+  final layout = 1.obs;
+  final participants = <RtcCallParticipant>[].obs;
+  final localVideoTrack = Rxn<RtcTrackRef>();
+  final localScreenTrack = Rxn<RtcTrackRef>();
+  final remoteScreenTrack = Rxn<RtcTrackRef>();
+
+  final _profiles = <String, String>{};
+  final _profileAttempts = <String>{};
+  final _serverMuted = <String>{};
+  final _kicked = <String>{};
+
+  Timer? _timer;
+  bool _started = false;
+  bool _leaving = false;
+  bool _reconnecting = false;
+  bool _shutdown = false;
+  bool _observerAdded = false;
+  bool _listenersAttached = false;
+  bool _cameraPausedByLifecycle = false;
+  bool _syncing = false;
+
+  bool get isBusy =>
+      status.value == RtcCallStatus.preparing ||
+      status.value == RtcCallStatus.connecting;
+
+  bool get hasMediaPlane => status.value == RtcCallStatus.connected;
+
+  bool get isSignallingOnly => status.value == RtcCallStatus.signallingOnly;
+
+  bool get isEnded => status.value == RtcCallStatus.ended;
+
+  bool get isError => status.value == RtcCallStatus.error;
+
+  List<RtcCallParticipant> get remoteParticipants =>
+      participants.where((e) => !e.isLocal).toList(growable: false);
+
+  RtcCallParticipant? get localParticipant {
+    for (final participant in participants) {
+      if (participant.isLocal) return participant;
+    }
+    return null;
+  }
+
+  int get participantCount => participants.length;
+
+  bool get hasRemoteScreenShare => remoteScreenTrack.value != null;
+
+  bool get hasAnyScreenShare =>
+      localScreenTrack.value != null || remoteScreenTrack.value != null;
+
+  String get title {
+    final name = meeting.value?.meetingName ?? '';
+    if (name.trim().isNotEmpty) return name;
+    if (args.meetingName.trim().isNotEmpty) return args.meetingName;
+    return '会议';
+  }
+
+  String get durationText => formatDuration(durationSeconds.value);
+
+  /// Renders a track through the active media implementation. The page never
+  /// imports LiveKit types.
+  Widget buildVideoView(
+    RtcTrackRef? track, {
+    bool mirror = false,
+    BoxFit fit = BoxFit.cover,
+  }) =>
+      _media.buildVideoView(track, mirror: mirror, fit: fit);
+
+  String get myUserID {
+    final provided = args.userID;
+    if (provided != null && provided.isNotEmpty) return provided;
+    try {
+      return OpenIM.iMManager.userID;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String get myName {
+    final provided = args.userName;
+    if (provided != null && provided.isNotEmpty) return provided;
+    try {
+      final nickname = OpenIM.iMManager.userInfo.nickname;
+      if (nickname != null && nickname.isNotEmpty) return nickname;
+      return OpenIM.iMManager.userID;
+    } catch (_) {
+      return myUserID.isEmpty ? '我' : myUserID;
+    }
+  }
+
+  @override
+  void onInit() {
+    super.onInit();
+    if (!_observerAdded) {
+      WidgetsBinding.instance.addObserver(this);
+      _observerAdded = true;
+    }
+    if (args.autoStart) {
+      unawaited(start());
+    }
+  }
+
+  Future<void> start() async {
+    if (_started || _shutdown) return;
+    _started = true;
+    _attachMediaListeners();
+    await _activateAudioSession();
+
+    status.value = RtcCallStatus.preparing;
+    errorMessage.value = '';
+    connectingMessage.value = '正在准备会议…';
+    layout.value = args.groupID != null ? 9 : 1;
+
+    try {
+      var room = args.roomID?.trim() ?? '';
+      if (room.isEmpty) {
+        connectingMessage.value = '正在创建会议…';
+        final created = await _api.createMeeting(
+          meetingName: args.meetingName,
+          hostUserID: myUserID,
+        );
+        meeting.value = created;
+        room = created.roomID;
+        isHost.value = true;
+      } else {
+        try {
+          meeting.value = await _api.meetingInfo(room);
+        } on RtcApiException catch (e) {
+          Logger.print('RTC meeting info failed: $e');
+        }
+        meeting.value ??= RtcMeeting(
+          roomID: room,
+          meetingName: args.meetingName,
+          hostUserID: '',
+        );
+        isHost.value = meeting.value?.hostUserID.isNotEmpty == true &&
+            meeting.value?.hostUserID == myUserID;
+      }
+      roomID.value = room;
+      _syncMedia();
+      _rebuildParticipants();
+
+      if (!args.isJoin && sendMeetingCard) {
+        unawaited(_sendMeetingCard(room));
+      }
+      if (args.inviteeIDs.isNotEmpty) {
+        unawaited(_inviteSilently(args.inviteeIDs));
+      }
+
+      await _joinAndConnect();
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  Future<void> _joinAndConnect() async {
+    status.value = RtcCallStatus.connecting;
+    connectingMessage.value = '正在加入会议…';
+
+    final access = await _api.joinMeeting(
+      roomID: roomID.value,
+      userID: myUserID,
+    );
+    if (_leaving) return;
+
+    if (access == null) {
+      // The backend returns `data: null` when no SFU is configured. Keep the
+      // meeting usable as a signalling-only room and tell the user clearly.
+      micOn.value = false;
+      cameraOn.value = false;
+      permissionWarning.value = '';
+      status.value = RtcCallStatus.signallingOnly;
+      _startTimer();
+      _rebuildParticipants();
+      return;
+    }
+
+    sfuRole.value = access.role;
+    isHost.value = isHost.value || access.isHost;
+    connectingMessage.value = '正在连接媒体服务器…';
+
+    final permissions = access.isViewer
+        ? (microphone: false, camera: false)
+        : await _permissionRequester(camera: args.video);
+    final canPublish = !access.isViewer;
+    micOn.value = canPublish && permissions.microphone;
+    cameraOn.value = canPublish && args.video && permissions.camera;
+    if (access.isViewer) {
+      permissionWarning.value = '当前为观众角色，仅可观看和收听';
+    } else if (!permissions.microphone) {
+      permissionWarning.value = '未获得麦克风权限，已以静音状态加入会议';
+    } else if (args.video && !permissions.camera) {
+      permissionWarning.value = '未获得摄像头权限，已关闭摄像头';
+    } else {
+      permissionWarning.value = '';
+    }
+
+    await _media.connect(
+      url: access.connectUrl,
+      token: access.sfuToken,
+      audio: micOn.value,
+      video: cameraOn.value,
+    );
+    if (_leaving) return;
+
+    status.value = RtcCallStatus.connected;
+    errorMessage.value = '';
+    _startTimer();
+    _syncMedia();
+  }
+
+  Future<void> reconnect() async {
+    if (_reconnecting || roomID.value.isEmpty || _leaving) return;
+    _reconnecting = true;
+    errorMessage.value = '';
+    status.value = RtcCallStatus.connecting;
+    connectingMessage.value = '正在重新连接…';
+    _stopTimer();
+    try {
+      await _media.disconnect();
+    } catch (e) {
+      Logger.print('RTC media disconnect during reconnect: $e');
+    }
+    try {
+      await _joinAndConnect();
+    } catch (e) {
+      _fail(e);
+    } finally {
+      _reconnecting = false;
+    }
+  }
+
+  Future<void> retry() async {
+    if (status.value != RtcCallStatus.error) return;
+    if (roomID.value.isEmpty) {
+      _started = false;
+      await start();
+    } else {
+      await reconnect();
+    }
+  }
+
+  Future<void> toggleMicrophone() async {
+    if (!hasMediaPlane) {
+      _toast('当前为纯信令模式，音视频不可用');
+      return;
+    }
+    if (sfuRole.value == 'viewer') {
+      _toast('当前为观众角色，无法发言');
+      return;
+    }
+    final target = !micOn.value;
+    try {
+      await _media.setMicrophoneEnabled(target);
+      micOn.value = target;
+      _syncMedia();
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> toggleCamera() async {
+    if (!hasMediaPlane) {
+      _toast('当前为纯信令模式，音视频不可用');
+      return;
+    }
+    if (sfuRole.value == 'viewer') {
+      _toast('当前为观众角色，无法开启摄像头');
+      return;
+    }
+    final target = !cameraOn.value;
+    if (target) {
+      final permissions = await _permissionRequester(camera: true);
+      if (!permissions.camera) {
+        _toast('未获得摄像头权限');
+        return;
+      }
+    }
+    try {
+      await _media.setCameraEnabled(target);
+      cameraOn.value = target;
+      _syncMedia();
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> switchCamera() async {
+    if (!hasMediaPlane || !cameraOn.value) {
+      _toast('请先开启摄像头');
+      return;
+    }
+    try {
+      await _media.switchCamera();
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> toggleScreenShare() async {
+    if (!hasMediaPlane) {
+      _toast('当前为纯信令模式，无法共享屏幕');
+      return;
+    }
+    final target = !screenSharing.value;
+    try {
+      await _media.setScreenShareEnabled(target);
+      screenSharing.value = target;
+      _syncMedia();
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> toggleRecording() async {
+    if (!isHost.value) {
+      _toast('仅主持人可以控制录制');
+      return;
+    }
+    if (!hasMediaPlane) {
+      _toast('媒体服务未连接，无法录制');
+      return;
+    }
+    try {
+      if (recording.value) {
+        await _api.stopRecording(roomID.value);
+        recording.value = false;
+        meeting.value = meeting.value?.copyWith(clearRecord: true);
+        _toast('已停止录制');
+      } else {
+        final recordID = await _api.startRecording(roomID.value);
+        recording.value = true;
+        meeting.value = meeting.value?.copyWith(recordID: recordID);
+        _toast('已开始录制');
+      }
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  /// Grid layout: 1 / 2 / 4 / 9 tiles. Mirrors the backend `layout` field.
+  Future<void> setLayout(int value) async {
+    if (!const [1, 2, 4, 9].contains(value)) return;
+    layout.value = value;
+    if (roomID.value.isEmpty) return;
+    try {
+      await _api.setLayout(roomID: roomID.value, layout: value);
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> cycleLayout() async {
+    const layouts = [1, 2, 4, 9];
+    final index = layouts.indexOf(layout.value);
+    await setLayout(layouts[(index + 1) % layouts.length]);
+  }
+
+  Future<void> inviteUsers(List<String> userIDs) async {
+    final targets = userIDs
+        .where((e) => e.isNotEmpty && e != myUserID)
+        .toSet()
+        .toList(growable: false);
+    if (targets.isEmpty || roomID.value.isEmpty) return;
+    try {
+      await _api.inviteToMeeting(roomID: roomID.value, userIDs: targets);
+      _toast('已发送会议邀请');
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> muteParticipant(String userID, bool muted) async {
+    if (userID == myUserID || roomID.value.isEmpty) return;
+    try {
+      if (muted) {
+        await _api.muteParticipant(roomID: roomID.value, userID: userID);
+        _serverMuted.add(userID);
+      } else {
+        await _api.unmuteParticipant(roomID: roomID.value, userID: userID);
+        _serverMuted.remove(userID);
+      }
+      _syncMedia();
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> kickParticipant(String userID) async {
+    if (userID == myUserID || roomID.value.isEmpty) return;
+    if (!isHost.value) {
+      _toast('仅主持人可以移除成员');
+      return;
+    }
+    try {
+      await _api.kickFromMeeting(roomID: roomID.value, userID: userID);
+      _kicked.add(userID);
+      _syncMedia();
+      _toast('已移除该成员');
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  Future<void> transferHost(String userID) async {
+    if (!isHost.value || roomID.value.isEmpty || userID == myUserID) return;
+    try {
+      await _api.transferHost(
+        roomID: roomID.value,
+        oldHostUserID: myUserID,
+        newHostUserID: userID,
+      );
+      isHost.value = false;
+      _syncMedia();
+      _toast('已转让主持人');
+    } catch (e) {
+      _toast(_messageOf(e));
+    }
+  }
+
+  /// Leaves the meeting. Hosts can pass [endMeeting] to close the room for
+  /// everyone (the backend validates ownership).
+  Future<void> leave({bool endMeeting = false}) async {
+    if (_leaving) return;
+    _leaving = true;
+    _stopTimer();
+    if (roomID.value.isNotEmpty) {
+      try {
+        if (endMeeting) {
+          await _api.closeMeeting(roomID: roomID.value, userID: myUserID);
+        } else {
+          await _api.leaveMeeting(roomID: roomID.value, userID: myUserID);
+        }
+      } catch (e) {
+        Logger.print('RTC leave failed: $e');
+      }
+    }
+    try {
+      await _media.disconnect();
+    } catch (e) {
+      Logger.print('RTC media disconnect failed: $e');
+    }
+    await _deactivateAudioSession();
+    status.value = RtcCallStatus.ended;
+    participants.clear();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      unawaited(leave());
+      return;
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      if (status.value == RtcCallStatus.connected && cameraOn.value) {
+        _cameraPausedByLifecycle = true;
+        unawaited(_setCameraSilently(false));
+      }
+      return;
+    }
+    if (state == AppLifecycleState.resumed && _cameraPausedByLifecycle) {
+      _cameraPausedByLifecycle = false;
+      unawaited(_setCameraSilently(true));
+    }
+  }
+
+  Future<void> _setCameraSilently(bool enabled) async {
+    if (!hasMediaPlane) return;
+    try {
+      await _media.setCameraEnabled(enabled);
+      cameraOn.value = enabled;
+      _syncMedia();
+    } catch (e) {
+      Logger.print('RTC lifecycle camera toggle failed: $e');
+    }
+  }
+
+  @override
+  void onClose() {
+    unawaited(shutdown());
+    super.onClose();
+  }
+
+  /// Releases media/audio resources. Safe to call multiple times; exposed so
+  /// tests can tear the controller down without the GetX lifecycle.
+  Future<void> shutdown() async {
+    if (_shutdown) return;
+    _shutdown = true;
+    _stopTimer();
+    if (_observerAdded) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observerAdded = false;
+    }
+    _detachMediaListeners();
+    try {
+      await _media.dispose();
+    } catch (e) {
+      Logger.print('RTC media dispose failed: $e');
+    }
+    await _deactivateAudioSession();
+  }
+
+  void _attachMediaListeners() {
+    if (_listenersAttached) return;
+    _listenersAttached = true;
+    _media.participants.addListener(_syncMedia);
+    _media.localParticipant.addListener(_syncMedia);
+    _media.connectionState.addListener(_onMediaConnection);
+  }
+
+  void _detachMediaListeners() {
+    if (!_listenersAttached) return;
+    _listenersAttached = false;
+    _media.participants.removeListener(_syncMedia);
+    _media.localParticipant.removeListener(_syncMedia);
+    _media.connectionState.removeListener(_onMediaConnection);
+  }
+
+  void _onMediaConnection() {
+    if (_leaving || _shutdown) return;
+    final state = _media.connectionState.value;
+    if (state == RtcConnectionState.reconnecting &&
+        status.value == RtcCallStatus.connected) {
+      status.value = RtcCallStatus.reconnecting;
+    } else if (state == RtcConnectionState.connected &&
+        (status.value == RtcCallStatus.reconnecting ||
+            status.value == RtcCallStatus.connecting)) {
+      status.value = RtcCallStatus.connected;
+    } else if (state == RtcConnectionState.disconnected &&
+        status.value == RtcCallStatus.connected) {
+      errorMessage.value = '媒体连接已断开';
+      status.value = RtcCallStatus.error;
+    }
+  }
+
+  void _syncMedia() {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final localMedia = _media.localParticipant.value;
+      final remoteMedia = _media.participants.value;
+      final list = <RtcCallParticipant>[
+        RtcCallParticipant(
+          userID: myUserID,
+          name: myName,
+          cameraTrack: localMedia?.cameraTrack,
+          screenTrack: localMedia?.screenTrack,
+          isCameraOn: cameraOn.value && localMedia?.cameraTrack != null,
+          isMicOn: micOn.value,
+          isSpeaking: localMedia?.isSpeaking ?? false,
+          isLocal: true,
+          isHost: isHost.value,
+        ),
+      ];
+
+      final hostUserID = meeting.value?.hostUserID ?? '';
+      for (final media in remoteMedia) {
+        if (_kicked.contains(media.identity)) continue;
+        final name = _displayName(media.identity, media.name);
+        list.add(
+          RtcCallParticipant(
+            userID: media.identity,
+            name: name,
+            cameraTrack: media.cameraTrack,
+            screenTrack: media.screenTrack,
+            isCameraOn: media.cameraEnabled,
+            isMicOn: media.micEnabled && !_serverMuted.contains(media.identity),
+            isSpeaking: media.isSpeaking,
+            isHost: hostUserID.isNotEmpty && media.identity == hostUserID,
+          ),
+        );
+      }
+      participants.assignAll(list);
+
+      localVideoTrack.value = localMedia?.cameraTrack;
+      localScreenTrack.value = localMedia?.screenTrack;
+      remoteScreenTrack.value = _firstRemoteScreenTrack(remoteMedia);
+      _resolveMissingProfiles(remoteMedia);
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  RtcTrackRef? _firstRemoteScreenTrack(List<RtcParticipantMedia> media) {
+    for (final participant in media) {
+      if (participant.screenTrack != null) return participant.screenTrack;
+    }
+    return null;
+  }
+
+  String _displayName(String identity, String mediaName) {
+    if (identity == myUserID) return myName;
+    final profile = _profiles[identity];
+    if (profile != null && profile.isNotEmpty) return profile;
+    if (mediaName.isNotEmpty && mediaName != identity) return mediaName;
+    return identity.isEmpty ? '成员' : identity;
+  }
+
+  void _resolveMissingProfiles(List<RtcParticipantMedia> media) {
+    final resolver = _profileResolver;
+    if (resolver == null || media.isEmpty) return;
+    final missing = media
+        .map((e) => e.identity)
+        .where((id) =>
+            id.isNotEmpty &&
+            id != myUserID &&
+            !_profiles.containsKey(id) &&
+            !_profileAttempts.contains(id))
+        .toSet();
+    if (missing.isEmpty) return;
+    _profileAttempts.addAll(missing);
+    unawaited(() async {
+      try {
+        final resolved = await resolver(missing);
+        if (resolved.isEmpty) return;
+        _profiles.addAll(resolved);
+        _syncMedia();
+      } catch (e) {
+        Logger.print('RTC profile resolution failed: $e');
+      }
+    }());
+  }
+
+  void _rebuildParticipants() {
+    // Without media (signalling-only / pre-connect) the list still needs the
+    // local row so the participant sheet is never empty.
+    if (_media.localParticipant.value == null &&
+        _media.participants.value.isEmpty) {
+      participants.assignAll([
+        RtcCallParticipant(
+          userID: myUserID,
+          name: myName,
+          isLocal: true,
+          isMicOn: micOn.value,
+          isCameraOn: cameraOn.value,
+          isHost: isHost.value,
+        ),
+      ]);
+      return;
+    }
+    _syncMedia();
+  }
+
+  Future<void> _inviteSilently(List<String> userIDs) async {
+    if (roomID.value.isEmpty) return;
+    try {
+      await _api.inviteToMeeting(
+        roomID: roomID.value,
+        userIDs: userIDs,
+      );
+    } catch (e) {
+      Logger.print('RTC auto-invite failed: $e');
+    }
+  }
+
+  /// Posts a clickable meeting card to the originating 1:1 chat or group.
+  /// The card is the actionable invite path for recipients while the Dart WS
+  /// client does not surface 1004 ring signals.
+  Future<void> _sendMeetingCard(String room) async {
+    final groupID = args.groupID;
+    final hasGroup = groupID != null && groupID.isNotEmpty;
+    final peerUserID =
+        !hasGroup && args.inviteeIDs.length == 1 ? args.inviteeIDs.first : null;
+    if (!hasGroup && peerUserID == null) return;
+
+    String? faceURL;
+    try {
+      faceURL = OpenIM.iMManager.userInfo.faceURL;
+    } catch (_) {}
+
+    final name = args.meetingName.isNotEmpty ? args.meetingName : title;
+    try {
+      final message =
+          await OpenIM.iMManager.messageManager.createMeetingMessage(
+        inviterUserID: myUserID,
+        inviterNickname: myName,
+        inviterFaceURL: faceURL,
+        subject: name,
+        id: room,
+        start: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        duration: 3600,
+      );
+      await OpenIM.iMManager.messageManager.sendMessage(
+        message: message,
+        userID: peerUserID,
+        groupID: hasGroup ? groupID : null,
+        offlinePushInfo: OfflinePushInfo(
+          title: '会议邀请',
+          desc: '$myName 邀请你加入$name',
+        ),
+      );
+    } catch (e) {
+      Logger.print('RTC meeting card failed: $e');
+    }
+  }
+
+  void _fail(Object e) {
+    _stopTimer();
+    errorMessage.value = _messageOf(e);
+    status.value = RtcCallStatus.error;
+  }
+
+  String _messageOf(Object e) {
+    if (e is RtcApiException) {
+      if (e.isSfuUnavailable) {
+        final detail = e.message.isEmpty ? '' : '（${e.message}）';
+        return '媒体服务未配置或不可用$detail，无法建立音视频连接';
+      }
+      return e.message.isNotEmpty ? e.message : '请求失败（${e.code}）';
+    }
+    if (e is RtcMediaException) return e.message;
+    return e.toString();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      durationSeconds.value++;
+    });
+  }
+
+  void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  Future<void> _activateAudioSession() async {
+    if (!_supportsCommunicationAudioSession) return;
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.speech());
+      await session.setActive(true);
+    } catch (e) {
+      // Web/desktop may not implement audio_session; LiveKit handles it.
+      Logger.print('RTC audio session activate failed: $e');
+    }
+  }
+
+  Future<void> _deactivateAudioSession() async {
+    if (!_supportsCommunicationAudioSession) return;
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(false);
+    } catch (_) {}
+  }
+
+  /// Communication audio-session tuning is a mobile concern; desktop/web
+  /// (and flutter_tester) rely on the media SDK / OS defaults.
+  bool get _supportsCommunicationAudioSession {
+    if (!manageAudioSession) return false;
+    if (kIsWeb) return false;
+    return defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+  }
+
+  void _toast(String message) {
+    if (message.isEmpty) return;
+    try {
+      // `showToast` is async and asserts when the overlay is not mounted
+      // (unit tests / early bootstrap). Swallow that failure: the state
+      // change has already been applied.
+      unawaited(
+        IMViews.showToast(message).catchError((Object _) => null),
+      );
+    } catch (e) {
+      Logger.print('RTC toast unavailable: $e');
+    }
+  }
+
+  static Future<({bool microphone, bool camera})> _requestDevicePermissions({
+    required bool camera,
+  }) async {
+    if (kIsWeb) {
+      // Browsers prompt on getUserMedia; permission_handler has no reliable
+      // pre-flight on web.
+      return (microphone: true, camera: true);
+    }
+    var microphone = false;
+    var cameraGranted = !camera;
+    try {
+      final micStatus = await Permission.microphone.request();
+      microphone = micStatus.isGranted || micStatus.isLimited;
+    } catch (e) {
+      Logger.print('RTC microphone permission failed: $e');
+    }
+    if (camera) {
+      try {
+        final cameraStatus = await Permission.camera.request();
+        cameraGranted = cameraStatus.isGranted || cameraStatus.isLimited;
+      } catch (e) {
+        Logger.print('RTC camera permission failed: $e');
+      }
+    }
+    return (microphone: microphone, camera: cameraGranted);
+  }
+
+  static String formatDuration(int seconds) {
+    final safe = seconds < 0 ? 0 : seconds;
+    final hours = safe ~/ 3600;
+    final minutes = (safe % 3600) ~/ 60;
+    final secs = safe % 60;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = secs.toString().padLeft(2, '0');
+    if (hours > 0) return '$hours:$mm:$ss';
+    return '$mm:$ss';
+  }
+}

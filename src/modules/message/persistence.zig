@@ -648,9 +648,10 @@ pub const MessagePersistence = struct {
         return core.getAllocator().dupe(u8, result.rows[0][0]) catch null;
     }
 
-    pub fn trackGroupMessageRead(self: *MessagePersistence, conversation_id: []const u8, client_msg_id: []const u8, user_id: []const u8) void {
+    pub fn trackGroupMessageRead(self: *MessagePersistence, conversation_id: []const u8, client_msg_id: []const u8, user_id: []const u8) bool {
         const sql = "INSERT INTO group_message_read (conversation_id, client_msg_id, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING";
-        _ = self.db.execParams(sql, &.{ .{ .string = conversation_id }, .{ .string = client_msg_id }, .{ .string = user_id } }) catch {};
+        const inserted = self.db.execParams(sql, &.{ .{ .string = conversation_id }, .{ .string = client_msg_id }, .{ .string = user_id } }) catch return false;
+        return inserted > 0;
     }
 
     pub fn getGroupMessageReadNum(self: *MessagePersistence, conversation_id: []const u8, client_msg_id: []const u8) model.GroupMessageReadResult {
@@ -677,6 +678,119 @@ pub const MessagePersistence = struct {
         const total: i64 = if (total_result.row_count > 0) std.fmt.parseInt(i64, total_result.rows[0][0], 10) catch 0 else 0;
         const unread = if (total > read_num) total - read_num else 0;
         return .{ .read_num = read_num, .unread_num = unread };
+    }
+
+    /// Readers of a group message with the profile fields the client renders
+    /// in the receipt detail page (Go `GetGroupMessageReader` shape), plus the
+    /// counters used by the read/unread tabs.
+    pub fn getGroupMessageReadMembers(
+        self: *MessagePersistence,
+        allocator: std.mem.Allocator,
+        conversation_id: []const u8,
+        client_msg_id: []const u8,
+        offset: i64,
+        limit: i64,
+    ) !model.GroupMessageReadPage {
+        const empty: model.GroupMessageReadPage = .{
+            .total = 0,
+            .has_read_count = 0,
+            .unread_count = 0,
+            .read_members = &.{},
+        };
+        if (conversation_id.len <= 3) return empty;
+        const group_id = conversation_id[3..]; // strip "sg_"
+
+        const safe_offset = @max(offset, 0);
+        const safe_limit = @min(@max(limit, 0), 200);
+
+        const count_sql = "SELECT COUNT(*) FROM group_message_read WHERE conversation_id = $1 AND client_msg_id = $2";
+        const count_result = self.db.queryParams(count_sql, &.{
+            .{ .string = conversation_id },
+            .{ .string = client_msg_id },
+        }) catch return empty;
+        defer {
+            for (count_result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(count_result.rows);
+        }
+        const read_num: i64 = if (count_result.row_count > 0)
+            std.fmt.parseInt(i64, count_result.rows[0][0], 10) catch 0
+        else
+            0;
+
+        const total_sql = "SELECT COUNT(*) FROM group_members WHERE group_id = $1";
+        const total_result = self.db.queryParams(total_sql, &.{.{ .string = group_id }}) catch return .{
+            .total = read_num,
+            .has_read_count = read_num,
+            .unread_count = 0,
+            .read_members = &.{},
+        };
+        defer {
+            for (total_result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(total_result.rows);
+        }
+        const member_total: i64 = if (total_result.row_count > 0)
+            std.fmt.parseInt(i64, total_result.rows[0][0], 10) catch 0
+        else
+            0;
+        const unread = if (member_total > read_num) member_total - read_num else 0;
+
+        const members_sql =
+            "SELECT r.user_id, COALESCE(u.nickname, ''), COALESCE(u.face_url, ''), " ++
+            "(EXTRACT(EPOCH FROM r.read_time) * 1000)::bigint " ++
+            "FROM group_message_read r " ++
+            "LEFT JOIN users u ON u.user_id = r.user_id " ++
+            "WHERE r.conversation_id = $1 AND r.client_msg_id = $2 " ++
+            "ORDER BY r.read_time ASC, r.user_id ASC LIMIT $3 OFFSET $4";
+        const members_result = self.db.queryParams(members_sql, &.{
+            .{ .string = conversation_id },
+            .{ .string = client_msg_id },
+            .{ .bigint = safe_limit },
+            .{ .bigint = safe_offset },
+        }) catch return .{
+            .total = read_num,
+            .has_read_count = read_num,
+            .unread_count = unread,
+            .read_members = &.{},
+        };
+        defer {
+            for (members_result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(members_result.rows);
+        }
+
+        const members = try allocator.alloc(model.GroupMessageReadMember, members_result.row_count);
+        var filled: usize = 0;
+        errdefer {
+            for (members[0..filled]) |m| {
+                allocator.free(m.user_id);
+                allocator.free(m.nickname);
+                allocator.free(m.face_url);
+            }
+            allocator.free(members);
+        }
+        for (members_result.rows, 0..) |row, i| {
+            members[i] = .{
+                .user_id = try allocator.dupe(u8, row[0]),
+                .nickname = try allocator.dupe(u8, row[1]),
+                .face_url = try allocator.dupe(u8, row[2]),
+                .read_time = std.fmt.parseInt(i64, row[3], 10) catch 0,
+            };
+            filled = i + 1;
+        }
+        return .{
+            .total = read_num,
+            .has_read_count = read_num,
+            .unread_count = unread,
+            .read_members = members,
+        };
     }
 
     pub fn getGroupMessageHasRead(self: *MessagePersistence, conversation_id: []const u8, client_msg_id: []const u8, user_id: []const u8) bool {

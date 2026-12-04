@@ -232,11 +232,33 @@ pub const Client = struct {
             defer gob.freeResp(resp, self.allocator);
             if (resp.req_identifier != 2001 or resp.err_code != 0) continue;
             var push = sdkws.PushMessages.decode(resp.data, self.allocator) catch return error.PushDecodeFailed;
-            if (takeFirstEntry(&push.msgs, self.allocator)) |msg| {
-                freeEntries(push.notification_msgs, self.allocator);
+            // Normal messages only: system tips live in `notification_msgs`
+            // and must not satisfy a `recvPush` (use recvNotificationPush).
+            const msg = takeFirstEntry(&push.msgs, self.allocator);
+            freeEntries(push.notification_msgs, self.allocator);
+            if (msg) |m| return m;
+        }
+    }
+
+    /// Wait for a 2001 push delivered through `notificationMsgs` (friend/group
+    /// tips). Mirrors `recvPush`, but reads the notification map.
+    pub fn recvNotificationPush(self: *Client) Error!?sdkws.MsgData {
+        const conn = &(self.conn orelse return error.WsNotConnected);
+        while (true) {
+            var frame = try conn.recv(self.allocator);
+            defer frame.deinit(self.allocator);
+            if (frame.opcode != 0x2) continue;
+            const plain = gzip.decompress(self.allocator, frame.payload) catch continue;
+            defer self.allocator.free(plain);
+            const resp = gob.decodeResp(plain, self.allocator) catch continue;
+            defer gob.freeResp(resp, self.allocator);
+            if (resp.req_identifier != 2001 or resp.err_code != 0) continue;
+            var push = sdkws.PushMessages.decode(resp.data, self.allocator) catch return error.PushDecodeFailed;
+            if (takeFirstEntry(&push.notification_msgs, self.allocator)) |msg| {
+                freeEntries(push.msgs, self.allocator);
                 return msg;
             }
-            if (takeFirstEntry(&push.notification_msgs, self.allocator)) |msg| return msg;
+            freeEntries(push.msgs, self.allocator);
         }
     }
 

@@ -13,6 +13,7 @@ class ChatMeetingView extends StatelessWidget {
     required this.start,
     required this.duration,
     required this.id,
+    this.onEnter,
   });
   final String inviterUserID;
   final String? inviterNickname;
@@ -20,6 +21,10 @@ class ChatMeetingView extends StatelessWidget {
   final int start;
   final int duration;
   final String id;
+
+  /// Called when the "enter meeting" row is tapped. Null keeps the card
+  /// display-only (e.g. in forwarded/merged message previews).
+  final VoidCallback? onEnter;
 
   Widget _buildMeetingInfoItemView(String text, String value) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -103,21 +108,25 @@ class ChatMeetingView extends StatelessWidget {
           2.verticalSpace,
           _buildMeetingInfoItemView(StrRes.meetingNoIs, id),
           2.verticalSpace,
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: StrRes.enterMeeting.toText
-                  ..style = Styles.ts_0089FF_17sp
-                  ..textAlign = TextAlign.center
-                  ..maxLines = 1
-                  ..overflow = TextOverflow.ellipsis,
-              ),
-              ImageRes.nextBlue.toImage
-                ..width = 24.w
-                ..height = 24.h,
-            ],
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onEnter,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: StrRes.enterMeeting.toText
+                    ..style = Styles.ts_0089FF_17sp
+                    ..textAlign = TextAlign.center
+                    ..maxLines = 1
+                    ..overflow = TextOverflow.ellipsis,
+                ),
+                ImageRes.nextBlue.toImage
+                  ..width = 24.w
+                  ..height = 24.h,
+              ],
+            ),
           )
         ],
       ),

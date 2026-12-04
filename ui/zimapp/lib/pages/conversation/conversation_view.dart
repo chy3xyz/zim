@@ -76,6 +76,7 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
               onAddFriend: logic.addFriend,
               onAddGroup: logic.addGroup,
               onCreateGroup: logic.createGroup,
+              onVideoMeeting: logic.videoMeeting,
               left: Expanded(
                 flex: 2,
                 child: Row(

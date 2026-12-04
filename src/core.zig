@@ -46,6 +46,7 @@ pub const EventType = enum {
     group_member_joined,
     group_member_left,
     group_member_role_changed,
+    group_member_muted,
     friend_requested,
     friend_accepted,
     friend_declined,
@@ -718,6 +719,20 @@ pub const ErrorCode = struct {
     pub const get_self_unhandled_apply_count: i32 = 10121;
     pub const process_user_command_update: i32 = 10122;
     pub const set_global_recv_msg_opt: i32 = 10123;
+    pub const set_organization: i32 = 10124;
+    pub const add_department: i32 = 10125;
+    pub const delete_department: i32 = 10126;
+    pub const update_department: i32 = 10127;
+    pub const sort_department: i32 = 10128;
+    pub const add_department_member: i32 = 10129;
+    pub const delete_department_member: i32 = 10130;
+    pub const move_department_member: i32 = 10131;
+    pub const update_department_member: i32 = 10132;
+    pub const get_department_users: i32 = 10133;
+    pub const add_organization_user: i32 = 10134;
+    pub const update_organization_user: i32 = 10135;
+    pub const import_organization: i32 = 10136;
+    pub const get_all_departments: i32 = 10137;
 
     // Module-specific bases (allocated in blocks of 100)
     pub const auth_base: i32 = 10100;

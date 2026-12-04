@@ -73,6 +73,10 @@ const public_paths = [_][]const u8{
     "/openapi.json",
     "/msg/get_server_time",
     "/metrics",
+    "/organization/import/template",
+    // SFU webhook bridge: infrastructure caller, authenticated by the
+    // X-SFU-Secret shared secret inside the handler.
+    "/rtc-meeting/sfu/webhook",
 };
 
 pub fn isPublicPath(path: []const u8) bool {

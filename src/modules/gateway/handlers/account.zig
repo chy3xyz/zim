@@ -29,6 +29,45 @@ pub fn handleAccountInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     return sendOk(ctx, dto.userToJson(user.?));
 }
 
+pub fn handleAccountUpdate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const UpdateReq = struct {
+        userID: []const u8,
+        nickname: ?[]const u8 = null,
+        faceURL: ?[]const u8 = null,
+        gender: ?i16 = null,
+        birth: ?i64 = null,
+        areaCode: ?[]const u8 = null,
+        telephone: ?[]const u8 = null,
+        ex: ?[]const u8 = null,
+        password: ?[]const u8 = null,
+    };
+    const req = ctx.bindJson(UpdateReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    try helpers.ensureRequestUser(ctx, req.userID);
+
+    if (req.password) |new_password| {
+        if (new_password.len < 6) return sendFail(ctx, 400, "new password too short");
+        _ = auth_mod.resetPassword(req.userID, new_password) catch |err| {
+            return sendFail(ctx, core.ErrorCode.change_password, @errorName(err));
+        };
+    }
+
+    const user = user_mod.updateUser(req.userID, .{
+        .nickname = req.nickname,
+        .face_url = req.faceURL,
+        .gender = req.gender,
+        .birth = req.birth,
+        .area_code = req.areaCode,
+        .telephone = req.telephone,
+        .ex = req.ex,
+    }) catch |err| {
+        return sendFail(ctx, core.ErrorCode.update_user_info, @errorName(err));
+    };
+    if (user == null) return sendFail(ctx, 404, "Not Found");
+    return sendOk(ctx, dto.userToJson(user.?));
+}
+
 pub fn handleAccountLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const LoginReq = struct {
         areaCode: ?[]const u8 = null,

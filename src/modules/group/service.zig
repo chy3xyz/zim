@@ -3,6 +3,7 @@ const core = @import("core");
 const event_bus_mod = @import("../event_bus.zig");
 const webhook = @import("../third/webhook.zig");
 const model = @import("model.zig");
+const notify = @import("notify.zig");
 const persistence = @import("persistence.zig");
 const zent = @import("zent");
 const zent_db = @import("../../zent_db.zig");
@@ -175,6 +176,13 @@ pub const GroupService = struct {
         return result;
     }
 
+    fn emitMute(group_id: []const u8, user_id: []const u8, muted: bool) void {
+        const eb = event_bus_mod.getEventBus();
+        const payload = std.fmt.allocPrint(core.getAllocator(), "{{\"group_id\":\"{s}\",\"user_id\":\"{s}\",\"muted\":{s}}}", .{ group_id, user_id, if (muted) "true" else "false" }) catch return;
+        defer core.getAllocator().free(payload);
+        eb.emit(.group_member_muted, "group", payload);
+    }
+
     pub fn getJoinedGroups(self: *GroupService, user_id: []const u8) ![]model.Group {
         return self.pers.getJoinedGroups(core.getAllocator(), user_id);
     }
@@ -219,12 +227,20 @@ pub const GroupService = struct {
         const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\"}}", .{group_id});
         defer core.getAllocator().free(wh_payload);
         try webhook.callBefore("before_set_group_info", wh_payload);
-        return try self.pers.update(group_id, .{
+        const updated = try self.pers.update(group_id, .{
             .group_name = group_name,
             .notification = notification,
             .introduction = introduction,
             .face_url = face_url,
         });
+        if (updated != null) {
+            const eb = event_bus_mod.getEventBus();
+            if (std.fmt.allocPrint(core.getAllocator(), "{{\"group_id\":\"{s}\"}}", .{group_id})) |payload| {
+                defer core.getAllocator().free(payload);
+                eb.emit(.group_updated, "group", payload);
+            } else |_| {}
+        }
+        return updated;
     }
 
     pub fn setGroupInfoEx(self: *GroupService, group_id: []const u8, ex: []const u8) !?model.Group {
@@ -243,11 +259,15 @@ pub const GroupService = struct {
     }
 
     pub fn muteMember(self: *GroupService, group_id: []const u8, user_id: []const u8, mute_end_time: i64) !bool {
-        return try self.pers.muteMember(group_id, user_id, mute_end_time);
+        const result = try self.pers.muteMember(group_id, user_id, mute_end_time);
+        if (result) emitMute(group_id, user_id, true);
+        return result;
     }
 
     pub fn cancelMuteMember(self: *GroupService, group_id: []const u8, user_id: []const u8) !bool {
-        return try self.pers.muteMember(group_id, user_id, 0);
+        const result = try self.pers.muteMember(group_id, user_id, 0);
+        if (result) emitMute(group_id, user_id, false);
+        return result;
     }
 
     pub fn setGroupMemberInfo(self: *GroupService, group_id: []const u8, user_id: []const u8, nickname: ?[]const u8, face_url: ?[]const u8, role_level: ?i16, ex: ?[]const u8) !bool {
@@ -276,20 +296,61 @@ pub const GroupService = struct {
                 // No verification required: join directly (no pending request).
                 try self.addMember(group_id, user_id, "");
             },
-            1 => {
-                // Requires admin approval: create a pending request.
-                try self.pers.addGroupRequest(user_id, group_id, req_msg);
-            },
             2 => {
                 // All join requests rejected.
                 return error.GroupJoinRejected;
             },
-            else => try self.pers.addGroupRequest(user_id, group_id, req_msg),
+            else => {
+                // Requires admin approval (1, or unknown treated as approval):
+                // create a pending request and tip the owner/admins (1503).
+                try self.pers.addGroupRequest(user_id, group_id, req_msg);
+                self.sendJoinApplicationTips(group_id, user_id, req_msg);
+            },
         }
     }
 
+    /// ContentType 1503 (GroupApplicationCreated): notify the group's
+    /// owner/admins that `user_id` applied. Runs after the request row is
+    /// written (no transaction is open here). No-op unless main.zig wired the
+    /// message sink, so unit tests and isolated boots stay silent.
+    fn sendJoinApplicationTips(self: *GroupService, group_id: []const u8, user_id: []const u8, req_msg: []const u8) void {
+        if (!notify.hasSink()) return;
+        const allocator = self.allocator;
+        const members = self.pers.getAdminMembers(allocator, group_id) catch |e| {
+            core.logJson(.{ .event = "group_application_tip_members_failed", .module = "group", .level = "warn", .err = @errorName(e) });
+            return;
+        };
+        defer notify.freeMembers(allocator, members);
+        const recipients = notify.selectApplicationTipRecipients(allocator, members, user_id) catch return;
+        defer allocator.free(recipients);
+        if (recipients.len == 0) return;
+        const content = notify.joinApplicationContent(allocator, group_id, user_id, req_msg) catch return;
+        defer allocator.free(content);
+        notify.dispatchToRecipients(recipients, user_id, "", .join_group_application, content);
+    }
+
     pub fn respondGroupRequest(self: *GroupService, user_id: []const u8, group_id: []const u8, handled_msg: []const u8, accept: bool, handler_user_id: []const u8) !bool {
-        return try self.pers.respondGroupRequest(user_id, group_id, handled_msg, accept, handler_user_id);
+        const handled = try self.pers.respondGroupRequest(user_id, group_id, handled_msg, accept, handler_user_id);
+        if (handled) {
+            // ContentType 1505 (accepted) / 1506 (rejected) to the applicant.
+            // The application row is already updated; no transaction is open.
+            self.sendApplicationResultTip(group_id, user_id, accept, handler_user_id);
+        }
+        return handled;
+    }
+
+    fn sendApplicationResultTip(self: *GroupService, group_id: []const u8, user_id: []const u8, accept: bool, handler_user_id: []const u8) void {
+        if (!notify.hasSink()) return;
+        const allocator = self.allocator;
+        const content = notify.applicationResultContent(allocator, group_id, user_id, accept) catch return;
+        defer allocator.free(content);
+        notify.dispatch(
+            if (handler_user_id.len > 0) handler_user_id else "system",
+            user_id,
+            "",
+            if (accept) .group_application_accepted else .group_application_rejected,
+            content,
+        );
     }
 
     pub fn getRecvGroupApplications(self: *GroupService, user_id: []const u8) ![]model.GroupRequest {

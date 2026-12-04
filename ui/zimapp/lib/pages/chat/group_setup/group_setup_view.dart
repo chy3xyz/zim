@@ -23,6 +23,16 @@ class GroupSetupPage extends StatelessWidget {
                 if (logic.isJoinedGroup.value) _buildBaseInfoView(),
                 if (logic.isJoinedGroup.value) _buildMemberView(),
                 _buildContentSearchView(),
+                if (logic.isJoinedGroup.value) ...[
+                  _buildItemView(
+                    text: StrRes.videoMeeting,
+                    showRightArrow: true,
+                    isTopRadius: true,
+                    isBottomRadius: true,
+                    onTap: logic.startGroupMeeting,
+                  ),
+                  10.verticalSpace,
+                ],
                 _buildItemView(
                   text: StrRes.groupAc,
                   showRightArrow: true,

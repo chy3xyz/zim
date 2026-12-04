@@ -2,7 +2,6 @@ import { changeAdminPassword } from '@/services/account';
 import { PageContainer } from '@ant-design/pro-components';
 import { history, useIntl, useModel } from '@umijs/max';
 import { Button, Card, Form, Input, message } from 'antd';
-import md5 from 'md5';
 import { flushSync } from 'react-dom';
 
 type FormFields = {
@@ -19,8 +18,8 @@ const Modify = () => {
     try {
       await changeAdminPassword({
         userID: localStorage.getItem('IMAdminUserID')!,
-        currentPassword: md5(password),
-        newPassword: md5(newPassword),
+        currentPassword: password,
+        newPassword: newPassword,
       });
       message.success(intl.formatMessage({ id: 'account.reset.tips' }));
       flushSync(() => {

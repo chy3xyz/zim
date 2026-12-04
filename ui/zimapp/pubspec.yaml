@@ -116,6 +116,11 @@ dependencies:
   sqflite_common_ffi_web: ^1.0.2
   flutter_native_splash: ^2.2.19
 
+  # RTC media plane (LiveKit SFU). Pinned to 2.6.4: 2.6.5+ requires
+  # meta ^1.17, which conflicts with flutter_test's pinned meta 1.16.0 on
+  # Flutter 3.35.7 / Dart 3.9.2. Re-evaluate on the next Flutter upgrade.
+  livekit_client: 2.6.4
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

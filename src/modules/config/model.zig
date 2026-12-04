@@ -55,6 +55,12 @@ pub const ObjectStorageConfig = struct {
     bucket: []const u8,
     region: []const u8,
     use_ssl: bool,
+    /// true: `scheme://host/bucket/key` (RustFS/custom endpoints, default).
+    /// false: `scheme://bucket.host/key` (AWS S3 virtual-host style).
+    force_path_style: bool = true,
+    /// Optional client-reachable `host[:port]`. When set, presigned URLs are
+    /// signed for and point at this host instead of `endpoint`.
+    public_endpoint: []const u8 = "",
 };
 
 pub const AuthConfig = struct {
@@ -75,6 +81,26 @@ pub const PushConfig = struct {
     offline_url: []const u8 = "",
     offline_secret: []const u8 = "",
     timeout_ms: u32 = 5000,
+
+    // ── Vendor delivery (FCM HTTP v1 + APNs token auth) ──────────
+    // When `offline_url` is empty and a vendor below is configured, the
+    // worker delivers queued offline pushes directly to FCM/APNs for every
+    // device token stored in `fcm_tokens` (platform_id selects the vendor).
+    /// Google service-account JSON: either an inline JSON document or a path
+    /// to the downloaded key file. Needs `client_email`, `private_key`.
+    fcm_service_account_json: []const u8 = "",
+    /// Firebase project id used in the HTTP v1 send URL. Required with FCM.
+    fcm_project_id: []const u8 = "",
+    /// APNs provider auth key (.p8, ES256). Empty disables APNs delivery.
+    apns_key_path: []const u8 = "",
+    apns_key_id: []const u8 = "",
+    apns_team_id: []const u8 = "",
+    /// App bundle id (`apns-topic`).
+    apns_topic: []const u8 = "",
+    /// Apple sandbox gateway (`api.sandbox.push.apple.com`) when true.
+    apns_use_sandbox: bool = false,
+    /// Timeout for vendor HTTP/subprocess calls (curl, openssl).
+    vendor_timeout_ms: u32 = 5000,
 };
 
 pub const WebhookConfig = struct {
@@ -98,6 +124,22 @@ pub const WebhookConfig = struct {
     before_timeout_ms: u32 = 3000,
 };
 
+/// RTC media plane (SFU). LiveKit-first, SFU-agnostic: the gateway only needs
+/// the SFU's HTTP API base and an API key/secret pair. An empty `sfu_url`
+/// keeps the deployment signalling-only (join still works, no sfuToken).
+pub const RtcConfig = struct {
+    /// SFU HTTP API base, e.g. `https://livekit.example.com` (no trailing slash
+    /// required). The LiveKit Twirp paths are appended by rtc_sfu.zig.
+    sfu_url: []const u8 = "",
+    api_key: []const u8 = "",
+    api_secret: []const u8 = "",
+    /// Access-token lifetime in seconds (default 6 hours).
+    token_ttl_seconds: u32 = 6 * 60 * 60,
+    /// Shared secret the SFU webhook bridge must send in `X-SFU-Secret`.
+    /// Empty disables the webhook endpoint (503).
+    webhook_secret: []const u8 = "",
+};
+
 pub const Config = struct {
     database: DatabaseConfig,
     gateway: GatewayConfig,
@@ -109,6 +151,7 @@ pub const Config = struct {
     object_storage: ObjectStorageConfig,
     push: PushConfig = .{},
     webhook: WebhookConfig,
+    rtc: RtcConfig = .{},
     log: LogConfig = .{},
 };
 

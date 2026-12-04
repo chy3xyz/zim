@@ -8,11 +8,13 @@ const zmodu = @import("zmodu");
 const http = zmodu.http;
 const auth_mod = @import("../../auth.zig");
 const conversation_mod = @import("../../conversation.zig");
+const group_mod = @import("../../group.zig");
 const message_mod = @import("../../message.zig");
 const dto = @import("../dto.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
+const sendOkDataJson = helpers.sendOkDataJson;
 const sendFail = helpers.sendFail;
 const getBearerToken = helpers.getBearerToken;
 
@@ -182,6 +184,82 @@ pub fn handleGetGroupMessageReadNum(ctx: *http.Context, _: *GatewayRoutes.State)
     return sendOk(ctx, .{ .readNum = result.read_num, .unreadNum = result.unread_num });
 }
 
+/// Group message receipt detail page (read-status UI data path).
+///
+/// Request: `{groupID, clientMsgID, page?, size?, offset?, count?}` —
+/// `conversationID` is accepted as an alternative to `groupID`.
+/// Response: `{total, hasReadCount, unreadCount, readMembers:[{userID,
+/// nickname, faceURL, readTime}]}` where `readTime` is epoch milliseconds.
+/// Caller must be a member of the group.
+pub fn handleGetGroupMessageReadMembers(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const ReadReq = struct {
+        groupID: []const u8 = "",
+        conversationID: []const u8 = "",
+        clientMsgID: []const u8 = "",
+        page: i64 = 1,
+        size: i64 = 50,
+        offset: ?i64 = null,
+        count: ?i64 = null,
+    };
+    const req = ctx.bindJson(ReadReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    if (req.clientMsgID.len == 0) return sendFail(ctx, 400, "clientMsgID required");
+
+    const allocator = core.getAllocator();
+    const has_group_conv = std.mem.startsWith(u8, req.conversationID, "sg_") and req.conversationID.len > 3;
+    // The conversation ID (when present) is authoritative: membership must be
+    // checked against the same group the receipt rows belong to.
+    const group_id = if (has_group_conv)
+        req.conversationID[3..]
+    else if (req.groupID.len > 0)
+        req.groupID
+    else
+        return sendFail(ctx, 400, "groupID required");
+    const conversation_id = if (has_group_conv)
+        req.conversationID
+    else
+        try std.fmt.allocPrint(allocator, "sg_{s}", .{group_id});
+
+    // Membership is enforced against the token identity, never the body.
+    const viewer = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (group_mod.getMember(group_id, viewer) == null) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "group membership required");
+    }
+
+    const page_size = @min(@max(req.count orelse req.size, 1), 200);
+    const page_no = if (req.page < 1) 1 else req.page;
+    const offset = if (req.offset) |o| @max(o, 0) else (page_no - 1) * page_size;
+
+    var page = message_mod.getGroupMessageReadMembers(allocator, conversation_id, req.clientMsgID, offset, page_size) catch |err| {
+        return sendFail(ctx, 500, @errorName(err));
+    };
+    defer page.deinit(allocator);
+
+    const ReadMemberJson = struct {
+        userID: []const u8,
+        nickname: []const u8,
+        faceURL: []const u8,
+        readTime: i64,
+    };
+    var members_json = std.ArrayList(ReadMemberJson).empty;
+    defer members_json.deinit(allocator);
+    for (page.read_members) |m| {
+        try members_json.append(allocator, .{
+            .userID = m.user_id,
+            .nickname = m.nickname,
+            .faceURL = m.face_url,
+            .readTime = m.read_time,
+        });
+    }
+    return sendOk(ctx, .{
+        .total = page.total,
+        .hasReadCount = page.has_read_count,
+        .unreadCount = page.unread_count,
+        .readMembers = members_json.items,
+    });
+}
+
 pub fn handleGetSeq(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const SeqReq = struct {
         conversationID: []const u8,
@@ -231,16 +309,50 @@ pub fn handleMarkConversationRead(ctx: *http.Context, _: *GatewayRoutes.State) a
 }
 
 pub fn handleMarkGroupMessageRead(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    // Two client shapes are accepted:
+    //   legacy/Go: {conversationID, clientMsgID, userID}
+    //   zim SDK:   {groupID, msgIDs | msgIDList}
     const ReadReq = struct {
-        conversationID: []const u8,
-        clientMsgID: []const u8,
-        userID: []const u8,
+        conversationID: []const u8 = "",
+        groupID: []const u8 = "",
+        clientMsgID: []const u8 = "",
+        msgIDs: []const []const u8 = &.{},
+        msgIDList: []const []const u8 = &.{},
+        userID: []const u8 = "",
     };
     const req = ctx.bindJson(ReadReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    try helpers.ensureRequestUser(ctx, req.userID);
-    message_mod.trackGroupMessageRead(req.conversationID, req.clientMsgID, req.userID);
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (req.userID.len > 0 and !std.mem.eql(u8, req.userID, caller)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "cannot mark messages read for another user");
+    }
+
+    const has_group_conv = std.mem.startsWith(u8, req.conversationID, "sg_") and req.conversationID.len > 3;
+    // The conversation ID (when present) is authoritative for membership.
+    const group_id = if (has_group_conv)
+        req.conversationID[3..]
+    else if (req.groupID.len > 0)
+        req.groupID
+    else
+        return sendFail(ctx, 400, "groupID required");
+    if (group_mod.getMember(group_id, caller) == null) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "group membership required");
+    }
+    const conversation_id = if (has_group_conv)
+        req.conversationID
+    else
+        try std.fmt.allocPrint(core.getAllocator(), "sg_{s}", .{group_id});
+
+    if (req.clientMsgID.len > 0) {
+        _ = message_mod.trackGroupMessageRead(conversation_id, req.clientMsgID, caller);
+    }
+    for (req.msgIDs) |id| {
+        if (id.len > 0) _ = message_mod.trackGroupMessageRead(conversation_id, id, caller);
+    }
+    for (req.msgIDList) |id| {
+        if (id.len > 0) _ = message_mod.trackGroupMessageRead(conversation_id, id, caller);
+    }
     return sendOk(ctx, null);
 }
 
@@ -317,22 +429,55 @@ pub fn handleModifyMessage(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
 pub fn handlePullMsgBySeqs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const PullReq = struct {
         conversationID: []const u8,
-        seqList: []i64,
+        seqList: []i64 = &.{},
+        // OpenIM SDK pagination shape, used by the client recall fetch-on-miss
+        // path: {userID, conversationID, begin, end, num, order}.
+        userID: []const u8 = "",
+        begin: i64 = 0,
+        end: i64 = 0,
+        num: i64 = 0,
+        order: i64 = 0,
     };
     const req = ctx.bindJson(PullReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const messages = message_mod.getMessagesBySeqList(req.conversationID, req.seqList) catch |err| {
+    if (req.conversationID.len == 0) return sendFail(ctx, 400, "conversationID required");
+
+    var generated: ?[]i64 = null;
+    defer if (generated) |s| core.getAllocator().free(s);
+    const seqs: []const i64 = if (req.seqList.len > 0) req.seqList else blk: {
+        if (req.begin <= 0) return sendFail(ctx, 400, "seqList or begin required");
+        const end = if (req.end >= req.begin) req.end else req.begin;
+        const span = end - req.begin + 1;
+        const want = if (req.num > 0) @min(req.num, span) else span;
+        const n: usize = @intCast(@min(want, 500));
+        const list = try core.getAllocator().alloc(i64, n);
+        for (0..n) |i| {
+            const step: i64 = @intCast(i);
+            // OpenIM: order 0 = newest first, otherwise ascending.
+            list[i] = if (req.order == 0) end - step else req.begin + step;
+        }
+        generated = list;
+        break :blk list;
+    };
+
+    const messages = message_mod.getMessagesBySeqList(req.conversationID, seqs) catch |err| {
         return sendFail(ctx, core.ErrorCode.pull_msg_by_seqs, @errorName(err));
     };
-    {
-        var msgs_json = std.ArrayList(@TypeOf(dto.messageToJson(messages[0]))).empty;
-        defer msgs_json.deinit(core.getAllocator());
-        for (messages) |m| {
-            try msgs_json.append(core.getAllocator(), dto.messageToJson(m));
-        }
-        return sendOk(ctx, .{ .messages = msgs_json.items });
+    // Build the array by hand: an empty result must not index messages[0].
+    var json = std.ArrayList(u8).empty;
+    defer json.deinit(core.getAllocator());
+    try json.appendSlice(core.getAllocator(), "{\"messages\":[");
+    for (messages, 0..) |m, i| {
+        if (i > 0) try json.appendSlice(core.getAllocator(), ",");
+        const item = std.json.Stringify.valueAlloc(core.getAllocator(), dto.messageToJson(m), .{}) catch |err| {
+            return sendFail(ctx, core.ErrorCode.pull_msg_by_seqs, @errorName(err));
+        };
+        defer core.getAllocator().free(item);
+        try json.appendSlice(core.getAllocator(), item);
     }
+    try json.appendSlice(core.getAllocator(), "]}");
+    return sendOkDataJson(ctx, json.items);
 }
 
 pub fn handleRevokeMsg(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {

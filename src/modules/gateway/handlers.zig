@@ -52,6 +52,8 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/account/code/verify", .handler = account_h.handleVerifyCode, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "/account/password/reset", .handler = account_h.handleResetPassword, .meta = .{} },
         .{ .method = .POST, .path = "/account/password/change", .handler = account_h.handleChangePassword, .meta = .{} },
+        .{ .method = .POST, .path = "/account/change_password", .handler = account_h.handleChangePassword, .meta = .{} },
+        .{ .method = .POST, .path = "/account/update", .handler = account_h.handleAccountUpdate, .meta = .{} },
         .{ .method = .POST, .path = "/account/info", .handler = account_h.handleAccountInfo, .meta = .{} },
     };
 
@@ -178,6 +180,7 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/msg/get_server_time", .handler = message_h.handleGetServerTime, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "/msg/mark_group_message_read", .handler = message_h.handleMarkGroupMessageRead, .meta = .{} },
         .{ .method = .POST, .path = "/msg/get_group_message_read_num", .handler = message_h.handleGetGroupMessageReadNum, .meta = .{} },
+        .{ .method = .POST, .path = "/msg/get_group_message_read_members", .handler = message_h.handleGetGroupMessageReadMembers, .meta = .{} },
         .{ .method = .POST, .path = "/msg/get_group_message_has_read", .handler = message_h.handleGetGroupMessageHasRead, .meta = .{} },
         .{ .method = .POST, .path = "/msg/mark_user_message_read", .handler = message_h.handleMarkUserMessageRead, .meta = .{} },
         .{ .method = .POST, .path = "/msg/mark_conversation_read", .handler = message_h.handleMarkConversationRead, .meta = .{} },
@@ -236,12 +239,34 @@ pub const GatewayRoutes = struct {
     };
 
     const organization_routes = [_]http.RouteSpec(State){
-        // Organization
+        // Organization (legacy read surface, preserved)
         .{ .method = .POST, .path = "/organization/info", .handler = organization_h.handleGetOrganization, .meta = .{} },
         .{ .method = .POST, .path = "/organization/department/find", .handler = organization_h.handleGetDepartments, .meta = .{} },
         .{ .method = .POST, .path = "/organization/user/department", .handler = organization_h.handleGetUsersInDepartments, .meta = .{} },
         .{ .method = .POST, .path = "/organization/department/child", .handler = organization_h.handleGetSubDepartmentsAndMembers, .meta = .{} },
         .{ .method = .POST, .path = "/user/search/organization/full", .handler = organization_h.handleSearchOrganizationUsers, .meta = .{} },
+        // Organization settings (admin panel)
+        .{ .method = .POST, .path = "/organization/get", .handler = organization_h.handleGetOrganizationInfo, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/set", .handler = organization_h.handleSetOrganization, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/import", .handler = organization_h.handleImportOrganization, .meta = .{} },
+        .{ .method = .GET, .path = "/organization/import/template", .handler = organization_h.handleImportTemplate, .meta = .{ .auth = .public } },
+        // Department CRUD
+        .{ .method = .POST, .path = "/organization/department/all", .handler = organization_h.handleGetAllDepartments, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/add", .handler = organization_h.handleAddDepartment, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/del", .handler = organization_h.handleDeleteDepartment, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/delete", .handler = organization_h.handleDeleteDepartment, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/update", .handler = organization_h.handleUpdateDepartment, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/expand", .handler = organization_h.handleExpandDepartment, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/sort", .handler = organization_h.handleSortDepartment, .meta = .{} },
+        // Department members
+        .{ .method = .POST, .path = "/organization/department/member/add", .handler = organization_h.handleAddDepartmentMember, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/member/del", .handler = organization_h.handleDeleteDepartmentMember, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/member/move", .handler = organization_h.handleMoveDepartmentMember, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/member/update", .handler = organization_h.handleUpdateDepartmentMember, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/department/user", .handler = organization_h.handleGetDepartmentUsers, .meta = .{} },
+        // Admin users
+        .{ .method = .POST, .path = "/organization/user/add", .handler = organization_h.handleAddOrganizationUser, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/user/update", .handler = organization_h.handleUpdateOrganizationUser, .meta = .{} },
     };
 
     const third_routes = [_]http.RouteSpec(State){
@@ -284,6 +309,9 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/rtc-meeting/invite", .handler = rtc_h.handleRTCMeetingInvite, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/reject", .handler = rtc_h.handleRTCMeetingReject, .meta = .{} },
         .{ .method = .POST, .path = "/rtc-meeting/accept", .handler = rtc_h.handleRTCMeetingAccept, .meta = .{} },
+        // SFU media-plane webhook: public path, authenticated by X-SFU-Secret
+        // (shared secret from [rtc] webhook_secret).
+        .{ .method = .POST, .path = "/rtc-meeting/sfu/webhook", .handler = rtc_h.handleRTCMeetingSfuWebhook, .meta = .{ .auth = .public } },
     };
 
     const metrics_routes = [_]http.RouteSpec(State){
@@ -295,9 +323,34 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/admin/login", .handler = admin_h.handleAdminLogin, .meta = .{} },
         .{ .method = .GET, .path = "/user/allow_register", .handler = admin_h.handleGetAllowRegister, .meta = .{} },
         .{ .method = .PUT, .path = "/user/allow_register", .handler = admin_h.handleSetAllowRegister, .meta = .{} },
+        // open-im-chat admin panel aliases (POST get/set pair)
+        .{ .method = .POST, .path = "/user/allow_register/get", .handler = admin_h.handleGetAllowRegister, .meta = .{} },
+        .{ .method = .POST, .path = "/user/allow_register/set", .handler = admin_h.handleSetAllowRegister, .meta = .{} },
         .{ .method = .POST, .path = "/block/add", .handler = admin_h.handleBlockAdd, .meta = .{} },
         .{ .method = .POST, .path = "/block/del", .handler = admin_h.handleBlockDel, .meta = .{} },
         .{ .method = .POST, .path = "/block/search", .handler = admin_h.handleBlockSearch, .meta = .{} },
+        // App release versions
+        .{ .method = .POST, .path = "/application/add_version", .handler = admin_h.handleAddVersion, .meta = .{} },
+        .{ .method = .POST, .path = "/application/update_version", .handler = admin_h.handleUpdateVersion, .meta = .{} },
+        .{ .method = .POST, .path = "/application/delete_version", .handler = admin_h.handleDeleteVersion, .meta = .{} },
+        .{ .method = .POST, .path = "/application/page_versions", .handler = admin_h.handlePageVersions, .meta = .{} },
+        // Default friends / groups
+        .{ .method = .POST, .path = "/default/user/add", .handler = admin_h.handleDefaultUserAdd, .meta = .{} },
+        .{ .method = .POST, .path = "/default/user/del", .handler = admin_h.handleDefaultUserDel, .meta = .{} },
+        .{ .method = .POST, .path = "/default/user/search", .handler = admin_h.handleDefaultUserSearch, .meta = .{} },
+        .{ .method = .POST, .path = "/default/group/add", .handler = admin_h.handleDefaultGroupAdd, .meta = .{} },
+        .{ .method = .POST, .path = "/default/group/del", .handler = admin_h.handleDefaultGroupDel, .meta = .{} },
+        .{ .method = .POST, .path = "/default/group/search", .handler = admin_h.handleDefaultGroupSearch, .meta = .{} },
+        // Notification accounts
+        .{ .method = .POST, .path = "/user/add_notification_account", .handler = admin_h.handleAddNotificationAccount, .meta = .{} },
+        .{ .method = .POST, .path = "/user/update_notification_account", .handler = admin_h.handleUpdateNotificationAccount, .meta = .{} },
+        .{ .method = .POST, .path = "/user/search_notification_account", .handler = admin_h.handleSearchNotificationAccounts, .meta = .{} },
+        // Log deletion (open-im-chat admin logs list)
+        .{ .method = .POST, .path = "/third/logs/delete", .handler = admin_h.handleDeleteLogs, .meta = .{} },
+        // Account-service user management aliases
+        .{ .method = .POST, .path = "/user/update", .handler = admin_h.handleAdminUpdateUser, .meta = .{} },
+        .{ .method = .POST, .path = "/user/password/reset", .handler = admin_h.handleAdminResetPassword, .meta = .{} },
+        .{ .method = .POST, .path = "/user/import/json", .handler = user_h.handleUserRegister, .meta = .{} },
     };
     const jssdk_routes = [_]http.RouteSpec(State){
         // JSSdk (web session aggregation)

@@ -74,6 +74,14 @@ pub fn isEnabled() bool {
 /// Publish to peers. `user_ids` must contain only receivers this replica did
 /// NOT push to locally.
 pub fn publishMessage(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8) void {
+    publishMessageKind(conversation_id, server_msg_id, user_ids, false);
+}
+
+pub fn publishNotification(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8) void {
+    publishMessageKind(conversation_id, server_msg_id, user_ids, true);
+}
+
+fn publishMessageKind(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8, notification: bool) void {
     if (!g_enabled or user_ids.len == 0) return;
     var start: usize = 0;
     while (start < user_ids.len) : (start += users_per_notify) {
@@ -82,6 +90,7 @@ pub fn publishMessage(conversation_id: []const u8, server_msg_id: []const u8, us
             .o = g_instance_id,
             .c = conversation_id,
             .s = server_msg_id,
+            .n = notification,
             .u = user_ids[start..end],
         });
     }
@@ -105,6 +114,8 @@ const Payload = struct {
     k: []const u8 = "",
     c: []const u8 = "",
     s: []const u8 = "",
+    /// Notification messages go through `notificationMsgs` on the client.
+    n: bool = false,
     u: []const []const u8 = &.{},
 };
 
@@ -202,7 +213,12 @@ fn handleNotification(payload: []const u8) void {
         .session_type = std.fmt.parseInt(i32, row[9], 10) catch 0,
     };
     for (note.u) |user| {
-        if (ws.hasLocalClient(user)) ws.pushMsgProtobuf(user, note.c, msg);
+        if (!ws.hasLocalClient(user)) continue;
+        if (note.n) {
+            ws.pushNotificationProtobuf(user, note.c, msg);
+        } else {
+            ws.pushMsgProtobuf(user, note.c, msg);
+        }
     }
 }
 

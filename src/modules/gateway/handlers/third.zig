@@ -7,11 +7,18 @@ const core = @import("core");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
 const third_mod = @import("../../third.zig");
+const user_mod = @import("../../user.zig");
 const dto = @import("../dto.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
 const sendFail = helpers.sendFail;
+
+/// Accept both epoch seconds and epoch milliseconds from admin clients.
+fn toEpochSeconds(v: ?i64) ?i64 {
+    const x = v orelse return null;
+    return if (x > 100_000_000_000) @divTrunc(x, 1000) else x;
+}
 
 pub fn handleFCMUpdateToken(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const FCMReq = struct {
@@ -64,18 +71,31 @@ pub fn handleObjectPartLimit(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
 }
 
 pub fn handleSearchLogs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Page = struct {
+        pageNumber: i32 = 1,
+        showNumber: i32 = 20,
+    };
     const SearchReq = struct {
         userID: ?[]const u8 = null,
+        // open-im-chat admin panel sends `keyword` (user ID search box).
+        keyword: ?[]const u8 = null,
         platform: ?i32 = null,
         startTime: ?i64 = null,
         endTime: ?i64 = null,
-        pageNumber: i32 = 1,
-        showNumber: i32 = 20,
+        pageNumber: ?i32 = null,
+        showNumber: ?i32 = null,
+        pagination: ?Page = null,
     };
     const req = ctx.bindJson(SearchReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const result = third_mod.searchLogs(core.getAllocator(), req.userID, req.platform, req.startTime, req.endTime, req.pageNumber, req.showNumber) catch |err| {
+    const user_filter = req.userID orelse req.keyword;
+    const page_number: i32 = if (req.pagination) |p| p.pageNumber else (req.pageNumber orelse 1);
+    const show_number: i32 = if (req.pagination) |p| p.showNumber else (req.showNumber orelse 20);
+    // Clients may send epoch milliseconds (JS Date.getTime); DB filters use seconds.
+    const start_time = toEpochSeconds(req.startTime);
+    const end_time = toEpochSeconds(req.endTime);
+    const result = third_mod.searchLogs(core.getAllocator(), user_filter, req.platform, start_time, end_time, page_number, show_number) catch |err| {
         return sendFail(ctx, core.ErrorCode.search_logs, @errorName(err));
     };
     var logs_json = std.ArrayList(@TypeOf(dto.logEntryToJson(result.logs[0]))).empty;
@@ -83,7 +103,43 @@ pub fn handleSearchLogs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
     for (result.logs) |l| {
         try logs_json.append(core.getAllocator(), dto.logEntryToJson(l));
     }
-    return sendOk(ctx, .{ .logs = logs_json.items, .total = result.total });
+
+    // open-im-chat admin contract: `logsInfos` (camelCase logID/url/filename).
+    const AdminLogView = struct {
+        logID: []const u8,
+        userID: []const u8,
+        nickname: []const u8,
+        platform: i32,
+        url: []const u8,
+        filename: []const u8,
+        createTime: i64,
+        systemType: []const u8,
+        version: []const u8,
+        ex: []const u8,
+    };
+    var admin_logs = std.ArrayList(AdminLogView).empty;
+    defer admin_logs.deinit(core.getAllocator());
+    for (result.logs) |l| {
+        const log_id = try std.fmt.allocPrint(core.getAllocator(), "{d}", .{l.id});
+        const filename = if (std.mem.lastIndexOfScalar(u8, l.file_url, '/')) |slash|
+            l.file_url[slash + 1 ..]
+        else
+            l.file_url;
+        const user = user_mod.getUser(l.user_id) catch null;
+        try admin_logs.append(core.getAllocator(), .{
+            .logID = log_id,
+            .userID = l.user_id,
+            .nickname = if (user) |u| u.nickname else "",
+            .platform = l.platform,
+            .url = l.file_url,
+            .filename = filename,
+            .createTime = l.created_at,
+            .systemType = "",
+            .version = "",
+            .ex = "",
+        });
+    }
+    return sendOk(ctx, .{ .logs = logs_json.items, .logsInfos = admin_logs.items, .total = result.total });
 }
 
 pub fn handleSetAppBadge(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {

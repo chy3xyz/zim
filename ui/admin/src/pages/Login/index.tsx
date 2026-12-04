@@ -3,7 +3,6 @@ import { adminLogin } from '@/services/account';
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { history, useIntl, useModel } from '@umijs/max';
 import { Button, Checkbox, Form, Input } from 'antd';
-import md5 from 'md5';
 import { useState } from 'react';
 
 type FormField = {

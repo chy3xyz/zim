@@ -9,7 +9,7 @@ const third_mod = @import("../third.zig");
 const gw_model = @import("model.zig");
 
 // JSON DTO helpers for camelCase serialization (shared by gateway handlers)
-pub fn userToJson(user: user_mod.User) struct {
+pub const UserJson = struct {
     userID: []const u8,
     nickname: []const u8,
     faceURL: []const u8,
@@ -22,7 +22,9 @@ pub fn userToJson(user: user_mod.User) struct {
     appMangerLevel: i16,
     globalRecvMsgOpt: i16,
     createTime: i64,
-} {
+};
+
+pub fn userToJson(user: user_mod.User) UserJson {
     return .{
         .userID = user.user_id,
         .nickname = user.nickname,
@@ -39,7 +41,7 @@ pub fn userToJson(user: user_mod.User) struct {
     };
 }
 
-pub fn groupToJson(g: group_mod.Group) struct {
+pub const GroupJson = struct {
     groupID: []const u8,
     groupName: []const u8,
     notification: []const u8,
@@ -58,7 +60,9 @@ pub fn groupToJson(g: group_mod.Group) struct {
     memberCount: u32,
     createTime: i64,
     updatedAt: i64,
-} {
+};
+
+pub fn groupToJson(g: group_mod.Group) GroupJson {
     return .{
         .groupID = g.group_id,
         .groupName = g.group_name,
@@ -496,12 +500,14 @@ pub fn organizationToJson(o: organization_mod.Organization) struct {
 }
 
 pub fn logEntryToJson(l: third_mod.LogEntry) struct {
+    id: i64,
     userID: []const u8,
     platform: i32,
     fileURL: []const u8,
     createdAt: i64,
 } {
     return .{
+        .id = l.id,
         .userID = l.user_id,
         .platform = l.platform,
         .fileURL = l.file_url,

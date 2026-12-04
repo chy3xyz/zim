@@ -2,13 +2,14 @@
 !theme plain
 
 component [push] {
-  Push notification worker - online filter, DND filter, offline push queue delivery
+  Push notification worker - online filter, DND filter, offline push queue delivery (gateway or FCM/APNs)
 }
 
 push --> config
 push --> queue
 push --> user
 push --> conversation
+push --> third
 component [group] {
   Group chat - CRUD, member management, roles, applications
 }
@@ -86,7 +87,7 @@ component [event_bus] {
 }
 
 component [admin] {
-  Admin surface: registration toggle, user blocks (Go open-im-chat aligned)
+  Admin surface: registration toggle, user blocks, app versions, onboarding defaults, notification accounts (Go open-im-chat aligned)
 }
 
 admin --> config

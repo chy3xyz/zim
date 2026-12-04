@@ -173,4 +173,8 @@ class MessageType {
 
   /// Group Chat Has Read Receipt
   static const groupHasReadReceiptNotification = 2155;
+
+  /// Single chat read receipt (backend `HasReadReceipt`, 2001
+  /// `notificationMsgs`).
+  static const readReceiptNotification = 2200;
 }

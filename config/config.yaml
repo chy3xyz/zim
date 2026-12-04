@@ -41,17 +41,39 @@ db: 0
 poll_timeout_ms: 5000
 
 [object_storage]
+# Internal endpoint the server uses (host[:port]; TLS scheme comes from use_ssl).
 endpoint: localhost:9000
 access_key: zim
 secret_key: zim-secret
 bucket: zim-files
+# Signature scope; must match the bucket's region (any value for RustFS).
 region: us-east-1
 use_ssl: false
+# true  = https://host/bucket/key   (RustFS / custom S3, default)
+# false = https://bucket.host/key   (AWS S3 virtual-host style)
+force_path_style: true
+# Optional host[:port] that clients can reach. When set, presigned URLs are
+# signed for and point at this host instead of endpoint (NAT/proxy).
+public_endpoint: ""
 
 [push]
 offline_url: ""
 offline_secret: ""
 timeout_ms: 5000
+# Direct vendor delivery (used when offline_url is empty). Device tokens come
+# from POST /third/fcm_update_token; platformID 1/4/9 → APNs, 2/8 → FCM,
+# web/desktop platforms are skipped.
+# FCM HTTP v1: service-account JSON (inline document or file path) + project id.
+fcm_service_account_json: ""
+fcm_project_id: ""
+# APNs provider token (ES256 .p8 key). apns_topic is the app bundle id.
+apns_key_path: ""
+apns_key_id: ""
+apns_team_id: ""
+apns_topic: ""
+apns_use_sandbox: false
+# Timeout for curl/openssl vendor calls.
+vendor_timeout_ms: 5000
 
 [webhook]
 url: ""
@@ -63,6 +85,18 @@ attention_ids: ""
 before_send_url: ""
 before_url: ""
 before_timeout_ms: 3000
+
+[rtc]
+# LiveKit-first SFU media plane. Empty sfu_url = signalling-only deployment
+# (join still works, but no sfuToken/sfuUrl is returned).
+sfu_url: ""
+api_key: ""
+api_secret: ""
+# Access-token lifetime in seconds (default 6h).
+token_ttl_seconds: 21600
+# Shared secret the SFU webhook bridge sends in X-SFU-Secret. Empty disables
+# POST /rtc-meeting/sfu/webhook (503).
+webhook_secret: ""
 
 [log]
 file: ""

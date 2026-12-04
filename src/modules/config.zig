@@ -22,6 +22,7 @@ pub const RedisConfig = model.RedisConfig;
 pub const QueueConfig = model.QueueConfig;
 pub const ObjectStorageConfig = model.ObjectStorageConfig;
 pub const PushConfig = model.PushConfig;
+pub const RtcConfig = model.RtcConfig;
 pub const WebhookConfig = model.WebhookConfig;
 pub const Config = model.Config;
 

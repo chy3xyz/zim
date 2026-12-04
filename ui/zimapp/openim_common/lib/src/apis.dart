@@ -870,6 +870,193 @@ class Apis {
     }
   }
 
+  // ─── zim RTC meeting API (`/rtc-meeting/*`) ───
+  //
+  // These wrappers intentionally do not show the global loading HUD or error
+  // toasts: the call page owns its loading / error states and needs the raw
+  // error code (e.g. 503 when the SFU media plane is not configured).
+  // Failures are normalized to [RtcApiException].
+
+  static Future<dynamic> rtcCreateMeeting({
+    required String meetingName,
+    required String hostUserID,
+    String? roomID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingCreate, {
+        if (roomID != null && roomID.isNotEmpty) 'roomID': roomID,
+        'meetingName': meetingName,
+        'hostUserID': hostUserID,
+      });
+
+  static Future<dynamic> rtcJoinMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingJoin, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcMeetingInfo(String roomID) =>
+      _rtcPost(Urls.rtcMeetingInfo, {'roomID': roomID});
+
+  static Future<dynamic> rtcMeetingList() =>
+      _rtcPost(Urls.rtcMeetingList, const {});
+
+  static Future<dynamic> rtcLeaveMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingLeave, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcCloseMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingClose, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcAcceptMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingAccept, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcRejectMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingReject, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcInviteToMeeting({
+    required String roomID,
+    required List<String> userIDs,
+  }) =>
+      _rtcPost(Urls.rtcMeetingInvite, {
+        'roomID': roomID,
+        'userIDs': userIDs,
+      });
+
+  static Future<dynamic> rtcKickFromMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingKick, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcMuteInMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingMute, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcUnmuteInMeeting({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingUnmute, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcMeetingVideoOn({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingVideoOn, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcMeetingVideoOff({
+    required String roomID,
+    required String userID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingVideoOff, {
+        'roomID': roomID,
+        'userID': userID,
+      });
+
+  static Future<dynamic> rtcTransferMeetingHost({
+    required String roomID,
+    required String oldHostUserID,
+    required String newHostUserID,
+  }) =>
+      _rtcPost(Urls.rtcMeetingTransferHost, {
+        'roomID': roomID,
+        'oldHostUserID': oldHostUserID,
+        'newHostUserID': newHostUserID,
+      });
+
+  static Future<dynamic> rtcSetMeetingLayout({
+    required String roomID,
+    required int layout,
+  }) =>
+      _rtcPost(Urls.rtcMeetingSetLayout, {
+        'roomID': roomID,
+        'layout': layout,
+      });
+
+  static Future<dynamic> rtcStartMeetingRecord(String roomID) =>
+      _rtcPost(Urls.rtcMeetingRecordStart, {'roomID': roomID});
+
+  static Future<dynamic> rtcStopMeetingRecord(String roomID) =>
+      _rtcPost(Urls.rtcMeetingRecordStop, {'roomID': roomID});
+
+  static Future<dynamic> rtcSendMeetingSignal({
+    required String roomID,
+    required String userID,
+    required String signal,
+  }) =>
+      _rtcPost(Urls.rtcMeetingSignal, {
+        'roomID': roomID,
+        'userID': userID,
+        'signal': signal,
+      });
+
+  static Future<dynamic> _rtcPost(
+    String path,
+    Map<String, dynamic> data,
+  ) async {
+    try {
+      return await HttpUtil.post(
+        path,
+        data: data,
+        showErrorToast: false,
+      );
+    } catch (e) {
+      _throwRtcError(e);
+    }
+  }
+
+  static Never _throwRtcError(Object e) {
+    if (e is RtcApiException) throw e;
+    if (e is (int, String?)) {
+      throw RtcApiException(e.$1, (e.$2 ?? '').trim());
+    }
+    if (e is ApiException) {
+      throw RtcApiException(e.code, (e.message ?? '').trim());
+    }
+    final message = e.toString().trim();
+    throw RtcApiException(-1, message.isEmpty ? 'RTC request failed' : message);
+  }
+
   static Future addFavoriteMessage(
       {required String uuid, required String content}) {
     try {
@@ -1004,4 +1191,22 @@ class Apis {
       });
     }
   }
+}
+
+/// Normalized failure from the zim RTC meeting API.
+///
+/// `code` is the server `errCode` (HTTP status for envelope-level failures,
+/// e.g. 503 when the SFU media plane is unavailable). `-1` means a transport
+/// or client-side failure with no server code.
+class RtcApiException implements Exception {
+  final int code;
+  final String message;
+
+  const RtcApiException(this.code, this.message);
+
+  bool get isSfuUnavailable => code == 503;
+
+  @override
+  String toString() =>
+      message.isNotEmpty ? message : 'RTC request failed ($code)';
 }

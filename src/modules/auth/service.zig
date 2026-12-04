@@ -97,9 +97,12 @@ fn tokenCacheGet(token: []const u8) ?model.TokenInfo {
     const entry = g_token_cache.getPtr(token) orelse return null;
     const now = core.unixNowSeconds();
     if (entry.expire_time <= now or now - entry.cached_at > TOKEN_CACHE_TTL_S) {
-        allocator.free(entry.user_id);
+        // Cached entry strings were allocated with the global allocator (see
+        // tokenCachePut / deinitTokenCache) — never release them through the
+        // request allocator, or arenas silently swallow the free.
+        core.getGlobalAllocator().free(entry.user_id);
         const key = g_token_cache.fetchRemove(token).?.key;
-        allocator.free(key);
+        core.getGlobalAllocator().free(key);
         return null;
     }
     return .{

@@ -27,7 +27,7 @@ class ZimLocalDB {
     }
     _db = await openDatabase(
       path,
-      version: 1,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE IF NOT EXISTS conversations (
@@ -68,6 +68,7 @@ class ZimLocalDB {
           CREATE TABLE IF NOT EXISTS messages (
             client_msg_id TEXT PRIMARY KEY,
             server_msg_id TEXT,
+            conversation_id TEXT,
             seq INTEGER DEFAULT 0,
             send_id TEXT,
             recv_id TEXT,
@@ -99,6 +100,8 @@ class ZimLocalDB {
             'CREATE INDEX idx_msg_content_type ON messages(content_type)');
         await db
             .execute('CREATE INDEX idx_msg_server ON messages(server_msg_id)');
+        await db.execute(
+            'CREATE INDEX idx_msg_conversation ON messages(conversation_id)');
 
         await db.execute('''
           CREATE TABLE IF NOT EXISTS friends (
@@ -164,8 +167,66 @@ class ZimLocalDB {
             .execute('CREATE INDEX idx_member_user ON group_members(user_id)');
         await db.execute(
             'CREATE INDEX idx_member_nickname ON group_members(nickname)');
+
+        await _createBlacksTable(db);
+        await _createSyncStateTable(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          // v2: conversation_id on cached messages (history paging / read
+          // receipts) and the incremental sync cursors.
+          try {
+            await db.execute(
+                'ALTER TABLE messages ADD COLUMN conversation_id TEXT');
+          } catch (_) {
+            // Column already exists (fresh install or retried migration).
+          }
+          try {
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_msg_conversation ON messages(conversation_id)');
+          } catch (_) {}
+          await _createSyncStateTable(db);
+        }
+        if (oldVersion < 3) {
+          // v3: local blacklist mirror so the blacklist UI can render from
+          // cache before the network answers.
+          await _createBlacksTable(db);
+        }
       },
     );
+  }
+
+  Future<void> _createBlacksTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS blacks (
+        owner_user_id TEXT,
+        block_user_id TEXT,
+        user_id TEXT,
+        nickname TEXT,
+        face_url TEXT,
+        gender INTEGER DEFAULT 0,
+        create_time INTEGER DEFAULT 0,
+        add_source INTEGER DEFAULT 0,
+        operator_user_id TEXT,
+        ex TEXT,
+        updated_at INTEGER DEFAULT 0,
+        PRIMARY KEY (owner_user_id, block_user_id)
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_black_block ON blacks(block_user_id)');
+  }
+
+  Future<void> _createSyncStateTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_state (
+        scope TEXT PRIMARY KEY,
+        version INTEGER DEFAULT 0,
+        version_id TEXT,
+        sort_version INTEGER DEFAULT 0,
+        updated_at INTEGER DEFAULT 0
+      )
+    ''');
   }
 
   Database get db {
@@ -195,6 +256,15 @@ class ZimLocalDB {
         RegExp(r'_([a-z])'), (m) => m.group(1)!.toUpperCase());
     return s.replaceAll(RegExp(r'Id$'), 'ID');
   }
+
+  /// Renames a raw SQLite row (snake_case) into the camelCase shape expected
+  /// by [Message.fromJson] / [ConversationInfo.fromJson].
+  ///
+  /// Storage keeps snake_case because the same helper serializes API payloads;
+  /// this conversion is only needed on local-cache read paths.
+  static Map<String, dynamic> camelizeRow(Map<String, dynamic> row) => {
+        for (final entry in row.entries) _toCamel(entry.key): entry.value,
+      };
 
   Map<String, dynamic> _serialize(Map<String, dynamic> data) {
     final out = <String, dynamic>{};
@@ -291,6 +361,7 @@ class ZimLocalDB {
   }
 
   Future<List<Map<String, dynamic>>> getMessages({
+    String? conversationID,
     String? sendID,
     String? recvID,
     String? groupID,
@@ -302,6 +373,10 @@ class ZimLocalDB {
     final where = <String>[];
     final whereArgs = <dynamic>[];
 
+    if (conversationID != null) {
+      where.add('conversation_id = ?');
+      whereArgs.add(conversationID);
+    }
     if (sendID != null) {
       where.add('send_id = ?');
       whereArgs.add(sendID);
@@ -349,6 +424,62 @@ class ZimLocalDB {
         where: 'client_msg_id = ?', whereArgs: [clientMsgID]);
   }
 
+  Future<Map<String, dynamic>?> getMessage(String clientMsgID) async {
+    final rows = await db.query('messages',
+        where: 'client_msg_id = ?', whereArgs: [clientMsgID], limit: 1);
+    return rows.isNotEmpty ? rows.first : null;
+  }
+
+  /// Resolves a cached message by its conversation + seq (legacy recall frames
+  /// only carry those two fields).
+  Future<Map<String, dynamic>?> getMessageBySeq(
+      String conversationID, int seq) async {
+    final rows = await db.query(
+      'messages',
+      where: 'conversation_id = ? AND seq = ?',
+      whereArgs: [conversationID, seq],
+      limit: 1,
+    );
+    return rows.isNotEmpty ? rows.first : null;
+  }
+
+  /// Marks cached messages as read by clientMsgID (group read receipts).
+  Future<void> markMessagesReadByIDs(List<String> clientMsgIDs) async {
+    if (clientMsgIDs.isEmpty) return;
+    // SQLite caps variables per statement (999 by default); chunk to stay safe.
+    const chunkSize = 400;
+    for (var start = 0; start < clientMsgIDs.length; start += chunkSize) {
+      final end = start + chunkSize < clientMsgIDs.length
+          ? start + chunkSize
+          : clientMsgIDs.length;
+      final chunk = clientMsgIDs.sublist(start, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      await db.rawUpdate(
+        'UPDATE messages SET is_read = 1 '
+        'WHERE client_msg_id IN ($placeholders) AND is_read = 0',
+        chunk,
+      );
+    }
+  }
+
+  Future<void> updateMessage(
+      String clientMsgID, Map<String, dynamic> fields) async {
+    final values = _serialize(fields);
+    if (values.isEmpty) return;
+    await db.update('messages', values,
+        where: 'client_msg_id = ?', whereArgs: [clientMsgID]);
+  }
+
+  Future<void> markConversationMessagesReadThrough(
+      String conversationID, int seq) async {
+    await db.update(
+      'messages',
+      {'is_read': 1},
+      where: 'conversation_id = ? AND seq <= ? AND is_read = 0',
+      whereArgs: [conversationID, seq],
+    );
+  }
+
   Future<void> deleteMessagesByConversation(
       String sendID, String recvID) async {
     await db.delete(
@@ -369,14 +500,14 @@ class ZimLocalDB {
 
   // ─── Friends ───
   Future<void> insertFriend(Map<String, dynamic> data) async {
-    await db.insert('friends', data,
+    await db.insert('friends', await _forInsert('friends', data),
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertFriends(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('friends', data,
+      batch.insert('friends', await _forInsert('friends', data),
           conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
@@ -402,16 +533,44 @@ class ZimLocalDB {
     await db.delete('friends');
   }
 
+  // ─── Blacklist ───
+  Future<void> insertBlack(Map<String, dynamic> data) async {
+    await db.insert('blacks', await _forInsert('blacks', data),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> insertBlacks(List<Map<String, dynamic>> list) async {
+    final batch = db.batch();
+    for (final data in list) {
+      batch.insert('blacks', await _forInsert('blacks', data),
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future<List<Map<String, dynamic>>> getBlacks() async {
+    return db.query('blacks', orderBy: 'create_time DESC');
+  }
+
+  Future<void> deleteBlack(String blockUserID) async {
+    await db
+        .delete('blacks', where: 'block_user_id = ?', whereArgs: [blockUserID]);
+  }
+
+  Future<void> clearBlacks() async {
+    await db.delete('blacks');
+  }
+
   // ─── Groups ───
   Future<void> insertGroup(Map<String, dynamic> data) async {
-    await db.insert('groups', data,
+    await db.insert('groups', await _forInsert('groups', data),
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertGroups(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('groups', data,
+      batch.insert('groups', await _forInsert('groups', data),
           conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
@@ -433,14 +592,14 @@ class ZimLocalDB {
 
   // ─── Group members ───
   Future<void> insertGroupMember(Map<String, dynamic> data) async {
-    await db.insert('group_members', data,
+    await db.insert('group_members', await _forInsert('group_members', data),
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> insertGroupMembers(List<Map<String, dynamic>> list) async {
     final batch = db.batch();
     for (final data in list) {
-      batch.insert('group_members', data,
+      batch.insert('group_members', await _forInsert('group_members', data),
           conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
@@ -459,5 +618,35 @@ class ZimLocalDB {
   Future<void> deleteGroupMembers(String groupID) async {
     await db
         .delete('group_members', where: 'group_id = ?', whereArgs: [groupID]);
+  }
+
+  Future<void> clearGroups() async {
+    await db.delete('groups');
+  }
+
+  // ─── Incremental sync cursors ───
+  Future<Map<String, dynamic>?> getSyncState(String scope) async {
+    final rows = await db.query('sync_state',
+        where: 'scope = ?', whereArgs: [scope], limit: 1);
+    return rows.isNotEmpty ? rows.first : null;
+  }
+
+  Future<void> setSyncState(
+    String scope, {
+    required int version,
+    String? versionID,
+    int sortVersion = 0,
+  }) async {
+    await db.insert(
+      'sync_state',
+      {
+        'scope': scope,
+        'version': version,
+        'version_id': versionID ?? '',
+        'sort_version': sortVersion,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 }

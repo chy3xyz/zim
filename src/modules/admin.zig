@@ -7,7 +7,7 @@ pub const persistence = @import("admin/persistence.zig");
 
 pub const info = zmodu.api.Module{
     .name = "admin",
-    .description = "Admin surface: registration toggle, user blocks (Go open-im-chat aligned)",
+    .description = "Admin surface: registration toggle, user blocks, app versions, onboarding defaults, notification accounts (Go open-im-chat aligned)",
     .dependencies = &.{ "config", "db_postgres" },
 };
 

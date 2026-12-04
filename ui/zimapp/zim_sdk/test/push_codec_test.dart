@@ -77,4 +77,40 @@ void main() {
     final msg = PushCodec.decodePushMessages(base64Encode(push)).single;
     expect(msg.pictureElem?.sourcePicture?.url, 'https://x/a.jpg');
   });
+
+  group('legacy JSON recall frame', () {
+    test('parses conversationID/seq/isRecall', () {
+      final data =
+          '{"conversationID":"si_user-a_user-b","seq":5,"isRecall":true}';
+      expect(PushCodec.isJsonPayload(data), isTrue);
+      final frame = PushCodec.decodeLegacyRecall(data);
+      expect(frame, isNotNull);
+      expect(frame!.conversationID, 'si_user-a_user-b');
+      expect(frame.seq, 5);
+    });
+
+    test('accepts numeric strings, optional userID and revokeTime', () {
+      final data = '{"conversationID":"sg_g1","seq":"42",'
+          '"isRecall":true,"userID":"user-b","revokeTime":1700000000123}';
+      final frame = PushCodec.decodeLegacyRecall(data);
+      expect(frame?.seq, 42);
+      expect(frame?.userID, 'user-b');
+      expect(frame?.revokeTime, 1700000000123);
+    });
+
+    test('rejects non-recall JSON and protobuf payloads', () {
+      expect(
+        PushCodec.decodeLegacyRecall(
+            '{"conversationID":"si_a_b","seq":5,"isRecall":false}'),
+        isNull,
+      );
+      expect(
+        PushCodec.decodeLegacyRecall('{"conversationID":"si_a_b"}'),
+        isNull,
+      );
+      expect(PushCodec.decodeLegacyRecall(base64Encode([1, 2, 3])), isNull);
+      expect(PushCodec.decodeLegacyRecall('not-json'), isNull);
+      expect(PushCodec.decodeLegacyRecall('[]'), isNull);
+    });
+  });
 }

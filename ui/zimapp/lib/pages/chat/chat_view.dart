@@ -6,6 +6,7 @@ import 'package:openim/pages/chat/widget/pinned_message_widget.dart';
 import 'package:openim_common/openim_common.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 
+import '../../routes/app_navigator.dart';
 import '../../widgets/file_download_progress.dart';
 import 'chat_logic.dart';
 
@@ -18,6 +19,66 @@ class ChatPage extends StatelessWidget {
 
     logic = Get.find<ChatLogic>(
       tag: isPreviewChat ? GetTags.chatPreview : GetTags.chat,
+    );
+  }
+
+  /// Voice/video call entry. 1:1 chats offer voice or video; group chats
+  /// start a meeting and invite the current member list.
+  void _onCallPressed(ChatLogic chatLogic) {
+    if (chatLogic.isSingleChat) {
+      Get.bottomSheet<void>(
+        SafeArea(
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.call_rounded),
+                  title: const Text('语音通话'),
+                  onTap: () {
+                    Get.back();
+                    AppNavigator.startRtcCall(
+                      meetingName: chatLogic.nickname.value,
+                      video: false,
+                      peerUserID: chatLogic.userID,
+                      conversationID: chatLogic.conversationInfo.conversationID,
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.videocam_rounded),
+                  title: const Text('视频通话'),
+                  onTap: () {
+                    Get.back();
+                    AppNavigator.startRtcCall(
+                      meetingName: chatLogic.nickname.value,
+                      video: true,
+                      peerUserID: chatLogic.userID,
+                      conversationID: chatLogic.conversationInfo.conversationID,
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final groupID = chatLogic.groupID;
+    if (groupID == null || groupID.isEmpty) return;
+    AppNavigator.startGroupRtcMeeting(
+      groupID: groupID,
+      title: chatLogic.nickname.value.isEmpty
+          ? '群会议'
+          : '${chatLogic.nickname.value} 会议',
+      video: true,
     );
   }
 
@@ -247,6 +308,12 @@ class ChatPage extends StatelessWidget {
           start: start,
           duration: duration,
           id: id,
+          onEnter: (id is String && id.isNotEmpty)
+              ? () => AppNavigator.startJoinRtcMeeting(
+                    roomID: id,
+                    title: subject is String ? subject : null,
+                  )
+              : null,
         );
         return CustomTypeInfo(view, false, true);
       } else if (viewType == CustomMessageType.removedFromGroup) {
@@ -324,7 +391,8 @@ class ChatPage extends StatelessWidget {
                       showOnlineStatus: logic.showOnlineStatus(),
                       isOnline: logic.onlineStatus.value,
                       isMultiModel: logic.multiSelMode.value,
-                      showCallBtn: false,
+                      showCallBtn: !logic.isPreviewChat,
+                      onClickCallBtn: () => _onCallPressed(logic),
                       isMuted: logic.isMuted,
                       unreadMsgCount: logic.totalUnreadMsgCount.value,
                       onCloseMultiModel: logic.exit,

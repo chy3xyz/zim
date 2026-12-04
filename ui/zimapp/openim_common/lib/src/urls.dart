@@ -75,6 +75,30 @@ class Urls {
   static String get kickParticipants => '$_meeting/remove_participants';
   static String get setMeetingHost => '$_meeting/set_meeting_host_info';
 
+  /// zim RTC endpoints (zim server, `/rtc-meeting/*`).
+  ///
+  /// The Go chat-server meeting API above is kept for compatibility; these
+  /// paths are the ones implemented by the zim backend (Phase 84/85).
+  static String get rtcMeetingCreate => '$_meeting/create';
+  static String get rtcMeetingJoin => '$_meeting/join';
+  static String get rtcMeetingInfo => '$_meeting/info';
+  static String get rtcMeetingList => '$_meeting/list';
+  static String get rtcMeetingLeave => '$_meeting/leave';
+  static String get rtcMeetingClose => '$_meeting/close';
+  static String get rtcMeetingAccept => '$_meeting/accept';
+  static String get rtcMeetingReject => '$_meeting/reject';
+  static String get rtcMeetingInvite => '$_meeting/invite';
+  static String get rtcMeetingKick => '$_meeting/kick';
+  static String get rtcMeetingMute => '$_meeting/mute';
+  static String get rtcMeetingUnmute => '$_meeting/unmute';
+  static String get rtcMeetingVideoOn => '$_meeting/video_on';
+  static String get rtcMeetingVideoOff => '$_meeting/video_off';
+  static String get rtcMeetingTransferHost => '$_meeting/transfer_host';
+  static String get rtcMeetingSetLayout => '$_meeting/set_layout';
+  static String get rtcMeetingRecordStart => '$_meeting/record/start';
+  static String get rtcMeetingRecordStop => '$_meeting/record/stop';
+  static String get rtcMeetingSignal => '$_meeting/signal';
+
   /// ----------------- Message -----------------
 
   static String get _favoriteMessage => '$_authApi/collect';

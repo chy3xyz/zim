@@ -183,6 +183,11 @@ class IMManager {
   /// Get the current logged-in user information
   Future<UserInfo> getLoginUserInfo() async => userInfo;
 
+  /// Upload a local file to the object storage behind the zim server.
+  ///
+  /// Returns a JSON string `{"url": "...", "objectKey": "...", ...}` (the
+  /// OpenIM Flutter contract); callers read it with `jsonDecode(result)['url']`.
+  ///
   /// [id] Same as [OnUploadFileListener] ID, to distinguish which file callback it is
   Future uploadFile({
     required String id,
@@ -271,8 +276,12 @@ class IMManager {
     _uploadLogsListener = listener;
   }
 
-  void setUploadFileListener(OnUploadFileListener listener) {
+  Future setUploadFileListener(OnUploadFileListener listener) {
     _uploadFileListener = listener;
+    return _channel.invokeMethod(
+      'setUploadFileListener',
+      _buildParam({'listener': listener}),
+    );
   }
 
   ///

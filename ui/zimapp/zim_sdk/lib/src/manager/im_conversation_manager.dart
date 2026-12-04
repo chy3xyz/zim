@@ -390,6 +390,43 @@ class ConversationManager {
     });
   }
 
+  /// Full conversation ID list (OpenIM `getFullConversationIDs`).
+  Future<List<String>> getFullConversationIDs({String? operationID}) async {
+    final value = await _channel.invokeMethod(
+      'getFullConversationIDs',
+      _buildParam({'operationID': Utils.checkOperationID(operationID)}),
+    );
+    if (value is List) {
+      return value.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+    }
+    if (value is Map) {
+      final raw = value['conversationIDs'];
+      if (raw is List) {
+        return raw.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+      }
+    }
+    return const [];
+  }
+
+  /// Incremental conversation sync (changes since the persisted cursor).
+  Future<IncrementalSyncResult<ConversationInfo>> getIncrementalConversations(
+      {String? operationID}) async {
+    final value = await _channel.invokeMethod(
+      'getIncrementalConversations',
+      _buildParam({'operationID': Utils.checkOperationID(operationID)}),
+    );
+    final data = value is Map<String, dynamic>
+        ? value
+        : value is Map
+            ? Map<String, dynamic>.from(value)
+            : <String, dynamic>{};
+    return IncrementalSyncResult.fromJson(
+      data,
+      (json) => ConversationInfo.fromJson(json),
+      listKeys: const ['conversations'],
+    );
+  }
+
   Future setConversation(
     String conversationID,
     ConversationReq req, {

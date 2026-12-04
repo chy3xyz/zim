@@ -602,19 +602,20 @@ class MessageManager {
     GetHistoryViewType viewType = GetHistoryViewType.history,
     int? count,
     String? operationID,
-  }) =>
-      _channel
-          .invokeMethod(
-              'getAdvancedHistoryMessageList',
-              _buildParam({
-                'conversationID': conversationID ?? '',
-                'startClientMsgID': startMsg?.clientMsgID ?? '',
-                'count': count ?? 40,
-                'viewType': viewType.rawValue,
-                'operationID': Utils.checkOperationID(operationID),
-              }))
-          .then((value) =>
-              Utils.toObj(value, (map) => AdvancedMessage.fromJson(map)));
+  }) async {
+    final value = await _channel.invokeMethod(
+        'getAdvancedHistoryMessageList',
+        _buildParam({
+          'conversationID': conversationID ?? '',
+          'startClientMsgID': startMsg?.clientMsgID ?? '',
+          'startSeq': startMsg?.seq,
+          'count': count ?? 40,
+          'viewType': viewType.rawValue,
+          'operationID': Utils.checkOperationID(operationID),
+        }));
+    return Utils.toObj<AdvancedMessage>(
+        value, (map) => AdvancedMessage.fromJson(map));
+  }
 
   /// Get chat history (newly received chat history after startMsg). Used for locating a specific message in global search and then fetching messages received after that message.
   /// [conversationID] Conversation ID, can be used for querying notifications
@@ -626,19 +627,20 @@ class MessageManager {
     GetHistoryViewType viewType = GetHistoryViewType.history,
     int? count,
     String? operationID,
-  }) =>
-      _channel
-          .invokeMethod(
-              'getAdvancedHistoryMessageListReverse',
-              _buildParam({
-                'conversationID': conversationID ?? '',
-                'startClientMsgID': startMsg?.clientMsgID ?? '',
-                'count': count ?? 40,
-                'viewType': viewType.rawValue,
-                'operationID': Utils.checkOperationID(operationID),
-              }))
-          .then((value) =>
-              Utils.toObj(value, (map) => AdvancedMessage.fromJson(map)));
+  }) async {
+    final value = await _channel.invokeMethod(
+        'getAdvancedHistoryMessageListReverse',
+        _buildParam({
+          'conversationID': conversationID ?? '',
+          'startClientMsgID': startMsg?.clientMsgID ?? '',
+          'startSeq': startMsg?.seq,
+          'count': count ?? 40,
+          'viewType': viewType.rawValue,
+          'operationID': Utils.checkOperationID(operationID),
+        }));
+    return Utils.toObj<AdvancedMessage>(
+        value, (map) => AdvancedMessage.fromJson(map));
+  }
 
   Future<List<Message>> fetchSurroundingMessages(
     FetchSurroundingMessagesReq req, {
@@ -944,6 +946,38 @@ class MessageManager {
           'clientMsgIDs': clientMsgIDs,
           'operationID': Utils.checkOperationID(operationID),
         }));
+  }
+
+  /// Group message receipt detail: readers page plus the real
+  /// `hasReadCount` / `unreadCount` counters.
+  ///
+  /// Backed by `POST /msg/get_group_message_read_members`
+  /// (`{groupID, clientMsgID, page, size}` →
+  /// `{total, hasReadCount, unreadCount, readMembers}`).
+  Future<GroupMessageReadMembers> getGroupMessageReadMembers(
+    String groupID,
+    String clientMsgID, {
+    int page = 1,
+    int size = 50,
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+        'getGroupMessageReadMembers',
+        _buildParam({
+          'groupID': groupID,
+          'clientMsgID': clientMsgID,
+          'page': page,
+          'size': size,
+          'operationID': Utils.checkOperationID(operationID),
+        }));
+    if (value is GroupMessageReadMembers) return value;
+    if (value is Map) {
+      return GroupMessageReadMembers.fromJson(Map<String, dynamic>.from(value));
+    }
+    return GroupMessageReadMembers(
+      groupID: groupID,
+      clientMsgID: clientMsgID,
+    );
   }
 
   Future setMessageLocalEx({

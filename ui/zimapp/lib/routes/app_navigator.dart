@@ -11,6 +11,7 @@ import '../pages/contacts/add_by_search/add_by_search_logic.dart';
 import '../pages/contacts/group_profile_panel/group_profile_panel_logic.dart';
 import '../pages/contacts/select_contacts/select_contacts_logic.dart';
 import '../pages/mine/edit_my_info/edit_my_info_logic.dart';
+import '../pages/rtc/rtc_call_args.dart';
 import 'app_pages.dart';
 
 class AppNavigator {
@@ -47,6 +48,102 @@ class AppNavigator {
   static startOANtfList({required ConversationInfo info}) {
     return Get.toNamed(AppRoutes.oaNotificationList, arguments: info);
   }
+
+  // ─── RTC call / meeting entries ───
+
+  static ({String? userID, String? nickname}) _rtcSelfIdentity() {
+    String? userID;
+    String? nickname;
+    try {
+      userID = OpenIM.iMManager.userID;
+      nickname = OpenIM.iMManager.userInfo.nickname;
+    } catch (_) {}
+    return (userID: userID, nickname: nickname);
+  }
+
+  /// Starts a voice/video call (1:1) or an ad-hoc video meeting.
+  static void startRtcCall({
+    required String meetingName,
+    bool video = true,
+    String? peerUserID,
+    String? groupID,
+    String? conversationID,
+    List<String> inviteeIDs = const [],
+  }) {
+    final identity = _rtcSelfIdentity();
+    final invitees = <String>{
+      ...inviteeIDs,
+      if (peerUserID != null && peerUserID.isNotEmpty) peerUserID,
+    }.where((e) => e.isNotEmpty).toList(growable: false);
+    Get.toNamed(
+      AppRoutes.rtcCall,
+      arguments: RtcCallArgs(
+        meetingName: meetingName,
+        video: video,
+        groupID: groupID,
+        conversationID: conversationID,
+        inviteeIDs: invitees,
+        userID: identity.userID,
+        userName: identity.nickname,
+      ),
+    );
+  }
+
+  /// Group meeting entry: resolves group members and invites them when the
+  /// caller does not supply a list.
+  static Future<void> startGroupRtcMeeting({
+    required String groupID,
+    required String title,
+    List<String>? inviteeIDs,
+    bool video = true,
+  }) async {
+    var invitees = inviteeIDs;
+    if (invitees == null) {
+      try {
+        final members = await OpenIM.iMManager.groupManager
+            .getGroupMemberList(groupID: groupID);
+        final self = _rtcSelfIdentity().userID;
+        invitees = members
+            .map((e) => e.userID)
+            .whereType<String>()
+            .where((id) => id.isNotEmpty && id != self)
+            .toList();
+      } catch (_) {
+        invitees = const [];
+      }
+    }
+    startRtcCall(
+      meetingName: title,
+      video: video,
+      groupID: groupID,
+      inviteeIDs: invitees,
+    );
+  }
+
+  /// Joins an existing meeting (from a meeting card / room id).
+  static void startJoinRtcMeeting({
+    required String roomID,
+    String? title,
+    bool video = true,
+  }) {
+    final identity = _rtcSelfIdentity();
+    Get.toNamed(
+      AppRoutes.rtcCall,
+      arguments: RtcCallArgs(
+        roomID: roomID,
+        meetingName: title?.isNotEmpty == true ? title! : '会议',
+        video: video,
+        userID: identity.userID,
+        userName: identity.nickname,
+      ),
+    );
+  }
+
+  /// "Instant meeting" entry used by the conversation list header menu.
+  static void startInstantRtcMeeting() => startRtcCall(
+        meetingName: '即时会议',
+        video: true,
+      );
 
   /// 聊天页
   static Future<T?>? startChat<T>({

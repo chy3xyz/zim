@@ -185,7 +185,16 @@ pub const Decoder = struct {
         const key = try self.decodeVarint();
         const field_number = @as(u32, @intCast(key >> 3));
         const wire = @as(u3, @intCast(key & 0x07));
-        const wire_type: WireType = @fromBackingInt(@intCast(wire));
+        // Wire types 3/4 (group start/end) and 6/7 are invalid in proto3.
+        // Return an error instead of panicking: this decoder also parses
+        // attacker-controlled WebSocket frames.
+        const wire_type: WireType = switch (wire) {
+            0 => .varint,
+            1 => .fixed64,
+            2 => .length_delimited,
+            5 => .fixed32,
+            else => return error.InvalidWireType,
+        };
         return .{ .field_number = field_number, .wire_type = wire_type };
     }
 

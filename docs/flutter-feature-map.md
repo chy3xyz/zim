@@ -182,7 +182,7 @@
 | 语音录制、播放、波纹 | ✅ |
 | 文件选择、下载、断点续传、其他应用打开 | ✅ |
 | 图片/视频预览、保存到相册 | ✅ |
-| 媒体消息上传/发送 | ◐ | UI 选择/压缩/预览完整；SDK 的 full-path handler、对象存储上传、`sendMessageNotOss` 仍缺失 |
+| 媒体消息上传/发送 | ✅ 客户端直传对象存储（`/object/auth_sign` → HTTP PUT → `/object/access_url`）；图片/视频/文件/语音 full-path 入口与 `sendMessageNotOss` 已接通，真实 RustFS 联调待做 |
 | 地图选点 / 位置预览 / 唤起地图 App | ✅ |
 | 二维码扫描/生成 | ✅ |
 | 剪贴板、分享、权限申请 | ✅ |
@@ -227,7 +227,7 @@ Page/Controller (GetX)
 | 项 | 结果 |
 |---|---|
 | 静态检查 | 主 App 0 error（53 warning/info）；`openim_common` 0 error；`zim_sdk` 0 error；根目录 0 error |
-| 测试 | `openim_common` 4、`zim_sdk` 11（协议 + content + push codec + HTTP client）全过 |
+| 测试 | `openim_common` 4、`zim_sdk` 35（协议 + content + push codec + HTTP client + 媒体上传 24）全过；`backend_integration_test` 需真实后端（本机未启动时跳过） |
 | 真实后端 E2E | 注册→登录→加好友→发消息（含内容校验）→编辑消息（is_edit/新内容）→**WS 2001 实时接收**→会话同步 全过 |
 | Android release | arm64 58.9 MB / v7a 55.8 MB / x86_64 62.1 MB；x86_64 包已在模拟器冷启动验证 |
 | Web release | 41 MB（CanvasKit 26 MB + JS 9.2 MB + assets 5 MB） |
@@ -240,8 +240,8 @@ Page/Controller (GetX)
 | 能力 | 现状 | 证据与影响 |
 |---|---|---|
 | WS 实时推送 | ◐ | **最小闭环已实现**（2001 新消息 + 2002 踢线 + 2003 token 失效 + 2001 protobuf 解码 + 会话列表刷新）；撤回/已读回执/好友/群实时事件仍未接线。 |
-| 媒体消息发送 | ◐ | `createImageMessageFromFullPath` / `createVideoMessageFromFullPath` / `createFileMessageFromFullPath` 在方法通道中没有 case；`sendMessageNotOss` 未实现；没有上传到 RustFS/S3 的 SDK 路径，图片/视频/文件内容里只有本地路径。 |
-| `uploadFile` | ✗ | `IMManager.uploadFile` 在方法通道中返回 null，头像、标签语音等依赖上传的功能会静默失败。 |
+| 媒体消息发送 | ✅ | `createImageMessageFromFullPath` / `createVideoMessageFromFullPath` / `createFileMessageFromFullPath` / `createSoundMessageFromFullPath` 读本地文件 → 上传 → 元素内含远端 URL；`sendMessage` / `sendMessageNotOss` 发送前自动 hydrate（本地路径 → URL，幂等）。未接真实 RustFS（本机 9000 未运行），协议由 fake transport + 回环 HTTP 服务器单测覆盖。 |
+| `uploadFile` | ✅ | 走 `ZimObjectUploader`（auth_sign → PUT → access_url），返回 OpenIM 兼容的 `{"url": ...}` JSON 字符串；头像、标签语音、收藏表情等入口恢复可用。 |
 | 历史消息 / 增量同步 | ◐ | `getHistoryMessageList` 走 `/msg/search_msg`；`getIncremental*` 多处 stub；新用户首次登录会话列表/聊天历史存在时序缺口（本轮实测）。 |
 | 消息内容契约 | ✅ | 本轮 `MessageContent` 修复：文本/媒体 content JSON 编解码、发送空内容、REST 回读、本地缓存。 |
 | 消息编辑 | ✅ | 本轮补齐 `modifyMessage` + 长按 `Edit`。 |
@@ -258,7 +258,7 @@ Page/Controller (GetX)
 ### P0（核心 IM 能力）
 
 1. ~~WS 实时管线（最小闭环）~~：2001 新消息 + 2002 踢线 + 2003 token 失效已完成并 E2E 验证；下一步补撤回/已读回执/好友/群事件。
-2. **媒体上传与发送**：补 `create*FromFullPath`、`sendMessageNotOss`、`uploadFile`；接 RustFS/S3 上传，把 URL 写入 picture/video/file content。
+2. ~~**媒体上传与发送**~~：`uploadFile`、`create*FromFullPath`、`sendMessageNotOss` 已完成（客户端直传对象存储）；待真实 RustFS 环境联调，分片上传仍为后续项。
 3. **历史消息与增量同步**：修复新用户登录后会话/历史加载时序；补 `getIncremental*` 与离线补偿。
 4. **RTC 会议/通话 UI**：房间页、成员、麦克风/摄像头、布局、邀请/加入、信令状态机。
 

@@ -6,22 +6,52 @@ const event_bus_mod = @import("../event_bus.zig");
 const user_mod = @import("../user.zig");
 const conversation_mod = @import("../conversation.zig");
 const ws_module = @import("../websocket.zig");
+const third_mod = @import("../third.zig");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
+const vendor = @import("vendor.zig");
+
+/// Shape of an item in the `push_notification` / `offline_push` PGMQ queues.
+const QueuedPush = struct {
+    user_id: []const u8,
+    title: []const u8 = "New Message",
+    body: []const u8 = "",
+    payload: []const u8 = "",
+    badge: i32 = 1,
+    sound: []const u8 = "default",
+    provider: []const u8 = "fcm",
+};
+
+/// Startup validation gate: an incomplete vendor config must not make the
+/// worker hammer APIs with unusable credentials. Set once by `root.init`;
+/// vendor credential changes require a restart (like ports/pool sizes).
+var g_vendor_config_valid = true;
+
+pub fn setVendorConfigValid(valid: bool) void {
+    g_vendor_config_valid = valid;
+}
+
+/// Vendor delivery is active when configured AND startup validation passed.
+pub fn vendorReady() bool {
+    return g_vendor_config_valid and vendor.isVendorEnabled(config_mod.getConfig().push);
+}
 
 pub const PushService = struct {
     allocator: std.mem.Allocator,
     pers: persistence.PushPersistence,
+    vendor_dispatch: vendor.Dispatcher,
 
     pub fn init(allocator: std.mem.Allocator) PushService {
         return .{
             .allocator = allocator,
             .pers = persistence.PushPersistence.init(allocator),
+            .vendor_dispatch = vendor.Dispatcher.init(allocator),
         };
     }
 
     pub fn deinit(self: *PushService) void {
         self.pers.deinit();
+        self.vendor_dispatch.deinit();
     }
 
     pub fn sendPush(self: *PushService, msg: model.PushMessage) !void {
@@ -95,14 +125,127 @@ pub const PushService = struct {
     }
 
     pub fn processQueue(self: *PushService) !void {
-        if (config_mod.getConfig().push.offline_url.len == 0) return;
-        // Bounded batch per tick so one noisy queue cannot starve the other.
+        const cfg = config_mod.getConfig().push;
+        if (cfg.offline_url.len > 0) {
+            // Bounded batch per tick so one noisy queue cannot starve the other.
+            for (0..25) |_| {
+                if (!try self.deliverOne("push_notification")) break;
+            }
+            for (0..25) |_| {
+                if (!try self.deliverOne("offline_push")) break;
+            }
+            return;
+        }
+        if (!g_vendor_config_valid or !vendor.isVendorEnabled(cfg)) return;
         for (0..25) |_| {
-            if (!try self.deliverOne("push_notification")) break;
+            if (!try self.deliverVendorOne("push_notification")) break;
         }
         for (0..25) |_| {
-            if (!try self.deliverOne("offline_push")) break;
+            if (!try self.deliverVendorOne("offline_push")) break;
         }
+    }
+
+    /// Deliver one queued notification straight to FCM/APNs for every device
+    /// token of the target user. Returns false when the queue is empty or the
+    /// item must be retried (transient vendor/network failure).
+    fn deliverVendorOne(self: *PushService, queue_name: []const u8) !bool {
+        const cfg = config_mod.getConfig().push;
+        if (!g_vendor_config_valid or !vendor.isVendorEnabled(cfg)) return false;
+
+        const queue_msg = (try self.pers.readFromQueue(queue_name, 30)) orelse return false;
+        defer self.allocator.free(queue_msg.body);
+
+        const parsed = std.json.parseFromSlice(QueuedPush, self.allocator, queue_msg.body, .{ .ignore_unknown_fields = true }) catch {
+            // Poison message: ACK it so it cannot wedge the queue forever.
+            _ = self.pers.deleteFromQueue(queue_name, queue_msg.msg_id) catch |err| {
+                core.logJson(.{ .event = "push_queue_delete_failed", .queue = queue_name, .err = @errorName(err), .level = "warn" });
+            };
+            core.metricPushFailed();
+            core.logJson(.{ .event = "push_queue_payload_invalid", .queue = queue_name, .level = "warn" });
+            return true;
+        };
+        defer parsed.deinit();
+        const q = parsed.value;
+
+        const tokens = third_mod.getDeviceTokens(self.allocator, q.user_id) catch |err| {
+            // DB unavailable during startup/shutdown: retry on the next tick.
+            core.logJson(.{ .event = "push_device_tokens_failed", .err = @errorName(err), .level = "warn" });
+            return false;
+        };
+        defer {
+            for (tokens) |t| self.allocator.free(t.token);
+            self.allocator.free(tokens);
+        }
+
+        if (tokens.len == 0) {
+            // No registered device can receive this push. Drop the item so a
+            // user that never registers a token cannot grow the queue forever.
+            _ = self.pers.deleteFromQueue(queue_name, queue_msg.msg_id) catch |err| {
+                core.logJson(.{ .event = "push_queue_delete_failed", .queue = queue_name, .err = @errorName(err), .level = "warn" });
+            };
+            core.logJson(.{ .event = "push_vendor_no_device_tokens", .queue = queue_name });
+            return true;
+        }
+
+        var notification = vendor.Notification{
+            .title = q.title,
+            .body = q.body,
+            .badge = q.badge,
+            .sound = q.sound,
+            .payload_json = q.payload,
+        };
+        // Enrich the vendor payload with OpenIM identifiers from the raw
+        // message event. The parse arena must outlive delivery (fields borrow).
+        var payload_parsed: ?std.json.Parsed(std.json.Value) = null;
+        defer if (payload_parsed) |p| p.deinit();
+        if (q.payload.len > 0) {
+            if (std.json.parseFromSlice(std.json.Value, self.allocator, q.payload, .{})) |p| {
+                payload_parsed = p;
+                if (p.value == .object) {
+                    const obj = p.value.object;
+                    if (obj.get("conversation_id")) |v| {
+                        if (v == .string) notification.conversation_id = v.string;
+                    }
+                    if (obj.get("server_msg_id")) |v| {
+                        if (v == .string) notification.server_msg_id = v.string;
+                    }
+                    if (obj.get("sender_id")) |v| {
+                        if (v == .string) notification.sender_id = v.string;
+                    }
+                }
+            } else |_| {}
+        }
+
+        var report = vendor.DeliveryReport.init(self.allocator);
+        defer report.deinit();
+        self.vendor_dispatch.deliver(core.getIo(), cfg, tokens, notification, &report);
+
+        // Drop tokens the vendors declared dead (FCM UNREGISTERED, APNs
+        // BadDeviceToken/Unregistered).
+        for (report.unregistered.items) |dead| {
+            third_mod.deleteDeviceToken(q.user_id, dead) catch |err| {
+                core.logJson(.{ .event = "push_token_delete_failed", .err = @errorName(err), .level = "warn" });
+            };
+        }
+
+        const ack = report.shouldAck();
+        if (ack) {
+            // A failed ACK after delivery must not turn into a duplicate push:
+            // log it and let the visibility timeout expire (at-most-once here).
+            _ = self.pers.deleteFromQueue(queue_name, queue_msg.msg_id) catch |err| {
+                core.logJson(.{ .event = "push_queue_delete_failed", .queue = queue_name, .err = @errorName(err), .level = "warn" });
+            };
+        }
+        core.logJson(.{
+            .event = "push_vendor_batch",
+            .queue = queue_name,
+            .sent = report.sent,
+            .failed = report.failed,
+            .skipped = report.skipped,
+            .transient = report.transient,
+            .unregistered = report.unregistered.items.len,
+        });
+        return ack;
     }
 };
 
@@ -123,6 +266,14 @@ fn isDoNotDisturb(user_id: []const u8, conversation_id: []const u8) bool {
 /// Check if user is in background (all WS clients report background)
 fn isBackground(user_id: []const u8) bool {
     return ws_module.isUserBackground(user_id);
+}
+
+/// Append a duplicated user id, freeing it if the list append itself fails
+/// (audit b25: allocation must not be an argument to a fallible append).
+fn appendOwned(list: *std.ArrayList([]const u8), allocator: std.mem.Allocator, value: []const u8) !void {
+    const copy = try allocator.dupe(u8, value);
+    errdefer allocator.free(copy);
+    try list.append(allocator, copy);
 }
 
 /// Determine offline push recipients for a message event
@@ -153,13 +304,13 @@ pub fn getOfflineRecipients(event_payload: []const u8, allocator: std.mem.Alloca
             !isUserOnline(receiver_id) and
             !isDoNotDisturb(receiver_id, conversation_id))
         {
-            try recipients.append(allocator, try allocator.dupe(u8, receiver_id));
+            try appendOwned(&recipients, allocator, receiver_id);
         } else if (!std.mem.eql(u8, receiver_id, "") and
             !std.mem.eql(u8, receiver_id, sender_id) and
             isBackground(receiver_id) and
             !isDoNotDisturb(receiver_id, conversation_id))
         {
-            try recipients.append(allocator, try allocator.dupe(u8, receiver_id));
+            try appendOwned(&recipients, allocator, receiver_id);
         }
     } else if (session_type == 2) {
         const group_members = @import("../group.zig").getGroupMembers(group_id) catch return allocator.alloc([]const u8, 0);
@@ -171,7 +322,7 @@ pub fn getOfflineRecipients(event_payload: []const u8, allocator: std.mem.Alloca
             if (std.mem.eql(u8, member.user_id, sender_id)) continue;
             if (isUserOnline(member.user_id) and !isBackground(member.user_id)) continue;
             if (isDoNotDisturb(member.user_id, conversation_id)) continue;
-            try recipients.append(allocator, try allocator.dupe(u8, member.user_id));
+            try appendOwned(&recipients, allocator, member.user_id);
         }
     }
 

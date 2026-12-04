@@ -138,6 +138,45 @@ class FriendshipManager {
               }))
           .then((value) => Utils.toListMap(value));
 
+  /// Full friend user ID list (OpenIM `getFullFriendUserIDs`).
+  Future<List<String>> getFullFriendUserIDs({String? operationID}) async {
+    final value = await _channel.invokeMethod(
+      'getFullFriendUserIDs',
+      _buildParam({'operationID': Utils.checkOperationID(operationID)}),
+    );
+    return _stringList(value);
+  }
+
+  /// Incremental friend sync (friend list changes since the persisted cursor).
+  Future<IncrementalSyncResult<FriendInfo>> getIncrementalFriends({
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getIncrementalFriends',
+      _buildParam({'operationID': Utils.checkOperationID(operationID)}),
+    );
+    return IncrementalSyncResult.fromJson(
+      _asMap(value),
+      (json) => FriendInfo.fromJson(json),
+      listKeys: const ['friendsInfo'],
+    );
+  }
+
+  /// Incremental blacklist sync.
+  Future<IncrementalSyncResult<BlacklistInfo>> getIncrementalBlacks({
+    String? operationID,
+  }) async {
+    final value = await _channel.invokeMethod(
+      'getIncrementalBlacks',
+      _buildParam({'operationID': Utils.checkOperationID(operationID)}),
+    );
+    return IncrementalSyncResult.fromJson(
+      _asMap(value),
+      (json) => BlacklistInfo.fromJson(json),
+      listKeys: const ['blacksInfo'],
+    );
+  }
+
   /// Set Friend's Remark
   /// [userID] Friend's userID
   /// [remark] Friend's remark
@@ -168,13 +207,19 @@ class FriendshipManager {
           }));
 
   /// Get Blacklist
-  Future<List<BlacklistInfo>> getBlacklist({String? operationID}) => _channel
-      .invokeMethod(
-          'getBlacklist',
-          _buildParam({
-            "operationID": Utils.checkOperationID(operationID),
-          }))
-      .then((value) => Utils.toList(value, (v) => BlacklistInfo.fromJson(v)));
+  ///
+  /// Reads the local `blacks` mirror first (kept up to date by the login sync
+  /// and the 1207/1208 pushes) and only falls back to the server when the
+  /// cache is empty.
+  Future<List<BlacklistInfo>> getBlacklist({String? operationID}) async {
+    final value = await _channel.invokeMethod(
+      'getBlacklist',
+      _buildParam({
+        "operationID": Utils.checkOperationID(operationID),
+      }),
+    );
+    return Utils.toList(value, (v) => BlacklistInfo.fromJson(v));
+  }
 
   /// Remove from Blacklist
   /// [userID] User ID
@@ -335,5 +380,24 @@ class FriendshipManager {
     param = Utils.cleanMap(param);
 
     return param;
+  }
+
+  static Map<String, dynamic> _asMap(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return <String, dynamic>{};
+  }
+
+  static List<String> _stringList(dynamic value) {
+    if (value is List) {
+      return value.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+    }
+    if (value is Map) {
+      final raw = value['userIDs'] ?? value['friendUserIDs'];
+      if (raw is List) {
+        return raw.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+      }
+    }
+    return const [];
   }
 }

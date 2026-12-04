@@ -635,7 +635,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
   dynamic addGroup() =>
       AppNavigator.startAddContactsBySearch(searchType: SearchType.group);
 
-  void videoMeeting() {}
+  void videoMeeting() => AppNavigator.startInstantRtcMeeting();
 
   void globalSearch() => AppNavigator.startGlobalSearch();
 

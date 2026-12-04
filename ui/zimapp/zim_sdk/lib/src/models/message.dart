@@ -15,6 +15,9 @@ class Message {
   /// Server-generated ID.
   String? serverMsgID;
 
+  /// Conversation the message belongs to (REST rows and 2001 pushes).
+  String? conversationID;
+
   /// Creation time.
   int? createTime;
 
@@ -138,6 +141,7 @@ class Message {
   Message({
     this.clientMsgID,
     this.serverMsgID,
+    this.conversationID,
     this.createTime,
     this.sendTime,
     this.sessionType,
@@ -185,6 +189,7 @@ class Message {
     clientMsgID =
         json['clientMsgID'] ?? json['serverMsgID'] ?? json['seq'].toString();
     serverMsgID = json['serverMsgID'];
+    conversationID = json['conversationID'];
     createTime = json['createTime'];
     sendTime = json['sendTime'];
     sendID = json['sendID'];
@@ -197,7 +202,7 @@ class Message {
     groupID = json['groupID'];
     localEx = json['localEx'];
     seq = json['seq'];
-    isRead = json['isRead'];
+    isRead = _asBool(json['isRead']);
     status = json['status'];
     final rawOfflinePush = json['offlinePush'];
     if (rawOfflinePush is Map) {
@@ -254,8 +259,8 @@ class Message {
         ? AttachedInfoElem.fromJson(json['attachedInfoElem'])
         : null;
     hasReadTime = json['hasReadTime'] ?? attachedInfoElem?.hasReadTime;
-    isExternalExtensions = json['isExternalExtensions'];
-    isReact = json['isReact'];
+    isExternalExtensions = _asBool(json['isExternalExtensions']);
+    isReact = _asBool(json['isReact']);
     textElem =
         json['textElem'] != null ? TextElem.fromJson(json['textElem']) : null;
     cardElem =
@@ -279,10 +284,21 @@ class Message {
     }
   }
 
+  static bool? _asBool(dynamic value) {
+    if (value == null) return null;
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    final text = '$value'.toLowerCase();
+    if (text == 'true' || text == '1') return true;
+    if (text == 'false' || text == '0') return false;
+    return null;
+  }
+
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};
     data['clientMsgID'] = clientMsgID;
     data['serverMsgID'] = serverMsgID;
+    data['conversationID'] = conversationID;
     data['createTime'] = createTime;
     data['sendTime'] = sendTime;
     data['sendID'] = sendID;
@@ -346,6 +362,7 @@ class Message {
   void update(Message message) {
     if (this != message) return;
     serverMsgID = message.serverMsgID ?? serverMsgID;
+    conversationID = message.conversationID ?? conversationID;
     createTime = message.createTime ?? createTime;
     sendTime = message.sendTime ?? sendTime;
     sendID = message.sendID ?? sendID;

@@ -42,17 +42,37 @@ db: 0
 poll_timeout_ms: 5000
 
 [object_storage]
+# Internal endpoint the server uses (host[:port]; TLS scheme comes from use_ssl).
 endpoint: localhost:9000
 access_key: zim
 secret_key: zim-secret
 bucket: zim-files
+# Signature scope; must match the bucket's region (any value for RustFS).
 region: us-east-1
 use_ssl: false
+# true  = https://host/bucket/key   (RustFS / custom S3, default)
+# false = https://bucket.host/key   (AWS S3 virtual-host style)
+force_path_style: true
+# Optional host[:port] that clients can reach. When set, presigned URLs are
+# signed for and point at this host instead of endpoint (NAT/proxy).
+public_endpoint: ""
 
 [push]
 offline_url: ""
 offline_secret: ""
 timeout_ms: 5000
+# Direct vendor delivery (FCM HTTP v1 + APNs). Every value comes from the
+# environment; leave empty to keep the external gateway path only.
+# Prefer a mounted file path (e.g. /run/secrets/fcm.json): an inline JSON
+# document must remain on a single line to survive the INI-style parser.
+fcm_service_account_json: "${?ZIM_FCM_SERVICE_ACCOUNT_JSON}"
+fcm_project_id: "${?ZIM_FCM_PROJECT_ID}"
+apns_key_path: "${?ZIM_APNS_KEY_PATH}"
+apns_key_id: "${?ZIM_APNS_KEY_ID}"
+apns_team_id: "${?ZIM_APNS_TEAM_ID}"
+apns_topic: "${?ZIM_APNS_TOPIC}"
+apns_use_sandbox: false
+vendor_timeout_ms: 5000
 
 [webhook]
 url: ""
@@ -64,6 +84,15 @@ attention_ids: ""
 before_send_url: ""
 before_url: ""
 before_timeout_ms: 3000
+
+[rtc]
+# LiveKit-first SFU media plane. All secrets come from the environment; an
+# unset sfu_url keeps the deployment signalling-only.
+sfu_url: "${?ZIM_SFU_URL}"
+api_key: "${?ZIM_SFU_API_KEY}"
+api_secret: "${?ZIM_SFU_API_SECRET}"
+token_ttl_seconds: 21600
+webhook_secret: "${?ZIM_SFU_WEBHOOK_SECRET}"
 
 [log]
 file: /var/lib/zim/logs/zim.json

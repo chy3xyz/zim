@@ -189,6 +189,95 @@ class GroupMessageReadInfo {
   }
 }
 
+/// One reader row of a group message (`/msg/get_group_message_read_members`).
+class GroupMessageReadMember {
+  String userID;
+  String nickname;
+  String faceURL;
+
+  /// Read timestamp in milliseconds since the Unix epoch.
+  int readTime;
+
+  GroupMessageReadMember({
+    this.userID = '',
+    this.nickname = '',
+    this.faceURL = '',
+    this.readTime = 0,
+  });
+
+  GroupMessageReadMember.fromJson(Map<String, dynamic> json)
+      : userID = '${json['userID'] ?? ''}',
+        nickname = '${json['nickname'] ?? ''}',
+        faceURL = '${json['faceURL'] ?? ''}',
+        readTime = _asIntOrZero(json['readTime']);
+
+  Map<String, dynamic> toJson() {
+    final data = <String, dynamic>{};
+    data['userID'] = userID;
+    data['nickname'] = nickname;
+    data['faceURL'] = faceURL;
+    data['readTime'] = readTime;
+    return data;
+  }
+
+  static int _asIntOrZero(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse('$value') ?? 0;
+  }
+}
+
+/// Reader page + receipt counters for one group message.
+///
+/// Wire shape (`POST /msg/get_group_message_read_members`):
+/// `{total, hasReadCount, unreadCount, readMembers:[{userID, nickname,
+/// faceURL, readTime}]}`.
+class GroupMessageReadMembers {
+  String groupID;
+  String clientMsgID;
+
+  /// Total readers of the message (not limited by the page size).
+  int total;
+  int hasReadCount;
+  int unreadCount;
+  List<GroupMessageReadMember> readMembers;
+
+  GroupMessageReadMembers({
+    this.groupID = '',
+    this.clientMsgID = '',
+    this.total = 0,
+    this.hasReadCount = 0,
+    this.unreadCount = 0,
+    List<GroupMessageReadMember>? readMembers,
+  }) : readMembers = readMembers ?? [];
+
+  GroupMessageReadMembers.fromJson(Map<String, dynamic> json)
+      : groupID = '${json['groupID'] ?? ''}',
+        clientMsgID = '${json['clientMsgID'] ?? ''}',
+        total = GroupMessageReadMember._asIntOrZero(json['total']),
+        hasReadCount =
+            GroupMessageReadMember._asIntOrZero(json['hasReadCount']),
+        unreadCount = GroupMessageReadMember._asIntOrZero(json['unreadCount']),
+        readMembers = (json['readMembers'] is List)
+            ? (json['readMembers'] as List)
+                .whereType<Map>()
+                .map((e) =>
+                    GroupMessageReadMember.fromJson(Map<String, dynamic>.from(e)))
+                .toList()
+            : <GroupMessageReadMember>[];
+
+  Map<String, dynamic> toJson() {
+    final data = <String, dynamic>{};
+    data['groupID'] = groupID;
+    data['clientMsgID'] = clientMsgID;
+    data['total'] = total;
+    data['hasReadCount'] = hasReadCount;
+    data['unreadCount'] = unreadCount;
+    data['readMembers'] = readMembers.map((e) => e.toJson()).toList();
+    return data;
+  }
+}
+
 /// Offline push information
 class OfflinePushInfo {
   /// Notification title

@@ -301,7 +301,14 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
         .is_gob_client = std.mem.eql(u8, compression, "gzip"),
     };
 
+    // The registry key and the client's own copy must be separate allocations:
+    // onClose frees `client.user_id`, and the map key must outlive the socket.
     const user_id_copy = core.getAllocator().dupe(u8, send_id) catch {
+        core.getAllocator().destroy(client);
+        return null;
+    };
+    const client_user_id = core.getAllocator().dupe(u8, send_id) catch {
+        core.getAllocator().free(user_id_copy);
         core.getAllocator().destroy(client);
         return null;
     };
@@ -345,6 +352,7 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
         const new_list: std.ArrayList(*WSClient) = .empty;
         g_clients.put(user_id_copy, new_list) catch {
             core.getAllocator().free(user_id_copy);
+            core.getAllocator().free(client_user_id);
             core.getAllocator().destroy(client);
             return null;
         };
@@ -353,12 +361,13 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
 
     client_list.append(core.getAllocator(), client) catch {
         core.getAllocator().free(user_id_copy);
+        core.getAllocator().free(client_user_id);
         core.getAllocator().destroy(client);
         return null;
     };
     core.metricWsConnectionDelta(1);
 
-    client.user_id = user_id_copy;
+    client.user_id = client_user_id;
     client.is_authenticated = true;
     std.log.info("[WebSocket] User auto-authenticated via handshake token: {s} platform: {d}", .{ send_id, platform_id });
 
@@ -436,6 +445,15 @@ fn onClose(session: ?*anyopaque) void {
             // Persist offline + emit status only after the registry lock is
             // released (setOnline fans out through the event bus).
             user_mod.setOnline(client.user_id, false);
+            // Drop the empty entry so the map does not accumulate keys (and
+            // so a reconnect cannot collide with a stale key).
+            lockMutex();
+            if (g_clients.fetchRemove(client.user_id)) |kv| {
+                core.getAllocator().free(kv.key);
+                var empty = kv.value;
+                empty.deinit(core.getAllocator());
+            }
+            g_clients_mutex.unlock();
         }
         client.is_authenticated = false;
     }
@@ -873,10 +891,17 @@ fn handleLogin(client: *WSClient, params: std.json.ObjectMap) void {
         model.sendError(client, "Memory error");
         return;
     };
+    const client_user_id = core.getAllocator().dupe(u8, user_id.string) catch {
+        core.getAllocator().free(user_id_copy);
+        model.sendError(client, "Memory error");
+        return;
+    };
 
     const client_list = g_clients.getPtr(user_id_copy) orelse blk: {
         const new_list: std.ArrayList(*WSClient) = .empty;
         g_clients.put(user_id_copy, new_list) catch {
+            core.getAllocator().free(user_id_copy);
+            core.getAllocator().free(client_user_id);
             model.sendError(client, "Memory error");
             return;
         };
@@ -884,12 +909,14 @@ fn handleLogin(client: *WSClient, params: std.json.ObjectMap) void {
     };
 
     client_list.append(core.getAllocator(), client) catch {
+        core.getAllocator().free(user_id_copy);
+        core.getAllocator().free(client_user_id);
         model.sendError(client, "Memory error");
         return;
     };
     core.metricWsConnectionDelta(1);
 
-    client.user_id = user_id_copy;
+    client.user_id = client_user_id;
     client.is_authenticated = true;
 
     const response = std.fmt.allocPrint(core.getAllocator(), "{{\"errCode\":0,\"errMsg\":\"\",\"data\":{{\"userID\":\"{s}\"}}}}", .{claims.user_id}) catch return;
@@ -981,9 +1008,57 @@ fn pushMsgProtobufBytes(user_id: []const u8, pb_bytes: []const u8, seq: i64) voi
     }
 }
 
+/// Push an OpenIM system notification (1201-1599 / 2101): the official SDK
+/// reads `notificationMsgs`, not `msgs`, and routes it to the tip handlers.
+pub fn pushNotificationProtobuf(user_id: []const u8, conversation_id: []const u8, msg_data: sdkws.MsgData) void {
+    const allocator = core.getAllocator();
+    const pull_msgs = sdkws.PullMsgs{
+        .msgs = &[_]sdkws.MsgData{msg_data},
+        .is_end = true,
+        .end_seq = msg_data.seq,
+    };
+    const entries = [_]sdkws.PushMsgsEntry{.{ .conversation_id = conversation_id, .pull = pull_msgs }};
+    const push_msgs = sdkws.PushMessages{ .msgs = &.{}, .notification_msgs = &entries };
+    const pb_bytes = push_msgs.encode(allocator) catch |e| {
+        std.log.err("[WebSocket] Failed to encode notification protobuf: {s}", .{@errorName(e)});
+        return;
+    };
+    defer allocator.free(pb_bytes);
+    pushMsgProtobufBytes(user_id, pb_bytes, msg_data.seq);
+}
+
 pub fn pushMsgProtobufToUsers(user_ids: []const []const u8, conversation_id: []const u8, msg_data: sdkws.MsgData) void {
     for (user_ids) |user_id| {
         pushMsgProtobuf(user_id, conversation_id, msg_data);
+    }
+}
+
+/// Server-originated RTC signal (1004) — used by the SFU webhook bridge to
+/// announce participant/room state changes to the remaining room members.
+/// Encodes one `SignalResp` and pushes it to every connection of each user.
+pub fn pushSignalToUsers(user_ids: []const []const u8, room_id: []const u8, signal_type: i32, from_user_id: []const u8, data: []const u8) void {
+    if (!g_initialized or user_ids.len == 0) return;
+    const allocator = core.getAllocator();
+    const resp = sdkws.SignalResp{
+        .room_id = room_id,
+        .signal_type = signal_type,
+        .user_id = from_user_id,
+        .data = data,
+    };
+    const pb_bytes = resp.encode(allocator) catch |e| {
+        std.log.err("[WebSocket] Failed to encode SignalResp protobuf: {s}", .{@errorName(e)});
+        return;
+    };
+    defer allocator.free(pb_bytes);
+
+    lockMutex();
+    defer g_clients_mutex.unlock();
+    for (user_ids) |user_id| {
+        if (g_clients.get(user_id)) |clients| {
+            for (clients.items) |client| {
+                model.sendWSResponse(client, model.WSSendSignalMsg, "", "", 0, "", pb_bytes);
+            }
+        }
     }
 }
 

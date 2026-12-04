@@ -1,7 +1,6 @@
 import { resetUserPassword } from '@/services/user';
 import { useIntl } from '@umijs/max';
 import { Input, InputRef, Modal, message } from 'antd';
-import md5 from 'md5';
 import { FC, useRef, useState } from 'react';
 
 type ResetModalProps = {
@@ -24,7 +23,7 @@ const ResetModal: FC<ResetModalProps> = ({ userID, setUserID }) => {
     try {
       await resetUserPassword({
         userID,
-        newPassword: md5(passwordRef.current?.input?.value),
+        newPassword: passwordRef.current?.input?.value ?? '',
       });
       message.success(intl.formatMessage({ id: 'api.success' }));
       setUserID(null);

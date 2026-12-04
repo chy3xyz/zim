@@ -109,6 +109,27 @@ pub fn closeMeeting(room_id: []const u8, user_id: []const u8) !bool {
     return true;
 }
 
+/// End a meeting from the SFU side (`room_finished` webhook). Unlike
+/// `closeMeeting` there is no host identity to check — the SFU is the source
+/// of truth for room lifetime. The meeting is archived (status=2 + ended_at,
+/// keeping the audit trail) and participant rows are removed atomically.
+/// Returns false when the room was already gone (idempotent replay).
+pub fn endMeeting(room_id: []const u8) !bool {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const infos = zent_db.schema_infos;
+    var tx = try zent.codegen.beginTxFromDriver(infos, drv, core.getAllocator());
+    defer tx.deinit();
+    errdefer tx.rollback() catch {};
+
+    const ended = try tx.client.driver.exec(
+        "UPDATE rtc_meetings SET status = 2, ended_at = $1 WHERE room_id = $2 AND status = 1",
+        &.{ .{ .int = core.unixNowSeconds() }, .{ .string = room_id } },
+    );
+    _ = try tx.client.driver.exec("DELETE FROM rtc_participants WHERE room_id = $1", &.{.{ .string = room_id }});
+    try tx.commit();
+    return ended.rows_affected > 0;
+}
+
 pub fn getMeeting(room_id: []const u8) !?model.RtcMeeting {
     const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
     const row = (zent.sql_scan.queryOne(
@@ -223,4 +244,19 @@ pub fn getParticipantIds(room_id: []const u8) ![]const []const u8 {
     const ids = try core.getAllocator().alloc([]const u8, rows.items.len);
     for (rows.items, 0..) |row, i| ids[i] = row.user_id;
     return ids;
+}
+
+/// Membership probe for webhook idempotency (a replayed `participant_joined`
+/// must not re-notify the room).
+pub fn participantExists(room_id: []const u8, user_id: []const u8) bool {
+    const drv = zent_db.getDriver() orelse return false;
+    const Row = struct { present: bool };
+    const row = (zent.sql_scan.queryOne(
+        Row,
+        core.getAllocator(),
+        drv,
+        "SELECT EXISTS(SELECT 1 FROM rtc_participants WHERE room_id = $1 AND user_id = $2) AS present",
+        &.{ .{ .string = room_id }, .{ .string = user_id } },
+    ) catch return false) orelse return false;
+    return row.present;
 }

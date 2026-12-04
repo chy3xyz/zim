@@ -1,5 +1,4 @@
 import { message, Modal } from 'antd';
-import md5 from 'md5';
 import { FC, useState } from 'react';
 import { ModalType, MoveUserDepartment } from '../data';
 import { deleteDepartment, moveUserDepartment, removeMember } from '@/services/organization';
@@ -57,7 +56,7 @@ const HintModel: FC<HintModelProps> = ({
     try {
       await resetUserPassword({
         userID,
-        newPassword: md5('123456'),
+        newPassword: '123456',
       });
       message.success(intl.formatMessage({ id: 'org.modal.resetPassword.tips' }));
       onClose();

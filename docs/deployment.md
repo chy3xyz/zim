@@ -63,9 +63,31 @@ token: "${?ZIM_METRICS_TOKEN}"
 | | `instance_id` | 每个副本唯一；空则本进程生成 |
 | `[metrics]` | `token` | 非空时 `/metrics` 需要 `Authorization: Bearer` |
 | `[log]` | `file` | `/var/lib/zim/logs/zim.json`；`max_size` 控制轮转 |
+| `[object_storage]` | `endpoint` / `public_endpoint` | 见 §3.3；客户端直传，签名 host 必须客户端可达 |
+| | `force_path_style` | RustFS/自建 `true`（默认）；AWS S3 `false` |
 | `[webhook]` | `url` / `secret` | 开启前确认回调端幂等 |
 
-### 3.3 启动自检
+### 3.3 对象存储（RustFS vs AWS S3）
+
+对象上传是**客户端直传**：`POST /object/auth_sign` 返回预签名 URL → 客户端 `PUT` → `POST /object/access_url` 生成读取 URL。服务端不代理对象流量，因此签名 URL 中的 host 必须是**客户端可达**的地址。
+
+| 配置 | RustFS（自建） | AWS S3 |
+|------|----------------|--------|
+| `endpoint` | `rustfs.internal:9000`（服务端内网地址） | `s3.<region>.amazonaws.com` |
+| `force_path_style` | `true`（默认） | `false`（虚拟主机风格） |
+| `region` | 任意，但需与部署一致（参与签名 scope） | 桶所在区域，如 `us-west-2` |
+| `use_ssl` | 内网可 `false`；公网必须 `true` | `true` |
+| `public_endpoint` | 客户端可达的 `host[:port]`（NAT/反代）；留空则用 `endpoint` | 一般留空 |
+
+地址形态：
+
+- `force_path_style: true` → `https://host/bucket/key`，签名 `Host: host`（RustFS/自定义端口默认）。
+- `force_path_style: false` → `https://bucket.host/key`，签名 `Host: bucket.host`（AWS S3）。
+- `public_endpoint` 非空时，URL 与 SigV4 的 `Host` 都使用它；`endpoint` 仅服务端内部保留。TLS 仍由 `use_ssl` 决定，证书必须覆盖 `public_endpoint` 的域名。
+
+> 常见故障：客户端上传 403 或连接超时。若 `endpoint` 是 Docker/K8s 内部名（如 `rustfs:9000`），客户端无法解析 → 设置 `public_endpoint` 为负载均衡/反代地址（例如 `files.example.com:8443`），并确认证书与所选路径风格。
+
+### 3.4 启动自检
 
 - 弱 JWT secret + `require_strong_secret: true` → **拒绝启动**。
 - 配置文件存在但解析失败 / 必需环境变量缺失 → **拒绝启动**（不再回退默认值）。

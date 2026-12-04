@@ -71,6 +71,73 @@ pub const ThirdPersistence = struct {
         return try self.allocator.dupe(u8, result.rows[0][0]);
     }
 
+    /// Every device token registered by `user_id` (one per platform today:
+    /// `fcm_tokens` is UNIQUE(user_id, platform_id)). Strings belong to
+    /// `allocator`; the caller frees each token and the slice.
+    pub fn getDeviceTokens(self: *ThirdPersistence, allocator: std.mem.Allocator, user_id: []const u8) ![]model.DeviceToken {
+        if (zent_db.getDriver()) |drv| {
+            const Row = struct { fcm_token: []const u8, platform_id: i32 };
+            var rows = try zent.sql_scan.queryAll(
+                Row,
+                allocator,
+                drv,
+                "SELECT fcm_token, platform_id FROM fcm_tokens WHERE user_id = $1",
+                &.{.{ .string = user_id }},
+            );
+            defer rows.deinit();
+            const out = allocator.alloc(model.DeviceToken, rows.items.len) catch |err| {
+                for (rows.items) |*row| zent.sql_scan.freeDto(Row, allocator, row);
+                return err;
+            };
+            for (rows.items, 0..) |row, i| {
+                out[i] = .{ .token = row.fcm_token, .platform_id = row.platform_id };
+            }
+            return out;
+        }
+        const db = self.db orelse return error.NotInitialized;
+        const sql = "SELECT fcm_token, platform_id FROM fcm_tokens WHERE user_id = $1";
+        const params = &[_]db_mod.QueryParam{.{ .string = user_id }};
+        const result = db.queryParams(sql, params) catch return error.DatabaseError;
+        // Result cells belong to the pool client's allocator; only the output
+        // slice/strings are allocated with the caller-provided allocator.
+        defer freeResult(db.allocator, result);
+        const out = try allocator.alloc(model.DeviceToken, result.row_count);
+        errdefer allocator.free(out);
+        var filled: usize = 0;
+        errdefer for (out[0..filled]) |t| allocator.free(t.token);
+        for (result.rows, 0..) |row, i| {
+            out[i] = .{
+                .token = try allocator.dupe(u8, row[0]),
+                .platform_id = std.fmt.parseInt(i32, row[1], 10) catch 0,
+            };
+            filled = i + 1;
+        }
+        return out;
+    }
+
+    /// Drop a token the vendor reported as permanently invalid
+    /// (FCM UNREGISTERED / APNs BadDeviceToken or Unregistered).
+    pub fn deleteDeviceToken(self: *ThirdPersistence, user_id: []const u8, token: []const u8) !void {
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec(
+                "DELETE FROM fcm_tokens WHERE user_id = $1 AND fcm_token = $2",
+                &.{ .{ .string = user_id }, .{ .string = token } },
+            ) catch |err| {
+                std.log.err("Failed to delete device token: {}", .{err});
+                return error.DatabaseError;
+            };
+            return;
+        }
+        const db = self.db orelse return error.NotInitialized;
+        _ = db.execParams(
+            "DELETE FROM fcm_tokens WHERE user_id = $1 AND fcm_token = $2",
+            &[_]db_mod.QueryParam{ .{ .string = user_id }, .{ .string = token } },
+        ) catch |err| {
+            std.log.err("Failed to delete device token: {}", .{err});
+            return error.DatabaseError;
+        };
+    }
+
     pub fn saveLog(self: *ThirdPersistence, user_id: []const u8, platform: i32, file_url: []const u8) !void {
         if (zent_db.getDriver()) |drv| {
             _ = drv.exec(
@@ -133,7 +200,7 @@ pub const ThirdPersistence = struct {
             const total: i32 = @intCast(count_row.total);
 
             const offset = (page_number - 1) * show_number;
-            const sql = try std.fmt.allocPrint(allocator, "SELECT user_id, platform, file_url, EXTRACT(EPOCH FROM created_at)::bigint AS created_at FROM app_logs{s} ORDER BY created_at DESC LIMIT ${d} OFFSET ${d}", .{ where_clause.items, idx, idx + 1 });
+            const sql = try std.fmt.allocPrint(allocator, "SELECT id, user_id, platform, file_url, EXTRACT(EPOCH FROM created_at)::bigint AS created_at FROM app_logs{s} ORDER BY created_at DESC LIMIT ${d} OFFSET ${d}", .{ where_clause.items, idx, idx + 1 });
             defer allocator.free(sql);
             var page_args = std.ArrayList(zent.sql.Value).empty;
             defer page_args.deinit(allocator);
@@ -201,7 +268,7 @@ pub const ThirdPersistence = struct {
 
         // Query logs
         const offset = (page_number - 1) * show_number;
-        const sql = try std.fmt.allocPrint(allocator, "SELECT user_id, platform, file_url, EXTRACT(EPOCH FROM created_at)::bigint " ++
+        const sql = try std.fmt.allocPrint(allocator, "SELECT id, user_id, platform, file_url, EXTRACT(EPOCH FROM created_at)::bigint " ++
             "FROM app_logs{s} ORDER BY created_at DESC LIMIT ${d} OFFSET ${d}", .{ where_str, idx, idx + 1 });
         defer allocator.free(sql);
         try params.append(allocator, .{ .int = show_number });
@@ -216,10 +283,11 @@ pub const ThirdPersistence = struct {
         for (0..result.row_count) |i| {
             const row = result.rows[i];
             logs[i] = .{
-                .user_id = try allocator.dupe(u8, row[0]),
-                .platform = try std.fmt.parseInt(i32, row[1], 10),
-                .file_url = try allocator.dupe(u8, row[2]),
-                .created_at = try std.fmt.parseInt(i64, row[3], 10),
+                .id = try std.fmt.parseInt(i64, row[0], 10),
+                .user_id = try allocator.dupe(u8, row[1]),
+                .platform = try std.fmt.parseInt(i32, row[2], 10),
+                .file_url = try allocator.dupe(u8, row[3]),
+                .created_at = try std.fmt.parseInt(i64, row[4], 10),
             };
         }
 
