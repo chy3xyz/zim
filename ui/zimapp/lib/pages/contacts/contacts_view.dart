@@ -4,6 +4,8 @@ import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
 import 'package:openim_organization/openim_organization.dart';
 
+import '../../theme/app_tokens.dart';
+import '../../widgets/app_card.dart';
 import 'contacts_logic.dart';
 
 class ContactsPage extends StatelessWidget {
@@ -13,101 +15,104 @@ class ContactsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: TitleBar.contacts(
         onClickAddContacts: logic.addContacts,
         onClickSearch: logic.searchContacts,
       ),
-      backgroundColor: Styles.c_F8F9FA,
+      backgroundColor: scheme.surface,
       body: Obx(
-        () => SingleChildScrollView(
-          child: Column(
-            children: [
-              _buildItemView(
-                assetsName: ImageRes.newFriend,
-                label: StrRes.newFriend,
-                count: logic.friendApplicationCount,
-                onTap: logic.newFriend,
+        () => ListView(
+          padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 32.h),
+          children: [
+            AppSectionHeader(
+              title: StrRes.newFriend,
+              padding: EdgeInsets.fromLTRB(4.w, 8.h, 4.w, 8.h),
+            ),
+            _buildGroupCard(
+              children: [
+                AppListTile(
+                  leading: _buildIcon(context, ImageRes.newFriend),
+                  title: StrRes.newFriend,
+                  badgeCount: logic.friendApplicationCount,
+                  showChevron: true,
+                  onTap: logic.newFriend,
+                ),
+                _buildDivider(context),
+                AppListTile(
+                  leading: _buildIcon(context, ImageRes.newGroup),
+                  title: StrRes.newGroupRequest,
+                  badgeCount: logic.groupApplicationCount,
+                  showChevron: true,
+                  onTap: logic.newGroup,
+                ),
+              ],
+            ),
+            AppSectionHeader(
+              title: StrRes.myFriend,
+              padding: EdgeInsets.fromLTRB(4.w, 20.h, 4.w, 8.h),
+            ),
+            _buildGroupCard(
+              children: [
+                AppListTile(
+                  leading: _buildIcon(context, ImageRes.myFriend),
+                  title: StrRes.myFriend,
+                  showChevron: true,
+                  onTap: logic.myFriend,
+                ),
+                _buildDivider(context),
+                AppListTile(
+                  leading: _buildIcon(context, ImageRes.myGroup),
+                  title: StrRes.myGroup,
+                  showChevron: true,
+                  onTap: logic.myGroup,
+                ),
+              ],
+            ),
+            Padding(
+              padding: EdgeInsets.only(top: 20.h),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadii.lg),
+                child: const DeptItemView.contacts(),
               ),
-              _buildItemView(
-                assetsName: ImageRes.newGroup,
-                label: StrRes.newGroupRequest,
-                count: logic.groupApplicationCount,
-                onTap: logic.newGroup,
-              ),
-              10.verticalSpace,
-              _buildItemView(
-                assetsName: ImageRes.myFriend,
-                label: StrRes.myFriend,
-                onTap: logic.myFriend,
-              ),
-              _buildItemView(
-                assetsName: ImageRes.myGroup,
-                label: StrRes.myGroup,
-                onTap: logic.myGroup,
-              ),
-              10.verticalSpace,
-              const DeptItemView.contacts(),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildItemView({
-    String? assetsName,
-    required String label,
-    Widget? icon,
-    int count = 0,
-    bool showRightArrow = true,
-    double? height,
-    Function()? onTap,
-  }) =>
-      Ink(
-        color: Styles.c_FFFFFF,
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            height: height ?? 60.h,
-            padding: EdgeInsets.symmetric(horizontal: 16.w),
-            child: Row(
-              children: [
-                if (null != assetsName)
-                  assetsName.toImage
-                    ..width = 42.w
-                    ..height = 42.h,
-                if (null != icon) icon,
-                12.horizontalSpace,
-                label.toText..style = Styles.ts_0C1C33_17sp,
-                const Spacer(),
-                if (count > 0) UnreadCountView(count: count),
-                4.horizontalSpace,
-                if (showRightArrow)
-                  ImageRes.rightArrow.toImage
-                    ..width = 24.w
-                    ..height = 24.h,
-              ],
-            ),
-          ),
-        ),
-      );
+  Widget _buildGroupCard({required List<Widget> children}) {
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(children: children),
+    );
+  }
 
-// /// 我加入的部门
-// List<Widget> _buildMyDeptView() => logic.myDeptList
-//     .map((dept) => _buildItemView(
-//           height: 48.h,
-//           icon: SizedBox(
-//             width: 42.w,
-//             height: 42.h,
-//             child: Center(
-//               child: ImageRes.tree.toImage
-//                 ..width = 18.w
-//                 ..height = 18.h,
-//             ),
-//           ),
-//           label: dept.department?.name ?? '',
-//           onTap: () => logic.enterMyDepartment(dept.department),
-//         ))
-//     .toList();
+  Widget _buildDivider(BuildContext context) {
+    return Divider(
+      height: 0.5,
+      indent: 66,
+      color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.55),
+    );
+  }
+
+  Widget _buildIcon(BuildContext context, String asset) {
+    return Container(
+      width: 38,
+      height: 38,
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        gradient: AppGradients.surfaceGlow,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(AppRadii.md),
+      ),
+      child: Image.asset(
+        asset,
+        package: 'openim_common',
+        fit: BoxFit.contain,
+      ),
+    );
+  }
 }

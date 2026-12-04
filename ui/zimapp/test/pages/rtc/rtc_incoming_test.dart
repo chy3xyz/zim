@@ -89,12 +89,34 @@ void main() {
 
       await ctx.service.accept();
 
+      expect(ctx.api.acceptCalls, 1);
+      expect(ctx.api.acceptVideoCalls, [false]);
       expect(ctx.api.joinCalls, 1);
       expect(ctx.opened, hasLength(1));
       expect(ctx.opened.single.roomID, 'room-1');
       expect(ctx.opened.single.video, isFalse);
       expect(ctx.service.current.value, isNull);
       expect(ctx.ringer.stopCalls, 1);
+    });
+
+    test('group invite carries groupID into the call and the reject', () async {
+      final ctx = buildService();
+      await ctx.service.handleSignal(
+        invite('room-1', data: '{"video":true,"groupID":"g_1"}'),
+      );
+
+      expect(ctx.service.current.value!.groupID, 'g_1');
+
+      await ctx.service.accept();
+      expect(ctx.opened.single.groupID, 'g_1');
+
+      final reject = buildService();
+      await reject.service.handleSignal(
+        invite('room-1', data: '{"video":true,"groupID":"g_1"}'),
+      );
+      await reject.service.reject();
+      expect(reject.api.rejectCalls, 1);
+      expect(reject.api.rejectGroupIDs, ['g_1']);
     });
 
     test('reject calls /rtc-meeting/reject and dismisses the overlay',
@@ -105,6 +127,7 @@ void main() {
       await ctx.service.reject();
 
       expect(ctx.api.rejectCalls, 1);
+      expect(ctx.api.rejectGroupIDs, [null]);
       expect(ctx.dismissed, hasLength(1));
       expect(ctx.service.current.value, isNull);
     });

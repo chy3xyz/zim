@@ -7,6 +7,7 @@ class RtcIncomingCall {
     required this.meetingName,
     this.callerFaceURL,
     this.video = true,
+    this.groupID,
     this.conversationID,
     this.receivedAt,
   });
@@ -26,6 +27,11 @@ class RtcIncomingCall {
   /// (the only invite path available without a backend change).
   final bool video;
 
+  /// Group the meeting belongs to (empty/null for 1:1 calls). Carried in the
+  /// 1004 invite payload and echoed on reject so the host can show the group
+  /// "invitee declined" tip.
+  final String? groupID;
+
   final String? conversationID;
   final DateTime? receivedAt;
 
@@ -44,6 +50,7 @@ class RtcIncomingCall {
     String? callerFaceURL,
     String? meetingName,
     bool? video,
+    String? groupID,
     String? conversationID,
   }) =>
       RtcIncomingCall(
@@ -53,6 +60,7 @@ class RtcIncomingCall {
         callerFaceURL: callerFaceURL ?? this.callerFaceURL,
         meetingName: meetingName ?? this.meetingName,
         video: video ?? this.video,
+        groupID: groupID ?? this.groupID,
         conversationID: conversationID ?? this.conversationID,
         receivedAt: receivedAt,
       );

@@ -3,6 +3,14 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
 
+import '../theme/app_motion.dart';
+import '../theme/app_tokens.dart';
+import 'app_backdrop.dart';
+
+/// Shared scaffold for the registration / password-reset flows.
+///
+/// Keeps the original single-scroll content contract but adds the brand
+/// backdrop and a 44px back affordance.
 class RegisterBgView extends StatelessWidget {
   const RegisterBgView({
     super.key,
@@ -11,29 +19,56 @@ class RegisterBgView extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AppBrandBackdrop(
+      child: Material(
+        color: Colors.transparent,
         child: TouchCloseSoftKeyboard(
-          isGradientBg: true,
           child: SingleChildScrollView(
+            padding: EdgeInsets.only(bottom: 24.h),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                54.verticalSpace,
-                Padding(
-                  padding: EdgeInsets.only(left: 22.w),
-                  child: ImageRes.backBlack.toImage
-                    ..width = 24.w
-                    ..height = 24.h
-                    ..onTap = () => Get.back(),
+                SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: 16.w,
+                      top: 8.h,
+                    ),
+                    child: Material(
+                      color: scheme.surface.withValues(alpha: 0.72),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () {
+                          AppMotion.haptic(HapticFeedbackType.selection);
+                          Get.back();
+                        },
+                        child: SizedBox(
+                          width: kMinTapTarget,
+                          height: kMinTapTarget,
+                          child: Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 18,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                38.verticalSpace,
+                28.verticalSpace,
                 Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 32.w),
+                  padding: EdgeInsets.symmetric(horizontal: 24.w),
                   child: child,
                 ),
               ],
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }

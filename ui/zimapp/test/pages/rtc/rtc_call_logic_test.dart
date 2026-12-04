@@ -83,6 +83,7 @@ void main() {
     await voice.start();
 
     expect(voiceApi.inviteVideoCalls, [false]);
+    expect(voiceApi.inviteGroupIDs, [null]);
     expect(voice.isRinging, isTrue);
     await voice.shutdown();
 
@@ -102,6 +103,7 @@ void main() {
     await group.start();
 
     expect(groupApi.inviteVideoCalls, [true]);
+    expect(groupApi.inviteGroupIDs, ['g1']);
     await group.shutdown();
   });
 
@@ -490,6 +492,146 @@ void main() {
 
     expect(logic.dismissRequested.value, isFalse);
     expect(logic.status.value, RtcCallStatus.connected);
+
+    await logic.shutdown();
+  });
+
+  test('accept signal (1004 type=2) marks the outgoing call answered',
+      () async {
+    final api = FakeRtcApiClient();
+    final media = FakeRtcMediaService();
+    final signals = StreamController<RtcSignal>.broadcast();
+    addTearDown(signals.close);
+    final logic = buildTestLogic(
+      api: api,
+      media: media,
+      signalStream: signals.stream,
+    );
+    await logic.start();
+
+    expect(logic.isRinging, isTrue);
+    expect(logic.answered.value, isFalse);
+
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_created',
+        signalType: RtcSignalType.accept,
+        fromUserID: 'u2',
+        data: '{"video":true}',
+        event: 'rtc_accept',
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(logic.answered.value, isTrue);
+    expect(logic.isRinging, isFalse);
+    // Signalling-only roster surfaces the answerer without SFU media.
+    expect(
+      logic.participants.map((e) => e.userID),
+      contains('u2'),
+    );
+
+    await logic.leave();
+    expect(api.leaveCalls, 1);
+    expect(api.cancelCalls, 0);
+    expect(logic.status.value, RtcCallStatus.ended);
+
+    await logic.shutdown();
+  });
+
+  test('signalling-only outgoing call polls the roster to detect an answer',
+      () async {
+    final api = FakeRtcApiClient()..joinAccess = null;
+    final media = FakeRtcMediaService();
+    final logic = buildTestLogic(
+      api: api,
+      media: media,
+      participantsPollInterval: const Duration(milliseconds: 20),
+    );
+
+    await logic.start();
+    expect(logic.status.value, RtcCallStatus.signallingOnly);
+    expect(logic.isRinging, isTrue);
+
+    // Empty roster: still ringing.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(logic.isRinging, isTrue);
+    expect(api.participantCalls, greaterThanOrEqualTo(1));
+
+    // The callee joined (accept/join writes the durable roster row).
+    api.participantsResult = const ['u1', 'u2'];
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    expect(logic.answered.value, isTrue);
+    expect(logic.isRinging, isFalse);
+    expect(
+      logic.participants.map((e) => e.userID),
+      contains('u2'),
+    );
+
+    // Polling stopped: no further roster calls once answered.
+    await pumpEventQueue();
+    final callsAfterAnswer = api.participantCalls;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(api.participantCalls, callsAfterAnswer);
+
+    await logic.shutdown();
+  });
+
+  test('roster polling stops when the ringing call is cancelled', () async {
+    final api = FakeRtcApiClient()..joinAccess = null;
+    final logic = buildTestLogic(
+      api: api,
+      participantsPollInterval: const Duration(milliseconds: 20),
+    );
+    await logic.start();
+    expect(logic.isRinging, isTrue);
+
+    await logic.leave();
+    await pumpEventQueue();
+    final callsAfterLeave = api.participantCalls;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    expect(api.cancelCalls, 1);
+    expect(api.participantCalls, callsAfterLeave);
+
+    await logic.shutdown();
+  });
+
+  test('group rtc_rejected tip shows without ending the call', () async {
+    final api = FakeRtcApiClient();
+    final media = FakeRtcMediaService();
+    final signals = StreamController<RtcSignal>.broadcast();
+    addTearDown(signals.close);
+    final logic = buildTestLogic(
+      api: api,
+      media: media,
+      signalStream: signals.stream,
+    );
+    await logic.start();
+    media.setRemote(const [
+      RtcParticipantMedia(identity: 'u2', name: 'Bob', micEnabled: true),
+    ]);
+    await pumpEventQueue();
+    expect(logic.isRinging, isFalse);
+
+    signals.add(
+      const RtcSignal(
+        roomID: 'room_created',
+        signalType: RtcSignalType.state,
+        fromUserID: 'u3',
+        data: '{"event":"rtc_rejected","roomID":"room_created",'
+            '"userID":"u3","meetingName":"Team call"}',
+        event: 'rtc_rejected',
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(logic.rejectedTip.value, contains('u3'));
+    expect(logic.rejectedTip.value, contains('拒绝'));
+    expect(logic.dismissRequested.value, isFalse);
+    expect(logic.status.value, RtcCallStatus.connected);
+    expect(api.cancelCalls, 0);
 
     await logic.shutdown();
   });

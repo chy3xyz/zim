@@ -34,12 +34,17 @@ class FakeRtcApiClient implements RtcApiClient {
   int joinCalls = 0;
   int leaveCalls = 0;
   int rejectCalls = 0;
+  int acceptCalls = 0;
   int cancelCalls = 0;
   int closeCalls = 0;
   int listCalls = 0;
   int infoCalls = 0;
+  int participantCalls = 0;
   final inviteCalls = <List<String>>[];
   final inviteVideoCalls = <bool>[];
+  final inviteGroupIDs = <String?>[];
+  final rejectGroupIDs = <String?>[];
+  final acceptVideoCalls = <bool?>[];
   final cancelRoomIDs = <String>[];
   final kickCalls = <String>[];
   final muteCalls = <String>[];
@@ -49,6 +54,10 @@ class FakeRtcApiClient implements RtcApiClient {
   int recordStopCalls = 0;
   String? recordId;
   final signalCalls = <String>[];
+
+  /// Roster returned by [meetingParticipants] (`/rtc-meeting/participants`).
+  List<String> participantsResult = const [];
+  Object? participantsError;
 
   String? lastCreateName;
   String? lastCreateHost;
@@ -111,8 +120,27 @@ class FakeRtcApiClient implements RtcApiClient {
   Future<void> rejectMeeting({
     required String roomID,
     required String userID,
+    String? groupID,
   }) async {
     rejectCalls++;
+    rejectGroupIDs.add(groupID);
+  }
+
+  @override
+  Future<void> acceptMeeting({
+    required String roomID,
+    required String userID,
+    bool? video,
+  }) async {
+    acceptCalls++;
+    acceptVideoCalls.add(video);
+  }
+
+  @override
+  Future<List<String>> meetingParticipants(String roomID) async {
+    participantCalls++;
+    if (participantsError != null) throw participantsError!;
+    return participantsResult;
   }
 
   @override
@@ -134,9 +162,11 @@ class FakeRtcApiClient implements RtcApiClient {
     required String roomID,
     required List<String> userIDs,
     required bool video,
+    String? groupID,
   }) async {
     inviteCalls.add(userIDs);
     inviteVideoCalls.add(video);
+    inviteGroupIDs.add(groupID);
   }
 
   @override
@@ -330,6 +360,7 @@ RtcCallLogic buildTestLogic({
   FakeRtcMediaService? media,
   RtcProfileResolver? profileResolver,
   Stream<RtcSignal>? signalStream,
+  Duration participantsPollInterval = const Duration(seconds: 3),
 }) {
   final apiClient = api ?? FakeRtcApiClient();
   final mediaService = media ?? FakeRtcMediaService();
@@ -350,6 +381,7 @@ RtcCallLogic buildTestLogic({
     manageAudioSession: false,
     sendMeetingCard: false,
     signalStream: signalStream,
+    participantsPollInterval: participantsPollInterval,
   );
 }
 

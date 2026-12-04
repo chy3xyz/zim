@@ -1,0 +1,52 @@
+# PITR overlay: PostgreSQL with WAL-G continuous archiving.
+#
+# Usage (development / single-host demo):
+#   docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml up -d --build
+#
+# The archive goes to the `walarchive` volume via WAL-G's file:// backend, so
+# the overlay works offline. For production, use an S3-compatible bucket:
+#
+#   WALG_FILE_PREFIX= \
+#   WALG_S3_PREFIX=s3://zim-pitr/postgres \
+#   AWS_REGION=eu-central-1 AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... \
+#     docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml up -d
+#
+# (Or edit the environment block below / use an env_file with mode 0600.)
+# WAL-G must see exactly one prefix; an empty WALG_FILE_PREFIX is fine.
+
+services:
+  postgres:
+    build:
+      context: ./deploy/postgres/pitr
+      args:
+        WALG_VERSION: ${WALG_VERSION:-v3.0.5}
+    image: zim-postgres-pitr:16
+    environment:
+      # Default: local archive volume. Override with WALG_S3_PREFIX for S3 and
+      # explicitly set WALG_FILE_PREFIX= (empty) so WAL-G sees one prefix.
+      WALG_FILE_PREFIX: ${WALG_FILE_PREFIX-file:///var/lib/postgresql/wal-archive}
+      WALG_S3_PREFIX: ${WALG_S3_PREFIX:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ENDPOINT: ${AWS_ENDPOINT:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_S3_FORCE_PATH_STYLE: ${AWS_S3_FORCE_PATH_STYLE:-}
+      WALG_COMPRESSION_METHOD: ${WALG_COMPRESSION_METHOD:-brotli}
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=wal-g wal-push %p
+      - -c
+      - archive_timeout=60
+      - -c
+      - wal_keep_size=1GB
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - walarchive:/var/lib/postgresql/wal-archive
+
+volumes:
+  walarchive:

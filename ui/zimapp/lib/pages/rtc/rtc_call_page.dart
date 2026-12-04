@@ -74,6 +74,42 @@ class _RtcCallPageState extends State<RtcCallPage> {
                   right: 0,
                   child: _buildTopBar(context, status),
                 ),
+                if (logic.rejectedTip.value.isNotEmpty &&
+                    status != RtcCallStatus.ended)
+                  Positioned(
+                    left: 12.w,
+                    right: 12.w,
+                    bottom: 118.h,
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 10.w,
+                        vertical: 7.h,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFB020).withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8.r),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.info_outline_rounded,
+                            color: Color(0xFFFFB020),
+                            size: 16,
+                          ),
+                          SizedBox(width: 6.w),
+                          Expanded(
+                            child: Text(
+                              logic.rejectedTip.value,
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11.sp,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 Positioned(
                   left: 0,
                   right: 0,

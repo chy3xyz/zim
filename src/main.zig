@@ -605,6 +605,8 @@ pub fn main(init: std.process.Init) !void {
 
     // JSON log file output (with rotation) when configured
     const cfg = config.getConfig();
+    // Region label for multi-region deployments (empty in single-region).
+    core.logJson(.{ .event = "zim_region", .region = cfg.gateway.region, .instance_id = cfg.gateway.instance_id });
     if (cfg.log.file.len > 0) {
         core.initLogFile(cfg.log.file, cfg.log.max_size) catch {
             core.logWarn("Failed to open JSON log file {s} — stderr only", .{cfg.log.file});

@@ -1,0 +1,21 @@
+# Gitleaks configuration for zim.
+#
+# Build outputs (Flutter dill caches, Zig caches, node_modules) embed source
+# strings and produce noisy duplicate findings. Scan them with trivy instead;
+# gitleaks only looks at the actual repository sources.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated build artifacts are not source"
+paths = [
+  '''(^|/)\.zig-cache/''',
+  '''(^|/)zig-out/''',
+  '''(^|/)\.zmodu-build/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)ui/zimapp/.*/build/''',
+  '''(^|/)ui/zimapp/build/''',
+  '''(^|/)ui/.*/\.dart_tool/''',
+  '''(^|/)Podfile\.lock$''',
+  '''(^|/)\.git/''',
+]

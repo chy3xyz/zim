@@ -66,22 +66,29 @@ class WorkMomentsItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+      margin: EdgeInsets.fromLTRB(12.w, 6.h, 12.w, 6.h),
+      padding: EdgeInsets.fromLTRB(14.w, 14.h, 14.w, 10.h),
       decoration: BoxDecoration(
         color: Styles.c_FFFFFF,
-        border: BorderDirectional(
-          bottom: BorderSide(
-            color: Styles.c_E8EAEF,
-            width: .5,
-          ),
+        borderRadius: BorderRadius.circular(18.r),
+        border: Border.all(
+          color: Styles.c_E8EAEF.withValues(alpha: 0.65),
+          width: 0.6,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           AvatarView(
-            width: 48.w,
-            height: 48.h,
+            width: 46.w,
+            height: 46.h,
             url: moments.faceURL,
             text: moments.nickname,
             onTap: () => onTapAvatar?.call(moments),
@@ -209,22 +216,20 @@ class WorkMomentsItem extends StatelessWidget {
             //       .join('、'),
             //   style: Styles.ts_6085B1_12sp,
             // ),
-            ...likeUsers
-                .map((e) => TextSpan(
-                      text: IMUtils.getShowName(e.userID, e.nickname),
-                      style: Styles.ts_6085B1_12sp,
-                      recognizer: TapGestureRecognizer()
-                        ..onTap = () => bridge?.viewUserProfile(
-                              e.userID!,
-                              e.nickname,
-                              e.faceURL,
-                            ),
-                      children: [
-                        if (likeUsers.last != e)
-                          TextSpan(text: '、', style: Styles.ts_0C1C33_12sp),
-                      ],
-                    ))
-                ,
+            ...likeUsers.map((e) => TextSpan(
+                  text: IMUtils.getShowName(e.userID, e.nickname),
+                  style: Styles.ts_6085B1_12sp,
+                  recognizer: TapGestureRecognizer()
+                    ..onTap = () => bridge?.viewUserProfile(
+                          e.userID!,
+                          e.nickname,
+                          e.faceURL,
+                        ),
+                  children: [
+                    if (likeUsers.last != e)
+                      TextSpan(text: '、', style: Styles.ts_0C1C33_12sp),
+                  ],
+                )),
           ],
         ),
       );
@@ -232,7 +237,8 @@ class WorkMomentsItem extends StatelessWidget {
   Widget _buildCommentListView(String userID) {
     Widget buildItemView(Comments e) => CupertinoButton(
           padding: EdgeInsets.zero,
-          onPressed: () => replyComment?.call(moments, e), minimumSize: Size(20.h, 20.h),
+          onPressed: () => replyComment?.call(moments, e),
+          minimumSize: Size(20.h, 20.h),
           child: Row(
             children: [
               Expanded(

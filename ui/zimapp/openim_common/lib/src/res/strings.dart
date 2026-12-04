@@ -1238,4 +1238,7 @@ class StrRes {
   static String get collectNone => 'collectNone'.tr;
   static String get recordRemindHint => 'recordRemindHint'.tr;
   static String get noDuplicatesAllowed => 'noDuplicatesAllowed'.tr;
+  static String get noConversationsYet => 'noConversationsYet'.tr;
+  static String get noConversationsHint => 'noConversationsHint'.tr;
+  static String get chooseCallType => 'chooseCallType'.tr;
 }

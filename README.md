@@ -54,7 +54,10 @@ bash ../scripts/ci.sh
 ```
 
 Production deployment (Docker / systemd / k8s, TLS, backups, rolling upgrade):
-see [docs/deployment.md](docs/deployment.md). The production-readiness scorecard
+see [docs/deployment.md](docs/deployment.md). Operations runbooks:
+[PITR](docs/pitr.md) · [24h soak](docs/soak.md) ·
+[multi-region design](docs/multi-region.md) ·
+[security audit](docs/security-audit.md). The production-readiness scorecard
 is in [docs/production-readiness.md](docs/production-readiness.md).
 
 Point the [OpenIM Flutter SDK](https://github.com/openimsdk/open-im-sdk-flutter) (or the bundled `ui/zimapp` client, whose `zim_sdk` package is a pure-Dart SDK for this backend) at `http://localhost:10000` / `ws://localhost:10001`.

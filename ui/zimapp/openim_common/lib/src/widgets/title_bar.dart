@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
@@ -25,7 +26,9 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark,
+      value: Theme.of(context).brightness == Brightness.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
       child: Container(
         color: backgroundColor ?? Styles.c_FFFFFF,
         padding: EdgeInsets.only(top: mq.padding.top),
@@ -128,6 +131,7 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
     String? title,
     String? member,
     String? subTitle,
+    bool isTyping = false,
     bool showOnlineStatus = false,
     bool isOnline = false,
     bool isMultiModel = false,
@@ -222,12 +226,15 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
                           color: isOnline ? Styles.c_18E875 : Styles.c_8E9AB0,
                         ),
                       ),
-                    Flexible(
-                      child: subTitle!.toText
-                        ..style = Styles.ts_8E9AB0_10sp
-                        ..maxLines = 1
-                        ..overflow = TextOverflow.ellipsis,
-                    ),
+                    if (isTyping)
+                      const _TypingDots()
+                    else
+                      Flexible(
+                        child: subTitle!.toText
+                          ..style = Styles.ts_8E9AB0_10sp
+                          ..maxLines = 1
+                          ..overflow = TextOverflow.ellipsis,
+                      ),
                   ],
                 ),
             ],
@@ -378,4 +385,63 @@ class TitleBar extends StatelessWidget implements PreferredSizeWidget {
             color: Styles.c_0C1C33,
           ),
         );
+}
+
+/// Small three-dot typing indicator for the chat app bar.
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+        _controller.repeat();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: StrRes.typing,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(3, (index) {
+            final wave = (1 - (_controller.value - index * 0.18).abs() * 4)
+                .clamp(0.0, 1.0);
+            return Container(
+              width: 3.w,
+              height: 3.w,
+              margin: EdgeInsets.symmetric(horizontal: 1.w),
+              decoration: BoxDecoration(
+                color: Styles.c_8E9AB0.withValues(alpha: 0.5 + wave * 0.5),
+                shape: BoxShape.circle,
+              ),
+            );
+          }),
+        ),
+      ),
+    );
+  }
 }

@@ -139,17 +139,29 @@ def main():
     ap.add_argument("--ws-rate", type=float, default=20.0,
                     help="handshakes per second (server limit is 30/s per IP)")
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--reuse-users", action="store_true",
+                    help="reuse a stable user set across runs (soak loops) instead of "
+                         "creating a fresh timestamped set every iteration")
+    ap.add_argument("--tag", default="",
+                    help="stable suffix for --reuse-users (default: current ms timestamp)")
     args = ap.parse_args()
     users = max(2, args.users - (args.users % 2))
 
-    stamp = str(int(time.time() * 1000))
+    stamp = args.tag or str(int(time.time() * 1000))
     ids = [f"load_{stamp}_{i}" for i in range(users)]
     tokens = {}
     for uid in ids:
         tokens[uid] = register_login(args.api, uid)
     pairs = [(ids[i], ids[i + 1]) for i in range(0, users, 2)]
     for a, b in pairs:
-        make_friends(args.api, a, b, tokens[a], tokens[b])
+        try:
+            make_friends(args.api, a, b, tokens[a], tokens[b])
+        except Exception:
+            # A soak iteration reuses the same users: the friendship already
+            # exists, and add_friend/add_friend_response may reject a repeat.
+            # Fresh-user mode keeps the strict behaviour.
+            if not args.reuse_users:
+                raise
 
     # ── HTTP send throughput ──────────────────────────────────────────────
     latencies = []
@@ -232,6 +244,8 @@ def main():
 
     summary = {
         "users": users,
+        "reuse_users": args.reuse_users,
+        "tag": stamp,
         "seconds": round(wall, 3),
         "http": {
             "sent": len(latencies),

@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
+import 'package:persistent_bottom_nav_bar_v2/persistent_bottom_nav_bar_v2.dart';
 
+import '../../core/controller/theme_controller.dart';
+import '../../widgets/app_badge.dart';
 import '../contacts/contacts_view.dart';
 import '../conversation/conversation_view.dart';
 import '../mine/mine_view.dart';
 import 'home_logic.dart';
-import 'package:persistent_bottom_nav_bar_v2/persistent_bottom_nav_bar_v2.dart';
-import '../../core/controller/theme_controller.dart';
 
 class HomePage extends StatelessWidget {
   final logic = Get.find<HomeLogic>();
@@ -62,8 +63,11 @@ class HomePage extends StatelessWidget {
           top: 0,
           right: 0,
           child: Transform.translate(
-            offset: const Offset(2, -2),
-            child: UnreadCountView(count: unReadCount),
+            offset: const Offset(3, -3),
+            child: AppBadge(
+              count: unReadCount,
+              size: 16,
+            ),
           ),
         ),
       ],
@@ -72,27 +76,35 @@ class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Obx(
       () {
         themeController.themeMode;
 
         return Scaffold(
-          backgroundColor: Styles.c_FFFFFF,
+          backgroundColor: scheme.surface,
           body: PersistentTabView(
             tabs: _tabs(),
             navBarBuilder: (navBarConfig) => Style1BottomNavBar(
               navBarConfig: navBarConfig,
               navBarDecoration: NavBarDecoration(
-                color: Styles.c_FFFFFF,
+                color: scheme.surface,
+                border: Border(
+                  top: BorderSide(
+                    color: scheme.outline.withValues(alpha: 0.55),
+                    width: 0.5,
+                  ),
+                ),
                 boxShadow: [
                   BoxShadow(
-                    color: Styles.c_000000_opacity12,
-                    blurRadius: 0.5,
-                    spreadRadius: 0.5,
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 18,
+                    offset: const Offset(0, -6),
                   ),
                 ],
               ),
             ),
+            navBarHeight: 58,
             navBarOverlap: const NavBarOverlap.none(),
             screenTransitionAnimation: const ScreenTransitionAnimation.none(),
           ),

@@ -903,6 +903,12 @@ class Apis {
   static Future<dynamic> rtcMeetingList() =>
       _rtcPost(Urls.rtcMeetingList, const {});
 
+  /// Durable room roster (`/rtc-meeting/participants`). Signalling-only
+  /// clients poll this while ringing to detect an answered call when no SFU
+  /// media plane exists.
+  static Future<dynamic> rtcMeetingParticipants(String roomID) =>
+      _rtcPost(Urls.rtcMeetingParticipants, {'roomID': roomID});
+
   static Future<dynamic> rtcLeaveMeeting({
     required String roomID,
     required String userID,
@@ -924,19 +930,23 @@ class Apis {
   static Future<dynamic> rtcAcceptMeeting({
     required String roomID,
     required String userID,
+    bool? video,
   }) =>
       _rtcPost(Urls.rtcMeetingAccept, {
         'roomID': roomID,
         'userID': userID,
+        if (video != null) 'video': video,
       });
 
   static Future<dynamic> rtcRejectMeeting({
     required String roomID,
     required String userID,
+    String? groupID,
   }) =>
       _rtcPost(Urls.rtcMeetingReject, {
         'roomID': roomID,
         'userID': userID,
+        if (groupID != null && groupID.isNotEmpty) 'groupID': groupID,
       });
 
   /// Host cancels a ringing call before anyone answered. The backend fans the
@@ -951,15 +961,19 @@ class Apis {
 
   /// Rings the callees. `video` selects the media kind shown by the incoming
   /// overlay (false = voice, true = video; backend default is voice).
+  /// [groupID] is echoed in the 1004 signal payload so the callee's reject can
+  /// carry the group binding back to the host (group reject tip).
   static Future<dynamic> rtcInviteToMeeting({
     required String roomID,
     required List<String> userIDs,
     required bool video,
+    String? groupID,
   }) =>
       _rtcPost(Urls.rtcMeetingInvite, {
         'roomID': roomID,
         'userIDs': userIDs,
         'video': video,
+        if (groupID != null && groupID.isNotEmpty) 'groupID': groupID,
       });
 
   static Future<dynamic> rtcKickFromMeeting({

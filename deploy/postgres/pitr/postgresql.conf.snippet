@@ -1,0 +1,30 @@
+# zim PostgreSQL PITR settings (wal-g).
+#
+# Include from postgresql.conf:
+#   include_if_exists = '/etc/postgresql/zim-pitr.conf'
+#
+# Or copy these lines into the cluster's postgresql.conf and restart.
+# `archive_command` runs as the postgres OS user: WAL-G's environment
+# (WALG_S3_PREFIX / AWS_*) must be visible to that user, e.g. via
+# /etc/postgresql/zim-pitr.env sourced by the systemd unit or the container.
+
+wal_level = replica
+archive_mode = on
+
+# %p is the completed WAL segment. WAL-G exits non-zero on upload failure,
+# which makes PostgreSQL retry the segment (archive_command is retried until
+# it succeeds). Never add a trailing `&` or `|| true` here.
+archive_command = 'wal-g wal-push %p'
+
+# Ship a segment at least every 60s even on a quiet database: bounds RPO
+# for low-traffic deployments (default is 5 minutes / 16MB segment).
+archive_timeout = 60
+
+# Keep enough WAL on the primary for a replica to catch up after a short
+# network outage; PITR retention lives in object storage, not here.
+wal_keep_size = 1GB
+max_wal_senders = 10
+
+# A base backup is a normal online backup; keep autovacuum from being
+# cancelled by backup conflicts.
+hot_standby = on

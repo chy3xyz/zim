@@ -13,10 +13,13 @@ class ChatNicknameView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final nameStyle = Styles.ts_6085B1_12sp.copyWith(
+      fontWeight: FontWeight.w500,
+    );
     return RichText(
       text: TextSpan(
         text: '',
-        style: Styles.ts_8E9AB0_12sp,
+        style: nameStyle,
         children: [
           if (null != nickname)
             WidgetSpan(
@@ -24,7 +27,7 @@ class ChatNicknameView extends StatelessWidget {
                 constraints: BoxConstraints(maxWidth: 100.w),
                 margin: EdgeInsets.only(right: 6.w),
                 child: nickname!.toText
-                  ..style = Styles.ts_8E9AB0_12sp
+                  ..style = nameStyle
                   ..maxLines = 1
                   ..overflow = TextOverflow.ellipsis,
               ),

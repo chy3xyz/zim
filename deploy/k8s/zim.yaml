@@ -25,6 +25,7 @@ data:
     ws_port: 10001
     login_policy: 1
     instance_id: "${?HOSTNAME}"
+    region: "${?ZIM_REGION}"
 
     [jwt]
     secret: "${ZIM_JWT_SECRET}"

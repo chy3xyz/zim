@@ -7,6 +7,7 @@ import 'package:openim_common/openim_common.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 
 import '../../routes/app_navigator.dart';
+import '../../widgets/app_sheet.dart';
 import '../../widgets/file_download_progress.dart';
 import 'chat_logic.dart';
 
@@ -26,47 +27,39 @@ class ChatPage extends StatelessWidget {
   /// start a meeting and invite the current member list.
   void _onCallPressed(ChatLogic chatLogic) {
     if (chatLogic.isSingleChat) {
-      Get.bottomSheet<void>(
-        SafeArea(
-          child: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.call_rounded),
-                  title: const Text('语音通话'),
-                  onTap: () {
-                    Get.back();
-                    AppNavigator.startRtcCall(
-                      meetingName: chatLogic.nickname.value,
-                      video: false,
-                      peerUserID: chatLogic.userID,
-                      conversationID: chatLogic.conversationInfo.conversationID,
-                    );
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.videocam_rounded),
-                  title: const Text('视频通话'),
-                  onTap: () {
-                    Get.back();
-                    AppNavigator.startRtcCall(
-                      meetingName: chatLogic.nickname.value,
-                      video: true,
-                      peerUserID: chatLogic.userID,
-                      conversationID: chatLogic.conversationInfo.conversationID,
-                    );
-                  },
-                ),
-                const SizedBox(height: 8),
-              ],
-            ),
+      final context = Get.context!;
+      showAppSheet<void>(
+        context: context,
+        title: chatLogic.nickname.value,
+        subtitle: StrRes.chooseCallType,
+        children: [
+          AppSheetAction(
+            icon: Icons.call_rounded,
+            label: '语音通话',
+            onTap: () {
+              Navigator.of(context).pop();
+              AppNavigator.startRtcCall(
+                meetingName: chatLogic.nickname.value,
+                video: false,
+                peerUserID: chatLogic.userID,
+                conversationID: chatLogic.conversationInfo.conversationID,
+              );
+            },
           ),
-        ),
+          AppSheetAction(
+            icon: Icons.videocam_rounded,
+            label: '视频通话',
+            onTap: () {
+              Navigator.of(context).pop();
+              AppNavigator.startRtcCall(
+                meetingName: chatLogic.nickname.value,
+                video: true,
+                peerUserID: chatLogic.userID,
+                conversationID: chatLogic.conversationInfo.conversationID,
+              );
+            },
+          ),
+        ],
       );
       return;
     }
@@ -388,6 +381,7 @@ class ChatPage extends StatelessWidget {
                       title: logic.nickname.value,
                       member: logic.memberStr,
                       subTitle: logic.subTile,
+                      isTyping: logic.typing.value,
                       showOnlineStatus: logic.showOnlineStatus(),
                       isOnline: logic.onlineStatus.value,
                       isMultiModel: logic.multiSelMode.value,
@@ -516,7 +510,7 @@ class ChatPage extends StatelessWidget {
     Widget resultWidget = ListView.builder(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       physics: scrollViewPhysics,
-      padding: const EdgeInsets.only(left: 10, right: 10, top: 15, bottom: 15),
+      padding: const EdgeInsets.only(left: 12, right: 12, top: 18, bottom: 16),
       shrinkWrap: logic.chatObserver.isShrinkWrap,
       reverse: true,
       // Message rows own no disposable widget state; keeping them alive while
@@ -525,7 +519,9 @@ class ChatPage extends StatelessWidget {
       cacheExtent: logic.cacheExtentWhenLocateQuoteMsg ?? 800,
       controller: logic.scrollController,
       itemBuilder: ((context, index) {
-        return _buildItemView(context, messageList[index]);
+        return RepaintBoundary(
+          child: _buildItemView(context, messageList[index]),
+        );
       }),
       itemCount: messageList.length,
     );

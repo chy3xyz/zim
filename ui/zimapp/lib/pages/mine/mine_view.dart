@@ -71,7 +71,18 @@ class MinePage extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: 16.w),
         decoration: BoxDecoration(
           color: Styles.c_FFFFFF,
-          borderRadius: BorderRadius.circular(6.r),
+          borderRadius: BorderRadius.circular(20.r),
+          border: Border.all(
+            color: Styles.c_E8EAEF.withValues(alpha: 0.6),
+            width: 0.6,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.06),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
         child: Row(
           children: [
@@ -141,10 +152,10 @@ class MinePage extends StatelessWidget {
           decoration: BoxDecoration(
             color: Styles.c_FFFFFF,
             borderRadius: BorderRadius.only(
-              topRight: Radius.circular(isTopRadius ? 6.r : 0),
-              topLeft: Radius.circular(isTopRadius ? 6.r : 0),
-              bottomLeft: Radius.circular(isBottomRadius ? 6.r : 0),
-              bottomRight: Radius.circular(isBottomRadius ? 6.r : 0),
+              topRight: Radius.circular(isTopRadius ? 16.r : 0),
+              topLeft: Radius.circular(isTopRadius ? 16.r : 0),
+              bottomLeft: Radius.circular(isBottomRadius ? 16.r : 0),
+              bottomRight: Radius.circular(isBottomRadius ? 16.r : 0),
             ),
           ),
           child: InkWell(

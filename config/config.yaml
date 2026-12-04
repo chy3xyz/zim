@@ -15,6 +15,9 @@ login_policy: 1
 ws_handshake_rate: 30
 # Stable replica identity; empty = generated at startup.
 instance_id: ""
+# Multi-region label (e.g. "eu-west-1"). Empty = single-region. Surfaced in
+# the startup log and /health for GeoDNS / region-affine routing checks.
+region: ""
 
 [jwt]
 secret: "zim-local-admin-2026-7f3c9a2e4b1d"

@@ -1,16 +1,23 @@
 import 'package:flutter/material.dart';
-import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:get/get.dart';
-import 'package:openim/core/controller/im_controller.dart';
+import '../../core/controller/im_controller.dart';
+import '../../core/im_callback.dart';
 import 'package:openim_common/openim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
-import 'package:rotated_corner_decoration/rotated_corner_decoration.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:sprintf/sprintf.dart';
+import 'package:zim_sdk/zim_sdk.dart';
 
 import '../../routes/route_observer.dart';
+import '../../theme/app_motion.dart';
+import '../../theme/app_tokens.dart';
+import '../../widgets/app_avatar.dart';
+import '../../widgets/app_conversation_tile.dart';
+import '../../widgets/app_empty_state.dart';
+import '../../widgets/app_skeleton.dart';
+import '../../widgets/app_text_field.dart';
 import 'conversation_logic.dart';
 
 class ConversationPage extends StatefulWidget {
@@ -62,10 +69,19 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
     logic.onPageInvisible();
   }
 
+  bool get _isSyncing {
+    final status = logic.imStatus.value;
+    return status == IMSdkStatus.syncStart ||
+        status == IMSdkStatus.synchronizing ||
+        status == IMSdkStatus.syncProgress;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6);
     return Scaffold(
-      backgroundColor: Styles.c_F8F9FA,
+      backgroundColor: scheme.surface,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(kToolbarHeight),
         child: Obx(() => TitleBar.conversation(
@@ -82,11 +98,11 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
                 child: Row(
                   mainAxisSize: MainAxisSize.max,
                   children: [
-                    AvatarView(
-                      width: 42.w,
-                      height: 42.h,
-                      text: im.userInfo.value.nickname,
-                      url: im.userInfo.value.faceURL,
+                    AppAvatar(
+                      size: 42,
+                      imageUrl: im.userInfo.value.faceURL,
+                      name: im.userInfo.value.nickname,
+                      semanticsLabel: im.userInfo.value.nickname ?? 'My avatar',
                     ),
                     10.horizontalSpace,
                     if (null != im.userInfo.value.nickname)
@@ -109,31 +125,14 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
               ),
             )),
       ),
-      // backgroundColor: Styles.c_FFFFFF,
       body: Column(
         children: [
-          // Debug: Stress test button (can be commented out in production)
-          // Container(
-          //   margin: EdgeInsets.symmetric(horizontal: 16.w, vertical: 4.h),
-          //   child: Obx(() => ElevatedButton(
-          //     onPressed: logic.toggleStressTest,
-          //     style: ElevatedButton.styleFrom(
-          //       backgroundColor: logic.isStressTestRunning.value ? Colors.red : Colors.blue,
-          //       minimumSize: Size(double.infinity, 36.h),
-          //     ),
-          //     child: Text(
-          //       logic.isStressTestRunning.value
-          //           ? '停止压测 (每秒50次)'
-          //           : '开始压测 (每秒50次)',
-          //       style: const TextStyle(color: Colors.white),
-          //     ),
-          //   )),
-          // ),
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: logic.globalSearch,
-            child: SearchBox(
-              margin: EdgeInsets.symmetric(horizontal: 16.w, vertical: 2.h),
+          Padding(
+            padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 8.h),
+            child: AppSearchField(
+              hintText: StrRes.search,
+              readOnly: true,
+              onTap: logic.globalSearch,
             ),
           ),
           Expanded(
@@ -147,23 +146,28 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
                     enablePullDown: true,
                     onRefresh: logic.onRefresh,
                     onLoading: logic.onLoadMore,
-                    child: ListView.builder(
-                      itemExtent: 68,
-                      // Rows are rebuilt from ConversationInfo, so keeping them
-                      // alive off-screen is pure memory overhead.
-                      addAutomaticKeepAlives: false,
-                      cacheExtent: 400,
-                      itemCount: logic.list.length,
-                      controller: logic.scrollController,
-                      itemBuilder: (_, index) => AutoScrollTag(
-                        key: ValueKey(index),
-                        controller: logic.scrollController,
-                        index: index,
-                        child: _buildConversationItemView(
-                          logic.list.elementAt(index),
-                        ),
-                      ),
-                    ),
+                    child: logic.list.isEmpty
+                        ? (_isSyncing
+                            ? const AppSkeletonList()
+                            : _buildEmptyListView())
+                        : ListView.builder(
+                            itemExtent: 78 * textScale,
+                            // Rows are rebuilt from ConversationInfo, so keeping
+                            // them alive off-screen is pure memory overhead.
+                            addAutomaticKeepAlives: false,
+                            cacheExtent: 400,
+                            itemCount: logic.list.length,
+                            controller: logic.scrollController,
+                            itemBuilder: (_, index) => AutoScrollTag(
+                              key: ValueKey(index),
+                              controller: logic.scrollController,
+                              index: index,
+                              child: _buildConversationItemView(
+                                logic.list.elementAt(index),
+                                index,
+                              ),
+                            ),
+                          ),
                   ),
                 )),
           ),
@@ -172,205 +176,200 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
     );
   }
 
-  Widget _buildConversationItemView(ConversationInfo info) => Slidable(
+  Widget _buildEmptyListView() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 80),
+        AppEmptyState(
+          icon: Icons.forum_outlined,
+          title: StrRes.noConversationsYet,
+          message: StrRes.noConversationsHint,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildConversationItemView(ConversationInfo info, int index) {
+    final showName = logic.getShowName(info);
+    final muted = logic.isNotDisturb(info);
+    final unread = logic.getUnreadCount(info);
+
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
+      child: Slidable(
+        key: ValueKey(info.conversationID),
         endActionPane: ActionPane(
           motion: const ScrollMotion(),
           extentRatio: logic.existUnreadMsg(info)
-              ? 0.7
-              : (logic.isPinned(info) ? 0.5 : 0.4),
+              ? 0.78
+              : (logic.isPinned(info) ? 0.56 : 0.46),
           children: [
-            CustomSlidableAction(
-              onPressed: (_) => logic.pinConversation(info),
-              flex: logic.isPinned(info) ? 3 : 2,
-              backgroundColor: Styles.c_0089FF,
-              padding: const EdgeInsets.all(1),
-              child:
-                  (logic.isPinned(info) ? StrRes.cancelTop : StrRes.top).toText
-                    ..style = Styles.ts_FFFFFF_14sp,
+            _buildAction(
+              icon: logic.isPinned(info)
+                  ? Icons.push_pin_outlined
+                  : Icons.push_pin_rounded,
+              label: logic.isPinned(info) ? StrRes.cancelTop : StrRes.top,
+              color: AppColors.brand,
+              onPressed: () => logic.pinConversation(info),
             ),
             if (logic.existUnreadMsg(info))
-              CustomSlidableAction(
-                onPressed: (_) => logic.markMessageHasRead(info),
-                flex: 3,
-                backgroundColor: Styles.c_8E9AB0,
-                padding: const EdgeInsets.all(1),
-                child: StrRes.markHasRead.toText
-                  ..style = Styles.ts_FFFFFF_14sp
-                  ..maxLines = 1,
+              _buildAction(
+                icon: Icons.done_all_rounded,
+                label: StrRes.markHasRead,
+                color: AppColors.success,
+                onPressed: () => logic.markMessageHasRead(info),
               ),
-            CustomSlidableAction(
-              onPressed: (_) => logic.deleteConversation(info),
-              flex: 2,
-              backgroundColor: Styles.c_FF381F,
-              padding: const EdgeInsets.all(1),
-              child: StrRes.delete.toText..style = Styles.ts_FFFFFF_14sp,
+            _buildAction(
+              icon: Icons.delete_outline_rounded,
+              label: StrRes.delete,
+              color: AppColors.danger,
+              onPressed: () => logic.deleteConversation(info),
             ),
           ],
         ),
-        child: _buildItemView(info),
-      );
-
-  Widget _buildItemView(ConversationInfo info) => Ink(
-        child: InkWell(
-          onTap: () => logic.toChat(conversationInfo: info),
-          child: Stack(
-            children: [
-              Container(
-                height: 68,
-                padding: EdgeInsets.symmetric(horizontal: 16.w),
-                child: Row(
-                  children: [
-                    Stack(
-                      children: [
-                        AvatarView(
-                          width: 48.w,
-                          height: 48.h,
-                          text: logic.getShowName(info),
-                          url: info.faceURL,
-                          isGroup: logic.isGroupChat(info),
-                          textStyle: Styles.ts_FFFFFF_14sp_medium,
-                        ),
-                        // if (logic.isNotDisturb(info) &&
-                        //     logic.getUnreadCount(info) > 0)
-                        //   Transform.translate(
-                        //     offset: Offset(42.h, -2),
-                        //     child: const RedDotView(),
-                        //   ),
-                      ],
-                    ),
-                    12.horizontalSpace,
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Row(
-                            children: [
-                              ConstrainedBox(
-                                constraints: BoxConstraints(maxWidth: 180.w),
-                                child: logic.getShowName(info).toText
-                                  ..style = Styles.ts_0C1C33_17sp
-                                  ..maxLines = 1
-                                  ..overflow = TextOverflow.ellipsis,
-                              ),
-                              const Spacer(),
-                              logic.getTime(info).toText
-                                ..style = Styles.ts_8E9AB0_12sp,
-                            ],
-                          ),
-                          3.verticalSpace,
-                          Row(
-                            children: [
-                              _getMessageStatus(info),
-                              MatchTextView(
-                                text: logic.getContent(info),
-                                textStyle: Styles.ts_8E9AB0_14sp,
-                                allAtMap: logic.getAtUserMap(info),
-                                prefixSpan: TextSpan(
-                                  text: '',
-                                  children: [
-                                    if (logic.isNotDisturb(info) &&
-                                        logic.getUnreadCount(info) > 0)
-                                      TextSpan(
-                                        text: '[${sprintf(StrRes.nPieces, [
-                                              logic.getUnreadCount(info)
-                                            ])}] ',
-                                        style: Styles.ts_8E9AB0_14sp,
-                                      ),
-                                    TextSpan(
-                                      text: logic.getPrefixTag(info),
-                                      style: Styles.ts_0089FF_14sp,
-                                    ),
-                                  ],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                patterns: <MatchPattern>[
-                                  MatchPattern(
-                                    type: PatternType.at,
-                                    style: Styles.ts_8E9AB0_14sp,
-                                  ),
-                                ],
-                              ),
-                              // logic.getMsgContent(info).toText
-                              //   ..style = Styles.ts_8E9AB0_14sp,
-                              const Spacer(),
-                              if (logic.isNotDisturb(info))
-                                ImageRes.notDisturb.toImage
-                                  ..width = 13.63.w
-                                  ..height = 14.07.h
-                              else
-                                UnreadCountView(
-                                    count: logic.getUnreadCount(info)),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (logic.isPinned(info))
-                Container(
-                  height: 68.h,
-                  margin: EdgeInsets.only(right: 6.w),
-                  foregroundDecoration: RotatedCornerDecoration.withColor(
-                    color: Styles.c_0089FF,
-                    badgeSize: Size(8.29.w, 8.29.h),
-                  ),
-                )
-            ],
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(AppRadii.lg),
+            border: Border.all(
+              color:
+                  Theme.of(context).colorScheme.outline.withValues(alpha: 0.45),
+            ),
+          ),
+          child: AppConversationTile(
+            title: showName,
+            avatarUrl: info.faceURL,
+            avatarName: showName,
+            isGroup: logic.isGroupChat(info),
+            time: logic.getTime(info),
+            unreadCount: unread,
+            muted: muted,
+            pinned: logic.isPinned(info),
+            statusIcon: _getMessageStatus(info),
+            previewWidget: _buildPreview(context, info),
+            entranceIndex: index < 8 ? index : -1,
+            onTap: () => logic.toChat(conversationInfo: info),
           ),
         ),
-      );
+      ),
+    );
+  }
 
-  Widget _getMessageStatus(ConversationInfo info) {
+  Widget _buildPreview(BuildContext context, ConversationInfo info) {
+    final scheme = Theme.of(context).colorScheme;
+    final textStyle = AppTypography.bodySmall.copyWith(
+      color: scheme.onSurfaceVariant,
+      fontSize: 13.5,
+    );
+    final accentText = scheme.brightness == Brightness.dark
+        ? AppColors.brandSoft
+        : AppColors.brandStrong;
+    return MatchTextView(
+      text: logic.getContent(info),
+      textStyle: textStyle,
+      allAtMap: logic.getAtUserMap(info),
+      prefixSpan: TextSpan(
+        text: '',
+        children: [
+          if (logic.isNotDisturb(info) && logic.getUnreadCount(info) > 0)
+            TextSpan(
+              text:
+                  '[${sprintf(StrRes.nPieces, [logic.getUnreadCount(info)])}] ',
+              style: textStyle,
+            ),
+          TextSpan(
+            text: logic.getPrefixTag(info),
+            style: textStyle.copyWith(
+              color: accentText,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      patterns: <MatchPattern>[
+        MatchPattern(
+          type: PatternType.at,
+          style: textStyle.copyWith(color: accentText),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAction({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onPressed,
+  }) {
+    return CustomSlidableAction(
+      onPressed: (_) {
+        AppMotion.haptic(HapticFeedbackType.selection);
+        onPressed();
+      },
+      backgroundColor: color,
+      padding: EdgeInsets.zero,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, color: Colors.white, size: 22),
+          4.verticalSpace,
+          Text(
+            label,
+            style: Styles.ts_FFFFFF_12sp,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget? _getMessageStatus(ConversationInfo info) {
     try {
       if (info.latestMsg == null ||
           info.latestMsg!.sendID != OpenIM.iMManager.userID ||
           !info.latestMsg!.isNormalMessage) {
-        return const SizedBox();
+        return null;
       }
 
       final status = info.latestMsg?.status;
 
       switch (status) {
         case MessageStatus.sending:
-          return Padding(
-            padding: EdgeInsets.only(right: 4.w),
-            child: ImageRes.conversationMessageIsSending.toImage
-              ..width = 12.w
-              ..height = 12.h,
+          return SizedBox(
+            width: 12.w,
+            height: 12.h,
+            child: const CircularProgressIndicator(strokeWidth: 1.6),
           );
         case MessageStatus.failed:
-          return Padding(
-            padding: EdgeInsets.only(right: 4.w),
-            child: Icon(Icons.error, color: Styles.c_FF381F, size: 12.w),
-          );
+          return Icon(Icons.error_rounded, color: Styles.c_FF381F, size: 13.w);
         case MessageStatus.succeeded:
           if (info.isGroupChat) {
-            return const SizedBox();
+            return null;
           }
 
           if (info.latestMsg?.isRead == true) {
-            return Padding(
-              padding: EdgeInsets.only(right: 4.w),
-              child: ImageRes.conversationMessageIsRead.toImage
-                ..width = 12.w
-                ..height = 12.h,
+            return Icon(
+              Icons.done_all_rounded,
+              size: 14.w,
+              color: Theme.of(context).colorScheme.primary,
             );
           } else {
-            return const SizedBox();
-            // return Padding(
-            //   padding: EdgeInsets.only(right: 4.w),
-            //   child: '[${StrRes.unread}]'.toText..style = Styles.ts_0089FF_12sp,
-            // );
+            return Icon(
+              Icons.done_rounded,
+              size: 14.w,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            );
           }
         default:
-          return const SizedBox();
+          return null;
       }
     } catch (e, s) {
       Logger.print('------e:$e s:$s');
-      return const SizedBox();
+      return null;
     }
   }
 }

@@ -87,6 +87,7 @@ class _SearchBoxState extends State<SearchBox> {
                 hintText: widget.hintText ?? StrRes.search,
                 hintStyle: widget.hintStyle ?? Styles.ts_8E9AB0_17sp,
                 isDense: true,
+                filled: false,
                 contentPadding: EdgeInsets.zero,
                 border: InputBorder.none,
               ),

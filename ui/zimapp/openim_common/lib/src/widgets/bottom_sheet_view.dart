@@ -23,15 +23,29 @@ class BottomSheetView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
+      top: false,
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 10.w),
+        padding: EdgeInsets.fromLTRB(10.w, 8.h, 10.w, 10.h),
+        decoration: BoxDecoration(
+          color: Styles.c_F8F9FA,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+        ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
+              width: 36.w,
+              height: 4.h,
+              margin: EdgeInsets.only(bottom: 10.h),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6.r),
+                color: Styles.c_E8EAEF,
+                borderRadius: BorderRadius.circular(999.r),
+              ),
+            ),
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16.r),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -42,7 +56,7 @@ class BottomSheetView extends StatelessWidget {
             _itemBgView(
               label: StrRes.cancel,
               onTap: isOverlaySheet ? onCancel : () => Get.back(),
-              borderRadius: BorderRadius.circular(6.r),
+              borderRadius: BorderRadius.circular(16.r),
               alignment: MainAxisAlignment.center,
             ),
             10.verticalSpace,
@@ -58,14 +72,14 @@ class BottomSheetView extends StatelessWidget {
     bool isLast = items.indexOf(item) == items.length - 1;
     bool isFirst = items.indexOf(item) == 0;
     if (length == 1) {
-      borderRadius = item.borderRadius ?? BorderRadius.circular(6.r);
+      borderRadius = item.borderRadius ?? BorderRadius.circular(16.r);
     } else {
       borderRadius = item.borderRadius ??
           BorderRadius.only(
-            topLeft: isFirst ? Radius.circular(6.r) : Radius.zero,
-            topRight: isFirst ? Radius.circular(6.r) : Radius.zero,
-            bottomLeft: isLast ? Radius.circular(6.r) : Radius.zero,
-            bottomRight: isLast ? Radius.circular(6.r) : Radius.zero,
+            topLeft: isFirst ? Radius.circular(16.r) : Radius.zero,
+            topRight: isFirst ? Radius.circular(16.r) : Radius.zero,
+            bottomLeft: isLast ? Radius.circular(16.r) : Radius.zero,
+            bottomRight: isLast ? Radius.circular(16.r) : Radius.zero,
           );
     }
     return _itemBgView(

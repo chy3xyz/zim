@@ -38,6 +38,7 @@ services:
       ZIM_JWT_SECRET: ${ZIM_JWT_SECRET:?set ZIM_JWT_SECRET}
       ZIM_METRICS_TOKEN: ${ZIM_METRICS_TOKEN:-}
       ZIM_INSTANCE_ID: ${ZIM_INSTANCE_ID:-zim-1}
+      ZIM_REGION: ${ZIM_REGION:-}
     volumes:
       - ./deploy/config/docker.yaml:/etc/zim/config.yaml:ro
       - zimlogs:/var/lib/zim/logs

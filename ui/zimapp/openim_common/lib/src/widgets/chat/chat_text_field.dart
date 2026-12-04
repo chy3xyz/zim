@@ -63,6 +63,7 @@ class ChatTextField extends StatelessWidget {
       // onSubmitted: onSubmitted,
       decoration: InputDecoration(
         border: InputBorder.none,
+        filled: false,
         isDense: true,
         // contentPadding: EdgeInsets.zero,
         hintText: hintText,

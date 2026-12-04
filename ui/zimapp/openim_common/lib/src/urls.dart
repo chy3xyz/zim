@@ -83,6 +83,7 @@ class Urls {
   static String get rtcMeetingJoin => '$_meeting/join';
   static String get rtcMeetingInfo => '$_meeting/info';
   static String get rtcMeetingList => '$_meeting/list';
+  static String get rtcMeetingParticipants => '$_meeting/participants';
   static String get rtcMeetingLeave => '$_meeting/leave';
   static String get rtcMeetingClose => '$_meeting/close';
   static String get rtcMeetingAccept => '$_meeting/accept';

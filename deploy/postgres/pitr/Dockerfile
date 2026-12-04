@@ -1,0 +1,37 @@
+# PostgreSQL 16 + WAL-G, for the optional PITR compose overlay.
+#
+#   docker build -t zim-postgres-pitr:16 deploy/postgres/pitr
+#
+# The WAL-G release binary is pinned; rebuilds resolve the same backup tool.
+# Override WALG_VERSION only deliberately (and re-run a restore drill).
+ARG WALG_VERSION=v3.0.5
+
+FROM postgres:16
+
+ARG WALG_VERSION
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl tar \
+ && rm -rf /var/lib/apt/lists/* \
+ && case "$(dpkg --print-architecture)" in \
+      amd64) WALG_ARCH=amd64 ;; \
+      arm64) WALG_ARCH=aarch64 ;; \
+      *) echo "unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL \
+      "https://github.com/wal-g/wal-g/releases/download/${WALG_VERSION}/wal-g-pg-ubuntu-22.04-${WALG_ARCH}.tar.gz" \
+      -o /tmp/wal-g.tar.gz \
+ && tar -xzf /tmp/wal-g.tar.gz -C /usr/local/bin \
+ && mv "/usr/local/bin/wal-g-pg-ubuntu-22.04-${WALG_ARCH}" /usr/local/bin/wal-g \
+ && chmod 0755 /usr/local/bin/wal-g \
+ && rm -f /tmp/wal-g.tar.gz \
+ && wal-g --version
+
+COPY entrypoint.sh /usr/local/bin/pitr-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/pitr-entrypoint.sh
+
+# The wrapper only prepares a file:// archive directory; it then hands off to
+# the official postgres entrypoint unchanged.
+ENTRYPOINT ["/usr/local/bin/pitr-entrypoint.sh"]
+CMD ["postgres"]

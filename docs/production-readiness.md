@@ -62,9 +62,9 @@ load_test.py           1082 msg/s、0 错误、p99 39ms（详见 docs/benchmark.
 
 ## 仍然存在的边界（不影响 9.5 的单区域口径）
 
-1. **多区域**：单 PostgreSQL 主库；跨区域需要只读副本 + 区域路由。
+1. **多区域**：单 PostgreSQL 主库；跨区域拓扑/路由/一致性/成本方案见 `docs/multi-region.md`（设计阶段，未实现读写分离或跨区 fanout）。
 2. **2005 在线状态订阅**是进程内订阅；跨副本在线状态经 `user_online_status` 表读取，不是实时推送。
 3. **事件总线**仍为进程内；只有 WS 推送和踢线做了跨副本 fanout。
-4. **备份自动化**提供脚本与手册，PITR 需要运维接入 WAL 归档。
+4. **PITR 已交付工具包**（`deploy/postgres/pitr/` + `docs/pitr.md` + `docker-compose.pitr.yaml`，`scripts/backup.sh` 支持 `PITR=1`），但尚未接真实 S3 桶/完成恢复演练；上线前必须按 `docs/pitr.md` §6 演练。
 5. **渗透测试/合规认证**未做（代码层面的安全检查已覆盖）。
 6. **RTC 媒体面**（SFU）不在范围内；当前只有会议状态与信令。

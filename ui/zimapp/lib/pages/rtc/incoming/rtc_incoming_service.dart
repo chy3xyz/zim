@@ -193,6 +193,12 @@ class RtcIncomingCallService extends GetxService {
         meeting?.meetingName ?? '',
       ]);
       final conversationID = _asString(payload['conversationID']);
+      final groupID = _firstNonEmpty([
+        _asString(payload['groupID']),
+        // `sg_<groupID>` is the group conversation format; legacy frames only
+        // carried the conversation id.
+        conversationID.startsWith('sg_') ? conversationID.substring(3) : '',
+      ]);
 
       // Cancelled or superseded while resolving.
       if (_disposed ||
@@ -209,6 +215,7 @@ class RtcIncomingCallService extends GetxService {
         callerFaceURL: callerFaceURL,
         meetingName: meetingName.isEmpty ? '通话邀请' : meetingName,
         video: video,
+        groupID: groupID.isEmpty ? null : groupID,
         conversationID: conversationID.isEmpty ? null : conversationID,
         receivedAt: DateTime.now(),
       );
@@ -248,6 +255,17 @@ class RtcIncomingCallService extends GetxService {
 
     final self = _selfUserID();
     if (self.isNotEmpty) {
+      // Explicit accept signal (1004 type=2) → the caller marks the call
+      // answered even without SFU media. Best-effort: joining still runs.
+      try {
+        await _api.acceptMeeting(
+          roomID: call.roomID,
+          userID: self,
+          video: call.video,
+        );
+      } catch (e) {
+        Logger.print('RTC accept signal failed: $e');
+      }
       try {
         await _api.joinMeeting(roomID: call.roomID, userID: self);
       } catch (e) {
@@ -286,7 +304,11 @@ class RtcIncomingCallService extends GetxService {
       final self = _selfUserID();
       if (self.isNotEmpty) {
         try {
-          await _api.rejectMeeting(roomID: call.roomID, userID: self);
+          await _api.rejectMeeting(
+            roomID: call.roomID,
+            userID: self,
+            groupID: call.groupID,
+          );
         } catch (e) {
           Logger.print('RTC reject failed: $e');
         }
@@ -423,6 +445,7 @@ class RtcIncomingCallService extends GetxService {
       meetingName:
           call.meetingName.isNotEmpty ? call.meetingName : call.displayName,
       video: call.video,
+      groupID: call.groupID,
       conversationID: call.conversationID,
       userID: selfUserID.isEmpty ? null : selfUserID,
       userName: selfName.isEmpty ? null : selfName,

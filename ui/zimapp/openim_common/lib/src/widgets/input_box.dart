@@ -181,6 +181,7 @@ class InputBox extends StatefulWidget {
 class _InputBoxState extends State<InputBox> {
   late bool _obscureText;
   bool _showClearBtn = false;
+  bool _focused = false;
 
   @override
   void initState() {
@@ -209,32 +210,57 @@ class _InputBoxState extends State<InputBox> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            widget.label,
-            style: widget.labelStyle ?? Styles.ts_8E9AB0_12sp,
-          ),
-          6.verticalSpace,
-          Container(
-            height: 42.h,
-            padding: EdgeInsets.only(left: 12.w, right: 8.w),
-            decoration: BoxDecoration(
-              border: Border.all(color: Styles.c_E8EAEF, width: 1),
-              borderRadius: BorderRadius.circular(8.r),
+          if (widget.label.isNotEmpty) ...[
+            Text(
+              widget.label,
+              style: widget.labelStyle ?? Styles.ts_8E9AB0_12sp,
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (widget.type == InputBoxType.phone ||
-                    widget.onAreaCode != null)
-                  _areaCodeView,
-                _textField,
-                _clearBtn,
-                _eyeBtn,
-                if (widget.type == InputBoxType.verificationCode)
-                  VerifyCodedButton(
-                    onTapCallback: widget.onSendVerificationCode,
-                  ),
-              ],
+            6.verticalSpace,
+          ],
+          Focus(
+            canRequestFocus: false,
+            onFocusChange: (hasFocus) {
+              if (_focused != hasFocus && mounted) {
+                setState(() => _focused = hasFocus);
+              }
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              curve: Curves.easeOut,
+              constraints: BoxConstraints(minHeight: 48.h),
+              padding: EdgeInsets.only(left: 14.w, right: 6.w),
+              decoration: BoxDecoration(
+                color: Styles.c_F0F2F6,
+                border: Border.all(
+                  color: _focused ? Styles.c_0089FF : Colors.transparent,
+                  width: 1.4,
+                ),
+                borderRadius: BorderRadius.circular(12.r),
+                boxShadow: _focused
+                    ? [
+                        BoxShadow(
+                          color: Styles.c_0089FF_opacity10,
+                          blurRadius: 0,
+                          spreadRadius: 3,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (widget.type == InputBoxType.phone ||
+                      widget.onAreaCode != null)
+                    _areaCodeView,
+                  _textField,
+                  _clearBtn,
+                  _eyeBtn,
+                  if (widget.type == InputBoxType.verificationCode)
+                    VerifyCodedButton(
+                      onTapCallback: widget.onSendVerificationCode,
+                    ),
+                ],
+              ),
             ),
           ),
           if (null != widget.formatHintText)
@@ -267,6 +293,7 @@ class _InputBoxState extends State<InputBox> {
             hintText: widget.hintText,
             hintStyle: widget.hintStyle ?? Styles.ts_8E9AB0_17sp,
             isDense: true,
+            filled: false,
             contentPadding: EdgeInsets.zero,
             border: InputBorder.none,
           ),
@@ -289,8 +316,8 @@ class _InputBoxState extends State<InputBox> {
               ..height = 8.49.h,
             Container(
               width: 1.w,
-              height: 26.h,
-              margin: EdgeInsets.symmetric(horizontal: 14.w),
+              height: 22.h,
+              margin: EdgeInsets.symmetric(horizontal: 12.w),
               decoration: BoxDecoration(
                 color: Styles.c_E8EAEF,
                 borderRadius: BorderRadius.circular(2.r),
@@ -307,9 +334,12 @@ class _InputBoxState extends State<InputBox> {
             widget.controller?.clear();
           },
           behavior: HitTestBehavior.translucent,
-          child: ImageRes.clearText.toImage
-            ..width = 24.w
-            ..height = 24.h,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6.w),
+            child: ImageRes.clearText.toImage
+              ..width = 20.w
+              ..height = 20.h,
+          ),
         ),
       );
 
@@ -318,11 +348,14 @@ class _InputBoxState extends State<InputBox> {
         child: GestureDetector(
           onTap: _toggleEye,
           behavior: HitTestBehavior.translucent,
-          child: (_obscureText
-              ? ImageRes.eyeClose.toImage
-              : ImageRes.eyeOpen.toImage)
-            ..width = 24.w
-            ..height = 24.h,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6.w),
+            child: (_obscureText
+                ? ImageRes.eyeClose.toImage
+                : ImageRes.eyeOpen.toImage)
+              ..width = 20.w
+              ..height = 20.h,
+          ),
         ),
       );
 

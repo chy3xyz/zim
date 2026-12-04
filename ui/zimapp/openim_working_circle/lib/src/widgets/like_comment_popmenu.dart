@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:openim_common/openim_common.dart';
 
@@ -38,15 +39,16 @@ class _PopMenuState extends State<LikeCommentPopMenu> {
   @override
   Widget build(BuildContext context) {
     return Container(
+      padding: EdgeInsets.symmetric(horizontal: 2.w),
       decoration: BoxDecoration(
         color: Styles.c_0C1C33_opacity85,
-        borderRadius: BorderRadius.circular(2.r),
+        borderRadius: BorderRadius.circular(999.r),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF000000).withOpacity(.1),
-            offset: Offset(0, 2.h),
-            blurRadius: 4.r,
-            spreadRadius: 1.r,
+            color: Colors.black.withValues(alpha: 0.18),
+            offset: Offset(0, 4.h),
+            blurRadius: 12.r,
+            spreadRadius: 0,
           ),
         ],
       ),
@@ -58,14 +60,15 @@ class _PopMenuState extends State<LikeCommentPopMenu> {
             StrRes.like,
             onTap: widget.onTapLike,
             color: widget.isLike ? Styles.c_0089FF : Styles.c_FFFFFF,
+            active: widget.isLike,
           ),
           Container(
-            height: 17.h,
+            height: 16.h,
             width: .5.w,
-            color: Styles.c_0C1C33,
+            color: Colors.white.withValues(alpha: 0.22),
           ),
           _buildItemView(
-            Icons.chat,
+            Icons.chat_bubble_outline_rounded,
             StrRes.comment,
             onTap: widget.onTapComment,
             color: Styles.c_FFFFFF,
@@ -80,21 +83,41 @@ class _PopMenuState extends State<LikeCommentPopMenu> {
     String label, {
     Function()? onTap,
     Color? color,
+    bool active = false,
   }) =>
       GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onTap: onTap,
+        onTap: onTap == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onTap();
+              },
         child: Container(
-          // width: 58.w,
-          height: 26.h,
-          constraints: BoxConstraints(minWidth: 58.w),
+          height: 30.h,
+          constraints: BoxConstraints(minWidth: 62.w),
+          padding: EdgeInsets.symmetric(horizontal: 8.w),
           alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16.w, color: color),
-              2.horizontalSpace,
-              label.toText..style = Styles.ts_FFFFFF_12sp,
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (child, animation) => ScaleTransition(
+                  scale: Tween<double>(begin: 0.7, end: 1).animate(animation),
+                  child: FadeTransition(opacity: animation, child: child),
+                ),
+                child: Icon(
+                  icon,
+                  key: ValueKey('$icon-$active'),
+                  size: 15.w,
+                  color: color,
+                ),
+              ),
+              3.horizontalSpace,
+              label.toText
+                ..style = Styles.ts_FFFFFF_12sp
+                ..maxLines = 1,
             ],
           ),
         ),

@@ -63,11 +63,21 @@ class _CustomDialogState extends State<CustomDialog> {
     return Material(
       color: Colors.transparent,
       child: Center(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12.r),
-          child: Container(
-            width: 300.w,
+        child: Container(
+          width: 316.w,
+          decoration: BoxDecoration(
             color: Styles.c_FFFFFF,
+            borderRadius: BorderRadius.circular(22.r),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.16),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22.r),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
@@ -84,7 +94,7 @@ class _CustomDialogState extends State<CustomDialog> {
                       textAlign:
                           _getTextAlign(widget.alignment ?? Alignment.center),
                       style: Styles.ts_0C1C33_17sp.copyWith(
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -104,7 +114,9 @@ class _CustomDialogState extends State<CustomDialog> {
                       textAlign:
                           _getTextAlign(widget.alignment ?? Alignment.center),
                       style: Styles.ts_0C1C33_17sp.copyWith(
-                        color: const Color(0xFF666666),
+                        fontSize: 15.sp,
+                        color: Styles.c_8E9AB0,
+                        height: 1.4,
                       ),
                     ),
                   ),
@@ -170,7 +182,9 @@ class _CustomDialogState extends State<CustomDialog> {
                     _button(
                       bgColor: Styles.c_FFFFFF,
                       text: widget.leftText ?? StrRes.cancel,
-                      textStyle: Styles.ts_0C1C33_17sp,
+                      textStyle: Styles.ts_0C1C33_17sp.copyWith(
+                        color: Styles.c_8E9AB0,
+                      ),
                       onTap: widget.onTapLeft ?? () => Get.back(result: false),
                     ),
                     Container(
@@ -181,7 +195,12 @@ class _CustomDialogState extends State<CustomDialog> {
                     _button(
                       bgColor: Styles.c_FFFFFF,
                       text: widget.rightText ?? StrRes.determine,
-                      textStyle: Styles.ts_0089FF_17sp,
+                      textStyle: Styles.ts_0C1C33_17sp.copyWith(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF7FC4FF)
+                            : const Color(0xFF0068E6),
+                        fontWeight: FontWeight.w600,
+                      ),
                       onTap: widget.onTapRight ?? () => _handleRightButtonTap(),
                     ),
                   ],

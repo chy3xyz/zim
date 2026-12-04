@@ -17,6 +17,7 @@ http_port: 10000
 ws_port: 10001
 login_policy: 1
 instance_id: "${?ZIM_INSTANCE_ID}"
+region: "${?ZIM_REGION}"
 
 [jwt]
 secret: "${ZIM_JWT_SECRET}"

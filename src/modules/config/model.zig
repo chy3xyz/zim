@@ -22,6 +22,9 @@ pub const GatewayConfig = struct {
     /// Stable identity for this replica. Auto-generated when empty; used by
     /// cross-replica WebSocket fanout to skip the origin instance.
     instance_id: []const u8 = "",
+    /// Deployment region label (e.g. "eu-west-1"). Empty by default; surfaced
+    /// in the startup log and /health so multi-region routing can be verified.
+    region: []const u8 = "",
 };
 
 pub const JwtConfig = struct {

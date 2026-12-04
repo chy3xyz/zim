@@ -13,14 +13,24 @@ class ChatTimelineView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: margin,
-      padding: EdgeInsets.symmetric(vertical: 2.h, horizontal: 6.w),
+      padding: EdgeInsets.symmetric(vertical: 3.h, horizontal: 10.w),
       decoration: BoxDecoration(
-        color: Styles.c_F4F5F7,
-        borderRadius: BorderRadius.circular(4.r),
+        color: Styles.c_FFFFFF.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(999.r),
+        border: Border.all(
+          color: Styles.c_E8EAEF.withValues(alpha: 0.7),
+          width: 0.5,
+        ),
       ),
-      child: timeStr.toText..style = Styles.ts_8E9AB0_12sp,
+      child: timeStr.toText
+        ..style = Styles.ts_8E9AB0_12sp.copyWith(
+          color: isDark ? const Color(0xFFC3CBD8) : const Color(0xFF4A5A73),
+          fontSize: 11.sp,
+          fontWeight: FontWeight.w500,
+        ),
     );
   }
 }

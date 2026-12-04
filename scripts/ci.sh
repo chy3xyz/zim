@@ -89,6 +89,18 @@ if ! run_bounded 90 ./zig-out/bin/sdk_smoke 10000 10001 > /tmp/zim-sdk-smoke.log
   kill "$ZIM_PID" 2>/dev/null || true
   exit 1
 fi
+# Optional 60s soak in CI (RUN_SOAK=1). Default CI stays fast; the nightly /
+# release pipeline should set RUN_SOAK=1 (or run scripts/soak.sh for 24h).
+if [ "${RUN_SOAK:-0}" = "1" ]; then
+  echo "== [soak] short CI soak (60s)"
+  if ! SOAK_SHORT=1 SOAK_PID="$ZIM_PID" \
+      SOAK_USERS="${SOAK_USERS:-8}" SOAK_CONNS="${SOAK_CONNS:-30}" \
+      bash ../scripts/soak.sh; then
+    echo "short soak failed"
+    kill "$ZIM_PID" 2>/dev/null || true
+    exit 1
+  fi
+fi
 kill "$ZIM_PID" 2>/dev/null || true
 wait "$ZIM_PID" 2>/dev/null || true
 

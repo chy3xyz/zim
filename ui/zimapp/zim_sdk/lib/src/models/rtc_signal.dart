@@ -15,6 +15,9 @@ abstract class RtcSignalType {
   static const int cancel = 5;
 
   /// Maps the legacy JSON frame / notification event name to a signal type.
+  ///
+  /// `rtc_rejected` (group "invitee declined" tip) is deliberately absent: it
+  /// is a non-terminal notification, not a `signalType=3` reject.
   static int? fromEvent(String event) {
     switch (event) {
       case 'rtc_invite':
@@ -71,6 +74,11 @@ class RtcSignal {
 
   bool get isReject =>
       event == 'rtc_reject' || signalType == RtcSignalType.reject;
+
+  /// Group-meeting "an invitee declined" tip (`rtc_rejected` 2001 business
+  /// notification). Unlike [isReject] it never ends the call: the group
+  /// meeting keeps going and the host only shows a transient tip.
+  bool get isRejectedTip => event == 'rtc_rejected';
 
   bool get isHangUp =>
       event == 'rtc_hangup' ||

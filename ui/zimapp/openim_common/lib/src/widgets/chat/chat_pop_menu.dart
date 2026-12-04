@@ -39,7 +39,14 @@ class ChatLongPressMenu extends StatelessWidget {
         color: Get.isDarkMode
             ? Colors.black87.withAlpha(200)
             : Styles.c_0C1C33_opacity85,
-        borderRadius: BorderRadius.circular(15.r),
+        borderRadius: BorderRadius.circular(18.r),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.18),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Container(
         padding: EdgeInsets.fromLTRB(15.w, 6.h, 15.w, 3.h),

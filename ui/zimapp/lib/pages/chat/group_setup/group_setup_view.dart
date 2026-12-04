@@ -126,7 +126,7 @@ class GroupSetupPage extends StatelessWidget {
         margin: EdgeInsets.symmetric(horizontal: 10.w, vertical: 10.h),
         decoration: BoxDecoration(
           color: Styles.c_FFFFFF,
-          borderRadius: BorderRadius.circular(6.r),
+          borderRadius: BorderRadius.circular(16.r),
         ),
         child: Row(
           children: [
@@ -202,7 +202,7 @@ class GroupSetupPage extends StatelessWidget {
   Widget _buildMemberView() => Container(
         decoration: BoxDecoration(
           color: Styles.c_FFFFFF,
-          borderRadius: BorderRadius.circular(6.r),
+          borderRadius: BorderRadius.circular(16.r),
         ),
         margin: EdgeInsets.symmetric(horizontal: 10.w),
         child: Column(
@@ -246,7 +246,7 @@ class GroupSetupPage extends StatelessWidget {
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
                                     color: Styles.c_E8EAEF,
-                                    borderRadius: BorderRadius.circular(6.r),
+                                    borderRadius: BorderRadius.circular(16.r),
                                   ),
                                   child: StrRes.groupOwner.toText
                                     ..style = Styles.ts_8E9AB0_10sp
@@ -341,7 +341,7 @@ class GroupSetupPage extends StatelessWidget {
       margin: EdgeInsets.symmetric(horizontal: 10.w, vertical: 10.h),
       decoration: BoxDecoration(
         color: Styles.c_FFFFFF,
-        borderRadius: BorderRadius.circular(6.r),
+        borderRadius: BorderRadius.circular(16.r),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -394,7 +394,7 @@ class GroupSetupPage extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.translucent,
         child: Container(
-          height: 46.h,
+          height: 52.h,
           margin: EdgeInsets.symmetric(horizontal: 10.w),
           padding: EdgeInsets.symmetric(horizontal: 16.w),
           decoration: BoxDecoration(

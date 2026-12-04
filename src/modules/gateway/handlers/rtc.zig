@@ -18,6 +18,7 @@ const config_mod = @import("../../config.zig");
 const sdkws = @import("sdkws");
 
 const gw_root = @import("../root.zig");
+const message_mod = @import("../../message.zig");
 const rtc_pers = @import("../rtc_persistence.zig");
 const rtc_sfu = @import("../rtc_sfu.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
@@ -32,6 +33,7 @@ const sfu_webhook_max_body = 64 * 1024;
 
 /// `SignalResp.signal_type` values (Go rtc.proto / zim_sdk RtcSignalType).
 const signal_invite: i32 = 1;
+const signal_accept: i32 = 2;
 const signal_reject: i32 = 3;
 const signal_cancel: i32 = 5;
 
@@ -69,12 +71,22 @@ fn pushSignal(
 /// JSON payload carried in `SignalResp.data` for call-control signals.
 /// `video` distinguishes a video invite from a voice invite; `meetingName`
 /// lets the callee render the ring without a second round-trip (the client
-/// still falls back to `/rtc-meeting/info`).
-fn callDataJson(allocator: std.mem.Allocator, video: bool, meeting_name: []const u8) ![]u8 {
+/// still falls back to `/rtc-meeting/info`). `groupID` is empty for 1:1
+/// calls and lets the callee echo the group back on reject so the host gets
+/// the group "rejected" tip.
+fn callDataJson(allocator: std.mem.Allocator, video: bool, meeting_name: []const u8, group_id: []const u8) ![]u8 {
     return std.json.Stringify.valueAlloc(allocator, .{
         .video = video,
         .meetingName = meeting_name,
+        .groupID = group_id,
     }, .{});
+}
+
+/// `SignalResp.data` for an accepted call: `{"video":<bool>}` (Go rtc.proto
+/// call-control shape). The accepter's media kind tells the caller which UI
+/// to show when no SFU media plane is available.
+fn acceptDataJson(allocator: std.mem.Allocator, video: bool) ![]u8 {
+    return std.json.Stringify.valueAlloc(allocator, .{ .video = video }, .{});
 }
 
 /// Resolve the caller from the token and require meeting-host authority.
@@ -110,17 +122,62 @@ fn teardownSfuRoom(room_id: []const u8) void {
     }
 }
 
+/// Callee accepts an invite. Semantics (Phase 96):
+/// - the caller identity is the token owner (a body `userID` for another user
+///   is rejected instead of impersonated);
+/// - the accepter is added to the durable roster (idempotent; unknown/ended
+///   rooms keep the legacy 200 no-op);
+/// - one 1004 `SignalResp` with `signalType=2`, `userID=accepter` and
+///   `data={"video":<bool>}` is pushed to the host (and every other current
+///   participant, deduplicated) so the outgoing page can mark the call
+///   answered even when no SFU media is available. `video` defaults to true;
+///   clients that accepted a voice call pass `false`.
 pub fn handleRTCMeetingAccept(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const AcceptReq = struct {
         roomID: []const u8,
         userID: []const u8,
+        /// Media kind accepted; omitted = video (meeting default).
+        video: ?bool = null,
     };
     const req = ctx.bindJson(AcceptReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    _ = rtc_pers.addParticipant(req.roomID, req.userID) catch |err| {
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
+    if (!std.mem.eql(u8, caller, req.userID)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "cannot accept on behalf of another user");
+    }
+
+    const added = rtc_pers.addParticipant(req.roomID, req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
+    if (!added) return sendOk(ctx, null);
+
+    const allocator = core.getAllocator();
+    const meeting = (rtc_pers.getMeeting(req.roomID) catch null) orelse return sendOk(ctx, null);
+    // Recipients: host first (the ringing caller), then every other joined
+    // participant. The accepter is excluded (no self-echo).
+    var recipients = std.ArrayList([]const u8).empty;
+    defer recipients.deinit(allocator);
+    const host = meeting.host_user_id;
+    if (!std.mem.eql(u8, host, req.userID)) try recipients.append(allocator, host);
+    const ids = rtc_pers.getParticipantIds(req.roomID) catch &.{};
+    for (ids) |uid| {
+        if (std.mem.eql(u8, uid, req.userID)) continue;
+        var seen = false;
+        for (recipients.items) |existing| {
+            if (std.mem.eql(u8, existing, uid)) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) try recipients.append(allocator, uid);
+    }
+
+    const data = try acceptDataJson(allocator, req.video orelse true);
+    defer allocator.free(data);
+    if (recipients.items.len > 0) {
+        pushSignal(recipients.items, req.roomID, signal_accept, req.userID, data);
+    }
     return sendOk(ctx, null);
 }
 
@@ -234,6 +291,9 @@ pub fn handleRTCMeetingInvite(ctx: *http.Context, _: *GatewayRoutes.State) anyer
         video: ?bool = null,
         /// Optional override; defaults to the persisted meeting name.
         meetingName: ?[]const u8 = null,
+        /// Optional group binding. Echoed in the signal payload so the callee's
+        /// reject can tell the host this was a group meeting (group reject tip).
+        groupID: ?[]const u8 = null,
         /// Legacy caller hint. The token identity is authoritative; a
         /// mismatching value is rejected instead of impersonated.
         userID: ?[]const u8 = null,
@@ -276,7 +336,7 @@ pub fn handleRTCMeetingInvite(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     }
     if (targets.items.len == 0) return sendOk(ctx, null);
 
-    const data = try callDataJson(allocator, video, meeting_name);
+    const data = try callDataJson(allocator, video, meeting_name, req.groupID orelse "");
     defer allocator.free(data);
     pushSignal(targets.items, req.roomID, signal_invite, caller, data);
 
@@ -554,10 +614,20 @@ pub fn handleRTCMeetingRecordStop(ctx: *http.Context, _: *GatewayRoutes.State) a
 /// `SignalResp` (`signalType=3`, `userID=decliner`) so its ringing UI can stop
 /// even when media never connected. The legacy bare `rtc_reject` frame is
 /// still emitted for older local clients.
+///
+/// Group meetings additionally get a persisted 2001 business notification tip
+/// (`content={"event":"rtc_rejected","roomID":...,"userID":...,"meetingName":...}`)
+/// so the host's in-call UI can show "X declined" while the group call keeps
+/// going. "Group" is inferred from an explicit request `groupID` (threaded
+/// through the invite payload) or, as a fallback, a roster of more than two
+/// participants (host + 2 others). A 1:1 reject only uses the 1004/legacy
+/// frames — no notification row is created.
 pub fn handleRTCMeetingReject(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const RejectReq = struct {
         roomID: []const u8,
         userID: []const u8,
+        /// Group the meeting belongs to, when the invite carried one.
+        groupID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(RejectReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
@@ -574,7 +644,7 @@ pub fn handleRTCMeetingReject(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const allocator = core.getAllocator();
     const meeting = rtc_pers.getMeeting(req.roomID) catch null;
     const meeting_name: []const u8 = if (meeting) |m| m.meeting_name else "";
-    const data = try callDataJson(allocator, false, meeting_name);
+    const data = try callDataJson(allocator, false, meeting_name, req.groupID orelse "");
     defer allocator.free(data);
     pushSignal(&.{host}, req.roomID, signal_reject, caller, data);
 
@@ -586,7 +656,44 @@ pub fn handleRTCMeetingReject(ctx: *http.Context, _: *GatewayRoutes.State) anyer
         defer allocator.free(legacy);
         ws_module.pushToUser(host, legacy);
     } else |_| {}
+
+    // A group invitee declining must not end the meeting; the host only needs
+    // an in-call tip. Persisted as a single-target business notification (2001)
+    // so it also reaches a host that reconnects, and the SDKs surface `rtc_*`
+    // business notifications on the RTC stream instead of caching them as chat
+    // content.
+    const group_id = req.groupID orelse "";
+    const participant_ids = rtc_pers.getParticipantIds(req.roomID) catch &[_][]const u8{};
+    if (group_id.len > 0 or participant_ids.len > 2) {
+        sendGroupRejectTip(allocator, req.roomID, req.userID, meeting_name, host);
+    }
     return sendOk(ctx, null);
+}
+
+/// Persist + push the group "rejected" tip to the host. Best-effort: the 1004
+/// reject signal already stopped the ringing UI, and a failed tip must not turn
+/// a successful reject into an HTTP error.
+fn sendGroupRejectTip(
+    allocator: std.mem.Allocator,
+    room_id: []const u8,
+    decliner: []const u8,
+    meeting_name: []const u8,
+    host: []const u8,
+) void {
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .event = "rtc_rejected",
+        .roomID = room_id,
+        .userID = decliner,
+        .meetingName = meeting_name,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    _ = message_mod.sendNotification("system", host, "", .business_notification, content) catch |err| {
+        core.logJson(.{
+            .event = "rtc_group_reject_tip_failed",
+            .room = room_id,
+            .err = @errorName(err),
+        });
+    };
 }
 
 /// Host cancels the call before (or while) it rings:
@@ -621,7 +728,7 @@ pub fn handleRTCMeetingCancel(ctx: *http.Context, _: *GatewayRoutes.State) anyer
         .cancelled => |cancelled| {
             const allocator = core.getAllocator();
             if (cancelled.recipients.len > 0) {
-                const data = try callDataJson(allocator, false, cancelled.meeting.meeting_name);
+                const data = try callDataJson(allocator, false, cancelled.meeting.meeting_name, "");
                 defer allocator.free(data);
                 pushSignal(cancelled.recipients, req.roomID, signal_cancel, caller, data);
 

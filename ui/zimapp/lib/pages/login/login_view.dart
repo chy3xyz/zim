@@ -5,7 +5,10 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
 
+import '../../theme/app_tokens.dart';
 import '../../utils/auth/third_party_login_widget.dart';
+import '../../widgets/app_backdrop.dart';
+import '../../widgets/app_buttons.dart';
 import 'login_logic.dart';
 
 class LoginPage extends StatelessWidget {
@@ -15,19 +18,22 @@ class LoginPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      child: TouchCloseSoftKeyboard(
-        isGradientBg: true,
-        child: _buildLayout(),
+    return AppBrandBackdrop(
+      child: Material(
+        color: Colors.transparent,
+        child: TouchCloseSoftKeyboard(
+          child: _buildLayout(context),
+        ),
       ),
     );
   }
 
   /// Build page layout
-  Widget _buildLayout() {
+  Widget _buildLayout(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: 24.h),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: constraints.maxHeight,
@@ -35,11 +41,11 @@ class LoginPage extends StatelessWidget {
             child: IntrinsicHeight(
               child: Column(
                 children: [
-                  _buildHeader(),
-                  _buildLoginForm(),
+                  _buildHeader(context),
+                  _buildLoginCard(context),
                   _buildRegisterLink(),
                   const Spacer(),
-                  _buildVersionInfo(),
+                  _buildVersionInfo(context),
                 ],
               ),
             ),
@@ -49,52 +55,113 @@ class LoginPage extends StatelessWidget {
     );
   }
 
-  /// Build page header
-  Widget _buildHeader() {
-    return Column(
-      children: [
-        88.verticalSpace,
-        _buildLogo(),
-        40.verticalSpace,
-      ],
+  /// Brand mark + welcome copy with a gentle entrance.
+  Widget _buildHeader(BuildContext context) {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final scheme = Theme.of(context).colorScheme;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 520),
+      curve: AppCurves.emphasized,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.only(top: 78.h),
+        child: Column(
+          children: [
+            GestureDetector(
+              onDoubleTap: logic.configService,
+              child: Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppRadii.xl + 5),
+                  color: scheme.surface.withValues(alpha: 0.62),
+                  border: Border.all(
+                    color: scheme.surface.withValues(alpha: 0.85),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.brand.withValues(alpha: 0.22),
+                      blurRadius: 30,
+                      offset: const Offset(0, 12),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(AppRadii.xl),
+                  child: Image.asset(
+                    ImageRes.loginLogo,
+                    package: 'openim_common',
+                    width: 76.w,
+                    height: 76.w,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              StrRes.welcome,
+              style: AppTypography.headline.copyWith(
+                color: scheme.onSurface,
+                fontSize: 22,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  /// Build logo section
-  Widget _buildLogo() {
-    return Column(
-      children: [
-        ImageRes.loginLogo.toImage
-          ..width = 80.w
-          ..height = 80.h
-          ..onDoubleTap = logic.configService,
-        StrRes.welcome.toText..style = Styles.ts_0089FF_17sp_semibold,
-      ],
-    );
-  }
-
-  /// Build login form
-  Widget _buildLoginForm() {
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 32.w),
+  /// Form surface card: tabs + credentials + primary CTA.
+  Widget _buildLoginCard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: EdgeInsets.fromLTRB(24.w, 28.h, 24.w, 0),
+      padding: EdgeInsets.fromLTRB(20.w, 18.h, 20.w, 20.h),
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: 0.86),
+        borderRadius: BorderRadius.circular(AppRadii.xl),
+        border: Border.all(color: scheme.outline.withValues(alpha: 0.7)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
       child: Column(
         children: [
-          _buildTabView(),
-          46.verticalSpace,
-          _buildLoginButton(),
+          _buildTabView(context),
+          const SizedBox(height: AppSpacing.md),
+          Obx(
+            () => AppPrimaryButton(
+              label: StrRes.login,
+              onPressed: logic.enabled.value ? logic.login : null,
+              enabled: logic.enabled.value,
+            ),
+          ),
         ],
       ),
     );
   }
 
-  /// Build tab view
-  Widget _buildTabView() {
+  /// Tab view with phone / email / account credentials.
+  Widget _buildTabView(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
     return SizedBox(
-      height: 222.h,
-      width: 300.w,
+      height: 214.h * scale,
+      width: double.infinity,
       child: Column(
         children: [
-          _buildTabBar(),
+          _buildTabBar(context),
           Flexible(child: _buildTabBarView()),
         ],
       ),
@@ -102,19 +169,20 @@ class LoginPage extends StatelessWidget {
   }
 
   /// Build tab bar
-  Widget _buildTabBar() {
-    return TabBar(
-      tabs: LoginType.values.map((e) => Tab(text: e.name)).toList(),
-      controller: logic.tabController,
-      isScrollable: true,
-      indicatorColor: Styles.c_0089FF,
-      labelColor: Styles.c_0089FF,
-      tabAlignment: TabAlignment.start,
-      labelPadding: const EdgeInsets.only(right: 16),
-      overlayColor: WidgetStateProperty.all(Colors.transparent),
-      dividerHeight: 0.1,
-      onTap: _handleTabTap,
-    );
+  Widget _buildTabBar(BuildContext context) {
+    return Obx(() => TabBar(
+          tabs: LoginType.values.map((e) => Tab(text: e.name)).toList(),
+          controller: logic.tabController,
+          isScrollable: true,
+          indicatorColor: Styles.c_0089FF,
+          labelColor: Styles.c_0089FF,
+          unselectedLabelColor: Theme.of(context).colorScheme.onSurfaceVariant,
+          tabAlignment: TabAlignment.start,
+          labelPadding: const EdgeInsets.only(right: 16),
+          overlayColor: WidgetStateProperty.all(Colors.transparent),
+          dividerHeight: 0.5,
+          onTap: _handleTabTap,
+        ));
   }
 
   /// Handle tab tap
@@ -145,9 +213,9 @@ class LoginPage extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _buildAccountInputField(type),
-        8.verticalSpace,
+        const SizedBox(height: AppSpacing.xs),
         _buildPasswordOrVerificationSection(),
-        10.verticalSpace,
+        const SizedBox(height: AppSpacing.xxs),
         _buildBottomActionRow(),
       ],
     );
@@ -239,26 +307,17 @@ class LoginPage extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _buildAccountInputField(LoginType.account),
-        8.verticalSpace,
+        const SizedBox(height: AppSpacing.xs),
         _buildPasswordInputField(),
       ],
     );
-  }
-
-  /// Build login button
-  Widget _buildLoginButton() {
-    return Obx(() => Button(
-          text: StrRes.login,
-          enabled: logic.enabled.value,
-          onTap: logic.login,
-        ));
   }
 
   /// Build register link
   Widget _buildRegisterLink() {
     return Column(
       children: [
-        16.verticalSpace,
+        const SizedBox(height: AppSpacing.md),
         Obx(() => Visibility(
               visible: logic.loginType.value != LoginType.account,
               child: _buildRegisterRichText(),
@@ -339,13 +398,16 @@ class LoginPage extends StatelessWidget {
   }
 
   /// Build version info
-  Widget _buildVersionInfo() {
+  Widget _buildVersionInfo(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
-        32.verticalSpace,
-        Obx(() =>
-            logic.versionInfo.value.toText..style = Styles.ts_0C1C33_14sp),
-        32.verticalSpace,
+        24.verticalSpace,
+        Obx(() => logic.versionInfo.value.toText
+          ..style = AppTypography.caption.copyWith(
+            color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+          )),
+        28.verticalSpace,
       ],
     );
   }

@@ -160,7 +160,7 @@ class _ConfirmationDialogWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(12.r),
+      borderRadius: BorderRadius.circular(22.r),
       child: Container(
         width: 300.w,
         color: Styles.c_FFFFFF,
@@ -195,7 +195,9 @@ class _ConfirmationDialogWidget extends StatelessWidget {
                   content,
                   textAlign: TextAlign.center,
                   style: Styles.ts_0C1C33_17sp.copyWith(
-                    color: const Color(0xFF666666),
+                    fontSize: 15.sp,
+                    color: Styles.c_8E9AB0,
+                    height: 1.4,
                   ),
                 ),
               ),
@@ -217,11 +219,16 @@ class _ConfirmationDialogWidget extends StatelessWidget {
                 Container(
                   color: Styles.c_E8EAEF,
                   width: 0.5.w,
-                  height: 48.h,
+                  height: 52.h,
                 ),
                 _buildButton(
                   text: confirmText,
-                  textStyle: Styles.ts_0089FF_17sp,
+                  textStyle: Styles.ts_0C1C33_17sp.copyWith(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF7FC4FF)
+                        : const Color(0xFF0068E6),
+                    fontWeight: FontWeight.w600,
+                  ),
                   onTap: onConfirm,
                 ),
               ],
@@ -244,7 +251,8 @@ class _ConfirmationDialogWidget extends StatelessWidget {
             decoration: BoxDecoration(
               color: Styles.c_FFFFFF,
             ),
-            height: 48.h,
+            constraints: BoxConstraints(minHeight: 52.h),
+            padding: EdgeInsets.symmetric(vertical: 8.h),
             alignment: Alignment.center,
             child: Text(
               text,

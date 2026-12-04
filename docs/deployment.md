@@ -143,9 +143,14 @@ CONFIRM=yes DATABASE_URL=postgres://zim:***@db:5432/zim \
 
 建议：
 
-- 每日全量 + WAL 归档（PITR），RPO ≤ 5 分钟。
+- 每日全量 + WAL 归档（PITR），`archive_timeout=60` 下 RPO ≤ 60s；完整方案见 `docs/pitr.md`：
+  `deploy/postgres/pitr/`（WAL-G 配置、basebackup/restore/retention、
+  `docker-compose.pitr.yaml`）。快速启用：
+  ```bash
+  PITR=1 PGDATA=/var/lib/postgresql/16/main scripts/backup.sh
+  ```
 - 备份与数据库分离存储（对象存储/另一可用区）。
-- 每季度做一次**恢复演练**，并记录恢复耗时。
+- 每季度做一次**恢复演练**（`docs/pitr.md` §6），并记录恢复耗时。
 
 ## 7. 部署
 

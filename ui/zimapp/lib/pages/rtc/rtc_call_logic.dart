@@ -98,6 +98,11 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   /// broadcast stream; tests inject their own controller.
   final Stream<RtcSignal>? signalStream;
 
+  /// Polling cadence for `/rtc-meeting/participants` while an outgoing
+  /// signalling-only call is still ringing. The roster is the fallback
+  /// "answered" detector when no SFU media plane exists. Disabled when zero.
+  final Duration participantsPollInterval;
+
   /// Send a clickable meeting card into the originating chat after creating
   /// the room. The `/rtc-meeting/invite` call in [_inviteSilently] is the
   /// real-time ring (the SDK surfaces the `rtc_invite` frame / 1004 signal);
@@ -113,6 +118,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     this.manageAudioSession = true,
     this.sendMeetingCard = true,
     this.signalStream,
+    this.participantsPollInterval = const Duration(seconds: 3),
   })  : _api = api ?? const HttpRtcApiClient(),
         _media = media ?? RtcMediaServiceFactory.create(),
         _profileResolver = profileResolver,
@@ -144,12 +150,26 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   /// Human-readable reason for [dismissRequested] (toast text).
   final peerEndReason = ''.obs;
 
+  /// True once the peer answered: first remote SFU media, a 1004 accept
+  /// signal (type=2), or a non-empty `/rtc-meeting/participants` roster while
+  /// ringing. Reactive so the page's ringing label updates.
+  final answered = false.obs;
+
+  /// Last group tip ("X declined the invite", `rtc_rejected` 2001). The group
+  /// call keeps going; the page may show this as a transient banner/toast.
+  final rejectedTip = ''.obs;
+
   final _profiles = <String, String>{};
   final _profileAttempts = <String>{};
   final _serverMuted = <String>{};
   final _kicked = <String>{};
 
+  /// Remote identities learned from the durable roster while there is no SFU
+  /// media plane (participants polling / accept signal).
+  final _signallingRoster = <String>{};
+
   Timer? _timer;
+  Timer? _pollTimer;
   StreamSubscription<RtcSignal>? _signalSub;
   bool _started = false;
   bool _leaving = false;
@@ -159,19 +179,17 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   bool _listenersAttached = false;
   bool _cameraPausedByLifecycle = false;
   bool _syncing = false;
-
-  /// True once a remote participant has been observed (media plane) or the
-  /// call otherwise reached the peer. Cleared for every new outgoing call.
-  bool _answered = false;
+  bool _polling = false;
 
   bool get isBusy =>
       status.value == RtcCallStatus.preparing ||
       status.value == RtcCallStatus.connecting;
 
   /// Outgoing call is still ringing: the room was created by us and no remote
-  /// participant has appeared yet. Leaving in this state calls
-  /// `/rtc-meeting/cancel` so invitees stop ringing and the room is closed.
-  bool get isRinging => !args.isJoin && !_answered;
+  /// participant has answered yet (no media, no accept signal, no roster
+  /// entry). Leaving in this state calls `/rtc-meeting/cancel` so invitees
+  /// stop ringing and the room is closed.
+  bool get isRinging => !args.isJoin && !answered.value;
 
   /// Media kind announced by `/rtc-meeting/invite`: 1:1 calls follow
   /// [RtcCallArgs.video], group meetings are always video.
@@ -346,6 +364,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
       status.value = RtcCallStatus.signallingOnly;
       _startTimer();
       _rebuildParticipants();
+      _maybeStartParticipantsPoll();
       return;
     }
 
@@ -380,6 +399,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     status.value = RtcCallStatus.connected;
     errorMessage.value = '';
     _startTimer();
+    _stopParticipantsPoll();
     _syncMedia();
   }
 
@@ -541,6 +561,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
         roomID: roomID.value,
         userIDs: targets,
         video: inviteVideo,
+        groupID: args.groupID,
       );
       _toast('已发送会议邀请');
     } catch (e) {
@@ -607,6 +628,8 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     if (_leaving) return;
     _leaving = true;
     _stopTimer();
+    _stopParticipantsPoll();
+    _signallingRoster.clear();
     if (roomID.value.isNotEmpty) {
       try {
         if (endMeeting) {
@@ -674,6 +697,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     if (_shutdown) return;
     _shutdown = true;
     _stopTimer();
+    _stopParticipantsPoll();
     if (_observerAdded) {
       WidgetsBinding.instance.removeObserver(this);
       _observerAdded = false;
@@ -715,14 +739,26 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     if (sub != null) unawaited(sub.cancel());
   }
 
-  /// Call-control surface for the outgoing page: a reject (3) or cancel (5)
-  /// for our room ends the call locally and asks the page to dismiss.
+  /// Call-control surface for the outgoing page:
+  /// - accept (2) marks the call answered (signalling-only deployments);
+  /// - group `rtc_rejected` tips surface as a transient note, never ending the
+  ///   call;
+  /// - reject (3) or cancel (5) for our room ends the call locally and asks
+  ///   the page to dismiss.
   void _onRtcSignal(RtcSignal signal) {
     if (_shutdown || _leaving || status.value == RtcCallStatus.ended) return;
     final room = roomID.value;
     if (room.isEmpty || signal.roomID != room) return;
     final self = myUserID;
     if (self.isNotEmpty && signal.fromUserID == self) return;
+    if (signal.isAccept) {
+      _onPeerAccepted(signal.fromUserID);
+      return;
+    }
+    if (signal.isRejectedTip) {
+      _onRejectedTip(signal);
+      return;
+    }
     if (signal.isReject) {
       // A group invitee declining must not tear down a call that somebody
       // else already answered; it only stops a still-ringing outgoing call.
@@ -734,6 +770,28 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     } else if (signal.isCancel) {
       _endFromPeer('对方已取消');
     }
+  }
+
+  void _onPeerAccepted(String userID) {
+    if (userID.isNotEmpty) _mergeSignallingRoster([userID]);
+    _markAnswered();
+  }
+
+  /// Group-meeting note: one invitee declined, the call continues.
+  void _onRejectedTip(RtcSignal signal) {
+    final payload = signal.dataJson;
+    final raw = signal.fromUserID.isNotEmpty
+        ? signal.fromUserID
+        : '${payload['userID'] ?? ''}';
+    final name = raw.isEmpty ? '成员' : _displayName(raw, '');
+    rejectedTip.value = '$name 拒绝了邀请';
+    _toast(rejectedTip.value);
+  }
+
+  void _markAnswered() {
+    _stopParticipantsPoll();
+    if (answered.value) return;
+    answered.value = true;
   }
 
   void _cancelRingingRoom() {
@@ -752,6 +810,8 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     if (_shutdown || _leaving || status.value == RtcCallStatus.ended) return;
     _leaving = true;
     _stopTimer();
+    _stopParticipantsPoll();
+    _signallingRoster.clear();
     peerEndReason.value = message;
     status.value = RtcCallStatus.ended;
     participants.clear();
@@ -806,7 +866,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     try {
       final localMedia = _media.localParticipant.value;
       final remoteMedia = _media.participants.value;
-      if (remoteMedia.isNotEmpty) _answered = true;
+      if (remoteMedia.isNotEmpty) _markAnswered();
       final list = <RtcCallParticipant>[
         RtcCallParticipant(
           userID: myUserID,
@@ -838,6 +898,9 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
           ),
         );
       }
+      // Signalling-only rooms have no SFU media rows: append the roster
+      // entries learned from the participants endpoint / accept signals.
+      if (remoteMedia.isEmpty) _appendSignallingRoster(list, hostUserID);
       participants.assignAll(list);
 
       localVideoTrack.value = localMedia?.cameraTrack;
@@ -865,10 +928,13 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
   }
 
   void _resolveMissingProfiles(List<RtcParticipantMedia> media) {
+    _resolveProfiles(media.map((e) => e.identity));
+  }
+
+  void _resolveProfiles(Iterable<String> ids) {
     final resolver = _profileResolver;
-    if (resolver == null || media.isEmpty) return;
-    final missing = media
-        .map((e) => e.identity)
+    if (resolver == null) return;
+    final missing = ids
         .where((id) =>
             id.isNotEmpty &&
             id != myUserID &&
@@ -891,10 +957,11 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
 
   void _rebuildParticipants() {
     // Without media (signalling-only / pre-connect) the list still needs the
-    // local row so the participant sheet is never empty.
+    // local row so the participant sheet is never empty; roster entries from
+    // participants polling are appended when known.
     if (_media.localParticipant.value == null &&
         _media.participants.value.isEmpty) {
-      participants.assignAll([
+      final list = <RtcCallParticipant>[
         RtcCallParticipant(
           userID: myUserID,
           name: myName,
@@ -903,10 +970,90 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
           isCameraOn: cameraOn.value,
           isHost: isHost.value,
         ),
-      ]);
+      ];
+      _appendSignallingRoster(list, meeting.value?.hostUserID ?? '');
+      participants.assignAll(list);
       return;
     }
     _syncMedia();
+  }
+
+  void _appendSignallingRoster(
+    List<RtcCallParticipant> list,
+    String hostUserID,
+  ) {
+    for (final id in _signallingRoster) {
+      if (id.isEmpty || id == myUserID || _kicked.contains(id)) continue;
+      var present = false;
+      for (final participant in list) {
+        if (participant.userID == id) {
+          present = true;
+          break;
+        }
+      }
+      if (present) continue;
+      list.add(
+        RtcCallParticipant(
+          userID: id,
+          name: _displayName(id, ''),
+          isHost: hostUserID.isNotEmpty && id == hostUserID,
+        ),
+      );
+    }
+  }
+
+  // ─── Signalling-only answered detection ───
+  //
+  // No SFU media means no participant events: the durable room roster is the
+  // only source of truth. Poll it while the outgoing call rings; stop as soon
+  // as the call is answered (1004 type=2, roster entry, media) or ends.
+
+  void _maybeStartParticipantsPoll() {
+    if (_shutdown || _leaving || args.isJoin) return;
+    if (participantsPollInterval <= Duration.zero) return;
+    if (!isSignallingOnly || !isRinging || roomID.value.isEmpty) return;
+    _pollTimer ??= Timer.periodic(participantsPollInterval, (_) {
+      unawaited(_pollParticipants());
+    });
+  }
+
+  Future<void> _pollParticipants() async {
+    if (_shutdown || _leaving || !isRinging || roomID.value.isEmpty) {
+      _stopParticipantsPoll();
+      return;
+    }
+    if (_polling) return;
+    _polling = true;
+    try {
+      final ids = await _api.meetingParticipants(roomID.value);
+      if (_shutdown || _leaving) return;
+      final remote = ids
+          .where((id) => id.isNotEmpty && id != myUserID)
+          .toList(growable: false);
+      if (remote.isEmpty) return;
+      _mergeSignallingRoster(remote);
+      _markAnswered();
+    } catch (e) {
+      Logger.print('RTC participants poll failed: $e');
+    } finally {
+      _polling = false;
+    }
+  }
+
+  void _mergeSignallingRoster(Iterable<String> ids) {
+    var changed = false;
+    for (final id in ids) {
+      if (id.isEmpty || id == myUserID) continue;
+      if (_signallingRoster.add(id)) changed = true;
+    }
+    if (!changed) return;
+    _rebuildParticipants();
+    _resolveProfiles(_signallingRoster);
+  }
+
+  void _stopParticipantsPoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
   }
 
   Future<void> _inviteSilently(List<String> userIDs) async {
@@ -916,6 +1063,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
         roomID: roomID.value,
         userIDs: userIDs,
         video: inviteVideo,
+        groupID: args.groupID,
       );
     } catch (e) {
       Logger.print('RTC auto-invite failed: $e');
@@ -966,6 +1114,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
 
   void _fail(Object e) {
     _stopTimer();
+    _stopParticipantsPoll();
     errorMessage.value = _messageOf(e);
     status.value = RtcCallStatus.error;
   }

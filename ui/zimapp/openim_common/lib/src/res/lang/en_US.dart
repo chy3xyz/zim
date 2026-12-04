@@ -756,4 +756,7 @@ const Map<String, String> errorMessages = {
   '200003': 'Meeting auth check permission error',
   '200004': 'The meeting has ended',
   '100010': 'The login status has expired and you need to log in again',
+  'noConversationsYet': 'No conversations yet',
+  'noConversationsHint': 'Start a chat from Contacts or tap + to create a group.',
+  'chooseCallType': 'Choose a call type',
 };

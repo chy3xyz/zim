@@ -7,6 +7,7 @@ import 'package:openim_common/openim_common.dart';
 import 'core/bindings/init_binding.dart';
 import 'core/controller/theme_controller.dart';
 import 'core/theme/app_themes.dart';
+import 'theme/app_page_transition.dart';
 import 'routes/app_pages.dart';
 import 'routes/route_observer.dart';
 import 'widgets/app_view.dart';
@@ -59,6 +60,7 @@ class _ChatAppState extends State<ChatApp> {
         theme: AppThemes.lightTheme,
         darkTheme: AppThemes.darkTheme,
         themeMode: themeController.themeMode,
+        customTransition: AppPageTransition(),
       ),
     );
   }

@@ -88,9 +88,10 @@ class ChatToolBox extends StatelessWidget {
           crossAxisSpacing: 10.w,
           mainAxisSpacing: 2.h,
         ),
-        itemBuilder: (_, index) {
+        itemBuilder: (context, index) {
           final item = items.elementAt(index);
           return _buildItemView(
+            context: context,
             icon: item.icon,
             text: item.text,
             onTap: item.onTap,
@@ -142,19 +143,41 @@ class ChatToolBox extends StatelessWidget {
   }
 
   Widget _buildItemView({
+    required BuildContext context,
     required String text,
     required String icon,
     Function()? onTap,
   }) =>
-      Column(
-        children: [
-          icon.toImage
-            ..width = 58.w
-            ..height = 58.h
-            ..onTap = onTap,
-          10.verticalSpace,
-          text.toText..style = Styles.ts_0C1C33_12sp,
-        ],
+      InkWell(
+        onTap: onTap == null ? null : () => onTap(),
+        borderRadius: BorderRadius.circular(16.r),
+        child: Column(
+          children: [
+            Container(
+              width: 58.w,
+              height: 58.h,
+              padding: EdgeInsets.all(12.w),
+              decoration: BoxDecoration(
+                color: Styles.c_FFFFFF,
+                borderRadius: BorderRadius.circular(16.r),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: icon.toImage
+                ..width = 34.w
+                ..height = 34.h,
+            ),
+            8.verticalSpace,
+            text.toText
+              ..style = Styles.ts_0C1C33_12sp
+              ..maxLines = 1,
+          ],
+        ),
       );
 }
 

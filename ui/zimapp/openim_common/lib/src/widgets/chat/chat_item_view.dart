@@ -15,10 +15,10 @@ double videoWidth = 120.w;
 double locationWidth = 220.w;
 
 BorderRadius borderRadius(bool isISend) => BorderRadius.only(
-      topLeft: Radius.circular(isISend ? 6.r : 0),
-      topRight: Radius.circular(isISend ? 0 : 6.r),
-      bottomLeft: Radius.circular(6.r),
-      bottomRight: Radius.circular(6.r),
+      topLeft: Radius.circular(isISend ? 18.r : 5.r),
+      topRight: Radius.circular(isISend ? 5.r : 18.r),
+      bottomLeft: Radius.circular(18.r),
+      bottomRight: Radius.circular(18.r),
     );
 
 class MsgStreamEv<T> {

@@ -166,6 +166,44 @@ void main() {
     expect(chat, isEmpty);
   });
 
+  test(
+      'rtc group reject tip (rtc_rejected 2001) is surfaced without chat delivery',
+      () async {
+    final channel = ZimSdkMethodChannel();
+    final received = <RtcSignal>[];
+    final chat = <Message>[];
+    await channel.invokeMethod('setRtcSignalListener', {
+      'ManagerName': 'imManager',
+      'listener': OnRtcSignalListener(onRtcSignal: received.add),
+    });
+    final advanced = OnAdvancedMsgListener();
+    advanced.onRecvNewMessage = chat.add;
+    await channel.invokeMethod('setAdvancedMsgListener', {
+      'ManagerName': 'messageManager',
+      'listener': advanced,
+    });
+
+    await channel.handlePush({
+      'reqIdentifier': 2001,
+      'data': base64Encode(_msgData(
+        sendID: 'system',
+        content: '{"event":"rtc_rejected","roomID":"room-1",'
+            '"userID":"user-b","meetingName":"Team call"}',
+      )),
+    });
+
+    expect(received, hasLength(1));
+    expect(received.single.roomID, 'room-1');
+    expect(received.single.fromUserID, 'user-b');
+    expect(received.single.event, 'rtc_rejected');
+    expect(received.single.isRejectedTip, isTrue);
+    // Non-terminal: it must not be treated as a 1:1 reject/hangup.
+    expect(received.single.isReject, isFalse);
+    expect(received.single.isEnding, isFalse);
+    expect(received.single.dataJson['meetingName'], 'Team call');
+    expect(chat, isEmpty);
+  });
+
   test('malformed 1004 payload is ignored', () async {
     final channel = ZimSdkMethodChannel();
     final received = <RtcSignal>[];

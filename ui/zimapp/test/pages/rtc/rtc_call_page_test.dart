@@ -212,4 +212,19 @@ void main() {
 
     await logic.shutdown();
   });
+
+  testWidgets('group reject tip banner is rendered in the call page',
+      (tester) async {
+    await setSurface(tester);
+    final logic = buildTestLogic();
+    logic.status.value = RtcCallStatus.signallingOnly;
+    logic.roomID.value = 'room_signal';
+    logic.rejectedTip.value = 'u3 拒绝了邀请';
+
+    await tester.pumpWidget(wrap(logic));
+
+    expect(find.text('u3 拒绝了邀请'), findsOneWidget);
+
+    await logic.shutdown();
+  });
 }

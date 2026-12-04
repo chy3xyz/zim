@@ -3502,6 +3502,229 @@ test "handler contract: rtc reject pushes 1004 signalType=3 to host" {
     try std.testing.expect(try rtc_pers.closeMeeting(room_id, host));
 }
 
+test "handler contract: rtc accept pushes 1004 signalType=2 to the host" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const rtc_h = @import("modules/gateway/handlers/rtc.zig");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    g_rtc_capture.reset();
+    rtc_h.setSignalObserver(captureRtcSignal);
+    defer rtc_h.setSignalObserver(null);
+
+    const host = try ctx.register("rtc_accept_host");
+    const callee = try ctx.register("rtc_accept_callee");
+    const host_tok = try auth_mod.loginWithPassword(host, "test1234", 1);
+    const callee_tok = try auth_mod.loginWithPassword(callee, "test1234", 1);
+    const arena = ctx.arena_ptr.allocator();
+    const room_id = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_id, host, "accept room");
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    // Impersonation is rejected before any signal/roster change.
+    const spoof_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\",\"video\":false}}", .{ room_id, callee });
+    var spoof = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/accept", .{
+        .body = spoof_body,
+        .headers = &.{.{ "token", host_tok.token }},
+    });
+    defer spoof.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, spoof.body, "\"errCode\":10005") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+    try std.testing.expect(!rtc_pers.participantExists(room_id, callee));
+
+    // Voice accept: callee joins the roster + host gets one 1004 type=2.
+    var accepted = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/accept", .{
+        .body = spoof_body,
+        .headers = &.{.{ "token", callee_tok.token }},
+    });
+    defer accepted.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, accepted.body, "\"errCode\":0") != null);
+    try std.testing.expect(rtc_pers.participantExists(room_id, callee));
+
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.calls);
+    try std.testing.expectEqual(@as(i32, 2), g_rtc_capture.signal_type);
+    try std.testing.expectEqualStrings(callee, g_rtc_capture.fromUser());
+    try std.testing.expectEqualStrings(room_id, g_rtc_capture.roomID());
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.target_count);
+    try std.testing.expect(g_rtc_capture.hasTarget(host));
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"video\":false") != null);
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"meetingName\"") == null);
+
+    // `video` omitted defaults to true (meeting default); re-accept is
+    // idempotent for the roster but re-announces the answer.
+    g_rtc_capture.reset();
+    const default_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_id, callee });
+    var defaulted = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/accept", .{
+        .body = default_body,
+        .headers = &.{.{ "token", callee_tok.token }},
+    });
+    defer defaulted.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, defaulted.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(usize, 1), g_rtc_capture.calls);
+    try std.testing.expectEqual(@as(i32, 2), g_rtc_capture.signal_type);
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"video\":true") != null);
+
+    // Unknown/ended room: legacy 200 no-op, no signal, no roster row.
+    g_rtc_capture.reset();
+    const missing_body = try std.fmt.allocPrint(arena, "{{\"roomID\":\"room_missing\",\"userID\":\"{s}\"}}", .{callee});
+    var missing = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/accept", .{
+        .body = missing_body,
+        .headers = &.{.{ "token", callee_tok.token }},
+    });
+    defer missing.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, missing.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+    try std.testing.expect(!rtc_pers.participantExists("room_missing", callee));
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_id, host));
+}
+
+test "handler contract: rtc group reject persists a 2001 rtc_rejected tip" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const rtc_h = @import("modules/gateway/handlers/rtc.zig");
+    const zent = @import("zent");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    const host = try ctx.register("rtc_gtip_host");
+    const member = try ctx.register("rtc_gtip_member");
+    const joiner = try ctx.register("rtc_gtip_joiner");
+    const decliner = try ctx.register("rtc_gtip_decliner");
+    const decliner_tok = try auth_mod.loginWithPassword(decliner, "test1234", 1);
+    const arena = ctx.arena_ptr.allocator();
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    g_rtc_capture.reset();
+    rtc_h.setSignalObserver(captureRtcSignal);
+    defer rtc_h.setSignalObserver(null);
+
+    const CountRow = struct { n: i64 };
+    const TipRow = struct { receiver_id: []const u8, content: []const u8 };
+    const count_tips = struct {
+        fn call(
+            drv: zent.sql_driver.Driver,
+            room: []const u8,
+        ) !i64 {
+            const pattern = try std.fmt.allocPrint(core.getAllocator(), "%{s}%", .{room});
+            defer core.getAllocator().free(pattern);
+            const row = (try zent.sql_scan.queryOne(
+                CountRow,
+                core.getAllocator(),
+                drv,
+                "SELECT COUNT(*) AS n FROM messages WHERE content_type = 2001 AND content LIKE $1",
+                &.{.{ .string = pattern }},
+            )) orelse return 0;
+            return row.n;
+        }
+    }.call;
+
+    // Case 1: group inferred from the roster (>2 participants), no groupID.
+    const room_a = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_a, host, "group reject room");
+    try std.testing.expect(try rtc_pers.addParticipant(room_a, member));
+    try std.testing.expect(try rtc_pers.addParticipant(room_a, joiner));
+
+    const reject_a = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_a, decliner });
+    var rejected = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/reject", .{
+        .body = reject_a,
+        .headers = &.{.{ "token", decliner_tok.token }},
+    });
+    defer rejected.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, rejected.body, "\"errCode\":0") != null);
+
+    // 1004 type=3 still targets the host; the tip is a persisted 2001 row.
+    try std.testing.expectEqual(@as(i32, 3), g_rtc_capture.signal_type);
+    try std.testing.expect(g_rtc_capture.hasTarget(host));
+
+    try std.testing.expectEqual(@as(i64, 1), try count_tips(zent_db.getDriver().?, room_a));
+    const pattern_a = try std.fmt.allocPrint(arena, "%{s}%", .{room_a});
+    const tip = (try zent.sql_scan.queryOne(
+        TipRow,
+        allocator,
+        zent_db.getDriver().?,
+        "SELECT receiver_id, content FROM messages WHERE content_type = 2001 AND content LIKE $1 ORDER BY create_time DESC LIMIT 1",
+        &.{.{ .string = pattern_a }},
+    )).?;
+    defer allocator.free(tip.receiver_id);
+    defer allocator.free(tip.content);
+    try std.testing.expectEqualStrings(host, tip.receiver_id);
+    try std.testing.expect(std.mem.indexOf(u8, tip.content, "\"event\":\"rtc_rejected\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tip.content, room_a) != null);
+    try std.testing.expect(std.mem.indexOf(u8, tip.content, decliner) != null);
+    try std.testing.expect(std.mem.indexOf(u8, tip.content, "\"meetingName\":\"group reject room\"") != null);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_a, host));
+
+    // Case 2: groupID on the request marks a group meeting even with a
+    // 2-participant roster (host + one joined callee).
+    g_rtc_capture.reset();
+    const room_b = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_b, host, "group id room");
+    try std.testing.expect(try rtc_pers.addParticipant(room_b, member));
+
+    const reject_b = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\",\"groupID\":\"g_rtc_1\"}}", .{ room_b, decliner });
+    var rejected_b = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/reject", .{
+        .body = reject_b,
+        .headers = &.{.{ "token", decliner_tok.token }},
+    });
+    defer rejected_b.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, rejected_b.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(i64, 1), try count_tips(zent_db.getDriver().?, room_b));
+
+    // The 1004 reject payload echoes groupID so clients can keep context.
+    try std.testing.expect(std.mem.indexOf(u8, g_rtc_capture.payload(), "\"groupID\":\"g_rtc_1\"") != null);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_b, host));
+
+    // Case 3: a plain 1:1 reject (2 participants, no groupID) creates no tip.
+    g_rtc_capture.reset();
+    const room_c = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_c, host, "one to one room");
+    const reject_c = try std.fmt.allocPrint(arena, "{{\"roomID\":\"{s}\",\"userID\":\"{s}\"}}", .{ room_c, decliner });
+    var rejected_c = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/rtc-meeting/reject", .{
+        .body = reject_c,
+        .headers = &.{.{ "token", decliner_tok.token }},
+    });
+    defer rejected_c.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, rejected_c.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(i64, 0), try count_tips(zent_db.getDriver().?, room_c));
+    try std.testing.expectEqual(@as(i32, 3), g_rtc_capture.signal_type);
+
+    try std.testing.expect(try rtc_pers.closeMeeting(room_c, host));
+}
+
 test "handler contract: rtc moderation endpoints are host-only" {
     const allocator = std.testing.allocator;
     var ctx = IntegrationCtx.init(allocator) orelse return;

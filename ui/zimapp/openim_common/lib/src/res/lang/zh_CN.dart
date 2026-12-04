@@ -720,4 +720,7 @@ const Map<String, String> errorMessages = {
   '200003': '没有权限',
   '200004': '会议已结束',
   '100010': '登录状态已失效，需要重新登录',
+  'noConversationsYet': '暂无会话',
+  'noConversationsHint': '从通讯录发起聊天，或点击 + 创建群聊。',
+  'chooseCallType': '选择通话类型',
 };

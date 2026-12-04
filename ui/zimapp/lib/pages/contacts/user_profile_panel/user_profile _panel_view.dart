@@ -81,10 +81,24 @@ class UserProfilePanelPage extends StatelessWidget {
   }
 
   Widget _buildBaseInfoView() => Container(
-        color: Styles.c_FFFFFF,
-        height: 80.h,
-        margin: EdgeInsets.only(bottom: 10.h),
-        padding: EdgeInsets.symmetric(horizontal: 16.w),
+        margin: EdgeInsets.fromLTRB(12.w, 8.h, 12.w, 10.h),
+        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+        constraints: BoxConstraints(minHeight: 80.h),
+        decoration: BoxDecoration(
+          color: Styles.c_FFFFFF,
+          borderRadius: BorderRadius.circular(16.r),
+          border: Border.all(
+            color: Styles.c_E8EAEF.withValues(alpha: 0.65),
+            width: 0.6,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
         child: Row(
           children: [
             AvatarView(
@@ -128,14 +142,14 @@ class UserProfilePanelPage extends StatelessWidget {
                 child: Ink(
                   decoration: BoxDecoration(
                     color: Styles.c_0089FF,
-                    borderRadius: BorderRadius.circular(6.r),
+                    borderRadius: BorderRadius.circular(999.r),
                   ),
                   child: InkWell(
                     onTap: logic.addFriend,
                     child: Container(
                       padding: EdgeInsets.symmetric(
-                        horizontal: 9.w,
-                        vertical: 4.h,
+                        horizontal: 12.w,
+                        vertical: 12.h,
                       ),
                       child: Row(
                         children: [

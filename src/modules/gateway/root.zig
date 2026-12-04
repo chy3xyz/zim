@@ -2,6 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
 const db_mod = @import("../db_postgres.zig");
+const config_mod = @import("../config.zig");
 
 pub const info = zmodu.api.Module{
     .name = "gateway",
@@ -56,7 +57,25 @@ pub fn ensureHealth() void {
 
 pub fn healthJson(allocator: std.mem.Allocator) ![]const u8 {
     ensureHealth();
-    return g_health.?.toJson(allocator);
+    const base = try g_health.?.toJson(allocator);
+    defer allocator.free(base);
+
+    // Multi-region deployments tag every replica; surfacing the label in
+    // /health makes GeoDNS / region-affine routing verifiable from outside.
+    const region = config_mod.getConfig().gateway.region;
+    if (region.len == 0) return allocator.dupe(u8, base);
+    const trimmed = std.mem.trimEnd(u8, base, " \t\r\n");
+    if (trimmed.len == 0 or trimmed[trimmed.len - 1] != '}') return allocator.dupe(u8, trimmed);
+
+    const region_json = try std.json.Stringify.valueAlloc(allocator, region, .{});
+    defer allocator.free(region_json);
+
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(allocator);
+    const body = std.mem.trimEnd(u8, trimmed[0 .. trimmed.len - 1], " \t\r\n");
+    try out.appendSlice(allocator, body);
+    try out.print(allocator, ",\n  \"region\": {s}\n}}", .{region_json});
+    return out.toOwnedSlice(allocator);
 }
 
 pub fn deinit() void {

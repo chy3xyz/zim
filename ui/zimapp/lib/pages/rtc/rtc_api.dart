@@ -113,10 +113,25 @@ abstract class RtcApiClient {
     required String userID,
   });
 
+  /// Signals the caller that the invite was accepted (backend 1004
+  /// `signalType=2` with `data={"video":<bool>}` to host + participants).
+  /// Called by the incoming overlay before navigating to the call page.
+  Future<void> acceptMeeting({
+    required String roomID,
+    required String userID,
+    bool? video,
+  });
+
   Future<void> rejectMeeting({
     required String roomID,
     required String userID,
+    String? groupID,
   });
+
+  /// Durable room roster (`/rtc-meeting/participants`). Used by the
+  /// signalling-only outgoing page to detect an answered call without SFU
+  /// media. Returns participant user IDs (host included).
+  Future<List<String>> meetingParticipants(String roomID);
 
   /// Caller-side cancel while the call is still ringing. Fans out a 1004
   /// `signalType=5` to participants/invitees and closes the room; prefer this
@@ -129,11 +144,13 @@ abstract class RtcApiClient {
   });
 
   /// Rings [userIDs]. [video] must reflect the call kind so the callee's
-  /// overlay renders voice or video UI (`false` = voice).
+  /// overlay renders voice or video UI (`false` = voice). [groupID] is echoed
+  /// by the backend in the signal payload so a group reject can be tipped.
   Future<void> inviteToMeeting({
     required String roomID,
     required List<String> userIDs,
     required bool video,
+    String? groupID,
   });
 
   Future<void> kickFromMeeting({
@@ -255,11 +272,37 @@ class HttpRtcApiClient implements RtcApiClient {
   }
 
   @override
+  Future<void> acceptMeeting({
+    required String roomID,
+    required String userID,
+    bool? video,
+  }) async {
+    await Apis.rtcAcceptMeeting(roomID: roomID, userID: userID, video: video);
+  }
+
+  @override
   Future<void> rejectMeeting({
     required String roomID,
     required String userID,
+    String? groupID,
   }) async {
-    await Apis.rtcRejectMeeting(roomID: roomID, userID: userID);
+    await Apis.rtcRejectMeeting(
+      roomID: roomID,
+      userID: userID,
+      groupID: groupID,
+    );
+  }
+
+  @override
+  Future<List<String>> meetingParticipants(String roomID) async {
+    final data = await Apis.rtcMeetingParticipants(roomID);
+    final raw = _asMapOrNull(data)?['participants'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => _asString(e['userID'] ?? e['userId']))
+        .where((id) => id.isNotEmpty)
+        .toList(growable: false);
   }
 
   @override
@@ -280,12 +323,14 @@ class HttpRtcApiClient implements RtcApiClient {
     required String roomID,
     required List<String> userIDs,
     required bool video,
+    String? groupID,
   }) async {
     if (userIDs.isEmpty) return;
     await Apis.rtcInviteToMeeting(
       roomID: roomID,
       userIDs: userIDs,
       video: video,
+      groupID: groupID,
     );
   }
 

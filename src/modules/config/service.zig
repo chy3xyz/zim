@@ -128,6 +128,7 @@ pub const ConfigService = struct {
                 .login_policy = 1,
                 .ws_handshake_rate = 30,
                 .instance_id = "",
+                .region = "",
             },
             .jwt = .{
                 .secret = "zim-secret-change-in-production",
@@ -266,6 +267,7 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("gateway.login_policy")) |v| cfg.gateway.login_policy = parseUInt(u8, v, cfg.gateway.login_policy);
     if (map.get("gateway.ws_handshake_rate")) |v| cfg.gateway.ws_handshake_rate = parseUInt(u32, v, cfg.gateway.ws_handshake_rate);
     if (map.get("gateway.instance_id")) |v| cfg.gateway.instance_id = try dupeStr(allocator, v);
+    if (map.get("gateway.region")) |v| cfg.gateway.region = try dupeStr(allocator, v);
 
     if (map.get("jwt.secret")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
     if (map.get("jwt.expiry_hours")) |v| cfg.jwt.expiry_hours = parseUInt(u32, v, cfg.jwt.expiry_hours);
@@ -355,6 +357,7 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     if (parseString(c, "login_policy:", "gateway")) |v| {
         cfg.gateway.login_policy = std.fmt.parseInt(u8, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.gateway.login_policy;
     }
+    if (parseString(c, "region:", "gateway")) |v| cfg.gateway.region = try dupeStr(allocator, v);
 
     if (parseString(c, "secret:", "jwt")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
     if (parseString(c, "expose_verification_code:", "auth")) |v| {
