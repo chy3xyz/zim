@@ -617,8 +617,8 @@ mixin ChatSendLogic on ChatLogicBase {
   }
 
   void onTapFile() async {
-    await FilePicker.platform.clearTemporaryFiles();
-    FilePickerResult? result = await FilePicker.platform.pickFiles(
+    await FilePicker.clearTemporaryFiles();
+    FilePickerResult? result = await FilePicker.pickFiles(
         // type: FileType.custom,
         // allowedExtensions: ['jpg', 'pdf', 'doc'],
         );

@@ -87,6 +87,7 @@ class HomePage extends StatelessWidget {
             tabs: _tabs(),
             navBarBuilder: (navBarConfig) => Style1BottomNavBar(
               navBarConfig: navBarConfig,
+              height: 58,
               navBarDecoration: NavBarDecoration(
                 color: scheme.surface,
                 border: Border(
@@ -104,7 +105,6 @@ class HomePage extends StatelessWidget {
                 ],
               ),
             ),
-            navBarHeight: 58,
             navBarOverlap: const NavBarOverlap.none(),
             screenTransitionAnimation: const ScreenTransitionAnimation.none(),
           ),

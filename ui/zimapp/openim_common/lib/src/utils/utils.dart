@@ -724,34 +724,29 @@ class IMUtils {
     return formatDateMs(ms, format: isZH ? 'yyyy年MM月dd' : 'yyyy/MM/dd');
   }
 
-  static Future<bool> checkingBiometric(LocalAuthentication auth) =>
-      auth.authenticate(
+  static Future<bool> checkingBiometric(LocalAuthentication auth) async {
+    try {
+      return await auth.authenticate(
         localizedReason: '扫描您的指纹（或面部或其他）以进行身份验证',
-        options: const AuthenticationOptions(
-          // stickyAuth: true,
-          biometricOnly: true,
-        ),
-        authMessages: <AuthMessages>[
-          const AndroidAuthMessages(
+        biometricOnly: true,
+        authMessages: const <AuthMessages>[
+          AndroidAuthMessages(
             cancelButton: '不，谢谢',
-            biometricNotRecognized: '未能识别。 再试一次。',
-            biometricHint: '验证身份',
-            biometricSuccess: '成功',
-            biometricRequiredTitle: '需要身份验证',
-            goToSettingsDescription: "您的设备上未设置生物认证。 去设置 > 安全以添加生物识别身份验证。",
-            goToSettingsButton: '前往设置',
-            deviceCredentialsRequiredTitle: '需要设备凭据',
-            deviceCredentialsSetupDescription: '需要设备凭据',
+            signInHint: '验证身份',
             signInTitle: '需要身份验证',
           ),
-          const IOSAuthMessages(
+          IOSAuthMessages(
             cancelButton: '不，谢谢',
-            goToSettingsButton: '前往设置',
-            goToSettingsDescription: '您的设备上未设置生物认证。 请启用手机上的Touch ID或Face ID。',
-            lockOut: '生物认证被禁用。 请锁定和解锁您的屏幕以启用它。',
           ),
         ],
       );
+    } on LocalAuthException {
+      // local_auth 3.x throws structured exceptions where 2.x returned false
+      // (user cancel, lockout, no enrolled biometrics). Keep the bool contract
+      // the call sites rely on.
+      return false;
+    }
+  }
 
   static String safeTrim(String text) {
     String pattern = '(${[regexAt, regexAtAll].join('|')})';

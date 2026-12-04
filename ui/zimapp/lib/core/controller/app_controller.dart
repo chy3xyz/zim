@@ -105,7 +105,7 @@ class AppController extends GetxController with UpgradeManger {
         iOS: initializationSettingsDarwin,
       );
       await flutterLocalNotificationsPlugin.initialize(
-        initializationSettings,
+        settings: initializationSettings,
         onDidReceiveNotificationResponse: (notificationResponse) {},
       );
     }
@@ -159,9 +159,13 @@ class AppController extends GetxController with UpgradeManger {
             ticker: 'ticker');
         final NotificationDetails platformChannelSpecifics =
             NotificationDetails(android: androidPlatformChannelSpecifics);
-        await flutterLocalNotificationsPlugin.show(id, StrRes.offlineMessage,
-            StrRes.offlineMessage, platformChannelSpecifics,
-            payload: '');
+        await flutterLocalNotificationsPlugin.show(
+          id: id,
+          title: StrRes.offlineMessage,
+          body: StrRes.offlineMessage,
+          notificationDetails: platformChannelSpecifics,
+          payload: '',
+        );
       }
     }
   }

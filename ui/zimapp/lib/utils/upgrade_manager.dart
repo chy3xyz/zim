@@ -151,7 +151,9 @@ class NotificationService {
         InitializationSettings(
       android: _androidInitializationSettings,
     );
-    await _flutterLocalNotificationsPlugin.initialize(initializationSettings);
+    await _flutterLocalNotificationsPlugin.initialize(
+      settings: initializationSettings,
+    );
   }
 
   Future createNotification(int count, int i, int id, String status) async {
@@ -168,8 +170,13 @@ class NotificationService {
         progress: i);
     var platformChannelSpecifics =
         NotificationDetails(android: androidPlatformChannelSpecifics);
-    await _flutterLocalNotificationsPlugin
-        .show(id, status, '$i%', platformChannelSpecifics, payload: 'item x');
+    await _flutterLocalNotificationsPlugin.show(
+      id: id,
+      title: status,
+      body: '$i%',
+      notificationDetails: platformChannelSpecifics,
+      payload: 'item x',
+    );
 
     return;
   }

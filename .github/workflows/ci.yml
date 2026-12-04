@@ -216,7 +216,10 @@ jobs:
         # don't fail the gate. dart analyze's exit code conflates levels, so
         # grep the report instead.
         run: |
-          dart analyze --no-fatal-infos > analyze.log 2>&1 || true
+          # `dart analyze` on Dart 3.9 has no `--no-fatal-infos` negation (it
+          # would exit 64 with a usage dump, which `|| true` then hid — the
+          # gate below silently passed without analyzing anything).
+          dart analyze > analyze.log 2>&1 || true
           cat analyze.log
           if grep -qE "^ *error -" analyze.log; then
             echo "ERROR-level findings — gate fails"
