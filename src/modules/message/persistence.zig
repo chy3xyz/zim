@@ -521,7 +521,17 @@ pub const MessagePersistence = struct {
         // counts never drop for /msg/mark_msgs_as_read).
         const seq_sql = "UPDATE conversations SET has_read_seq = GREATEST(has_read_seq, $1) WHERE owner_user_id = $2 AND conversation_id = $3";
         const seq_params = &[_]db_mod.QueryParam{ .{ .bigint = seq }, .{ .string = owner_user_id }, .{ .string = conversation_id } };
-        _ = self.db.execParams(seq_sql, seq_params) catch {};
+        _ = self.db.execParams(seq_sql, seq_params) catch |err| {
+            // Without the read-seq advance the unread badge never drops, so
+            // this is a correctness failure, not best-effort bookkeeping.
+            core.logJson(.{
+                .event = "message_mark_read_seq_failed",
+                .conversation = conversation_id,
+                .level = "error",
+                .err = @errorName(err),
+            });
+            return false;
+        };
         return true;
     }
 

@@ -256,7 +256,10 @@ pub fn handleProcessUserCommandUpdate(ctx: *http.Context, _: *GatewayRoutes.Stat
         return sendFail(ctx, 400, @errorName(err));
     };
     try helpers.ensureRequestUser(ctx, req.userID);
-    user_mod.deleteUserCommand(req.userID, req.commandID) catch {};
+    user_mod.deleteUserCommand(req.userID, req.commandID) catch |err| {
+        // Harmless: addUserCommand upserts the same (user, command) key.
+        core.logJson(.{ .event = "user_command_delete_failed", .user = req.userID, .level = "warn", .err = @errorName(err) });
+    };
     user_mod.addUserCommand(req.userID, req.commandID, req.commandValue) catch |err| {
         return sendFail(ctx, core.ErrorCode.process_user_command_update, @errorName(err));
     };

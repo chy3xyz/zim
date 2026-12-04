@@ -31,5 +31,6 @@ pub const defaultConfig = service.ConfigService.defaultConfig;
 pub const loadConfig = service.ConfigService.loadConfig;
 pub const getConfig = root.getConfig;
 pub const isWeakJwtSecret = root.isWeakJwtSecret;
+pub const isWeakObjectStorageSecret = root.isWeakObjectStorageSecret;
 pub const reload = root.reload;
 pub const configFileMtime = root.configFileMtime;

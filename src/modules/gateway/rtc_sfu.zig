@@ -527,10 +527,21 @@ fn call(
     };
     defer allocator.free(token);
 
+    // Curl `--config` keeps the bearer token out of argv (the body/URL stay on
+    // the command line — they carry no credentials). Written 0600 and deleted
+    // as soon as the child exits.
     const auth_header = std.fmt.allocPrint(allocator, "Authorization: Bearer {s}", .{token}) catch {
         return oomFailure();
     };
     defer allocator.free(auth_header);
+    const headers = [_][]const u8{ auth_header, "Content-Type: application/json", "Accept: application/json" };
+    const curl_cfg_path = core.writeCurlHeaderConfig(io, allocator, &headers) catch {
+        return .{ .failed = failure(0, "SFU curl config could not be created", .{}) };
+    };
+    defer {
+        core.deletePrivateTempFile(io, curl_cfg_path);
+        allocator.free(curl_cfg_path);
+    }
 
     const base = std.mem.trimEnd(u8, cfg.sfu_url, "/");
     const url = std.fmt.allocPrint(allocator, "{s}{s}", .{ base, path }) catch {
@@ -553,12 +564,8 @@ fn call(
         "\n%{http_code}",
         "-X",
         "POST",
-        "-H",
-        auth_header,
-        "-H",
-        "Content-Type: application/json",
-        "-H",
-        "Accept: application/json",
+        "--config",
+        curl_cfg_path,
         "-d",
         body,
         url,

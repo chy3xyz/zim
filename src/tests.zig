@@ -104,12 +104,33 @@ test "core event bus async dispatch frees payload" {
 // ============================================================
 // Auth login brute-force limiter
 // ============================================================
-test "security: weak JWT secret predicate" {
+test "security: weak JWT + object-storage secret predicates" {
     const config_mod = @import("modules/config.zig");
+    // Too short / blank.
     try std.testing.expect(config_mod.isWeakJwtSecret(""));
     try std.testing.expect(config_mod.isWeakJwtSecret("short"));
+    // Generic placeholders.
     try std.testing.expect(config_mod.isWeakJwtSecret("change-me-in-production"));
+    try std.testing.expect(config_mod.isWeakJwtSecret("changeme-in-production"));
+    // Every value this repository has shipped as a default.
+    try std.testing.expect(config_mod.isWeakJwtSecret("zim-local-admin-2026-7f3c9a2e4b1d"));
+    try std.testing.expect(config_mod.isWeakJwtSecret("zim-secret"));
+    try std.testing.expect(config_mod.isWeakJwtSecret("zim-secret-change-in-production"));
+    // The whole zim-* namespace is a default, regardless of length.
+    try std.testing.expect(config_mod.isWeakJwtSecret("zim-local-admin-2026-0123456789abcdef"));
+    try std.testing.expect(config_mod.isWeakJwtSecret("ZIM-UPPER-CASE-DEFAULT-2026"));
+    // A real operator-generated secret is accepted.
     try std.testing.expect(!config_mod.isWeakJwtSecret("a-strong-random-production-secret"));
+    try std.testing.expect(!config_mod.isWeakJwtSecret("1058111009174d54b713714055ccbbb58f05edc0ebaef0ad405d14ae6868a491"));
+
+    // Object storage: shipped RustFS/S3 defaults are rejected.
+    try std.testing.expect(config_mod.isWeakObjectStorageSecret("zim", "zim-secret"));
+    try std.testing.expect(config_mod.isWeakObjectStorageSecret("zim", "a-long-random-bucket-secret"));
+    try std.testing.expect(config_mod.isWeakObjectStorageSecret("AKIAEXAMPLE", "zim-secret"));
+    try std.testing.expect(config_mod.isWeakObjectStorageSecret("admin", "s3-custom-secret"));
+    try std.testing.expect(config_mod.isWeakObjectStorageSecret("AKIAEXAMPLE", "short"));
+    try std.testing.expect(!config_mod.isWeakObjectStorageSecret("", ""));
+    try std.testing.expect(!config_mod.isWeakObjectStorageSecret("AKIAEXAMPLE", "a-strong-random-bucket-secret"));
 }
 
 test "auth: password change upgrades storage and invalidates old password" {
@@ -3184,9 +3205,210 @@ test "handler contract: rtc roster permission + moderation SFU fallback" {
 }
 
 // ============================================================
-// Phase 95: RTC call-control signalling — 1004 delivery to unjoined
-// callees, cancel/reject signal types, host-only moderation
+// Security (audit H-1): RTC handlers derive the actor from the token.
+// Body `userID`/`oldHostUserID` hints are only accepted when they match the
+// token identity; host rights gate close/transfer/set_layout/record and
+// participant rights gate signal/join/leave.
 // ============================================================
+test "handler contract: rtc body identity is never trusted" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const gw_root = @import("modules/gateway/root.zig");
+    const rtc_h = @import("modules/gateway/handlers/rtc.zig");
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) {
+        std.log.warn("[rtc] layer not initialized — skipping", .{});
+        return;
+    }
+
+    g_rtc_capture.reset();
+    rtc_h.setSignalObserver(captureRtcSignal);
+    defer rtc_h.setSignalObserver(null);
+
+    const host = try ctx.register("rtc_sec_host");
+    const member = try ctx.register("rtc_sec_member");
+    const outsider = try ctx.register("rtc_sec_outsider");
+    const joiner = try ctx.register("rtc_sec_joiner");
+    const host_tok = try auth_mod.loginWithPassword(host, "test1234", 1);
+    const member_tok = try auth_mod.loginWithPassword(member, "test1234", 1);
+    const outsider_tok = try auth_mod.loginWithPassword(outsider, "test1234", 1);
+    const joiner_tok = try auth_mod.loginWithPassword(joiner, "test1234", 1);
+
+    const arena = ctx.arena_ptr.allocator();
+    const room_id = try gw_root.generateRoomID(arena);
+    try rtc_pers.createMeeting(room_id, host, "secure room");
+    try std.testing.expect(try rtc_pers.addParticipant(room_id, member));
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    const post = struct {
+        fn call(h: *zmodu.http.Server, path: []const u8, body: []const u8, token: ?[]const u8) !zmodu.http.Testkit.TestResponse {
+            if (token) |t| {
+                return zmodu.http.Testkit.dispatchOpts(h, .POST, path, .{
+                    .body = body,
+                    .headers = &.{.{ "token", t }},
+                });
+            }
+            return zmodu.http.Testkit.dispatchOpts(h, .POST, path, .{ .body = body });
+        }
+    }.call;
+
+    // close: body names the real host, token is an outsider → 10005.
+    const close_as_host = try std.json.Stringify.valueAlloc(arena, .{ .roomID = room_id, .userID = host }, .{});
+    var close_resp = try post(&holder.server, "/rtc-meeting/close", close_as_host, outsider_tok.token);
+    defer close_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, close_resp.body, "\"errCode\":10005") != null);
+    try std.testing.expect((try rtc_pers.getMeeting(room_id)) != null);
+
+    // host token + body naming the member is impersonation → 10005.
+    const close_as_member = try std.json.Stringify.valueAlloc(arena, .{ .roomID = room_id, .userID = member }, .{});
+    var close_spoof = try post(&holder.server, "/rtc-meeting/close", close_as_member, host_tok.token);
+    defer close_spoof.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, close_spoof.body, "\"errCode\":10005") != null);
+    try std.testing.expect((try rtc_pers.getMeeting(room_id)) != null);
+
+    // set_layout: non-host → 10005, host → applied.
+    const layout_body = try std.json.Stringify.valueAlloc(arena, .{ .roomID = room_id, .layout = 3 }, .{});
+    var layout_denied = try post(&holder.server, "/rtc-meeting/set_layout", layout_body, outsider_tok.token);
+    defer layout_denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, layout_denied.body, "\"errCode\":10005") != null);
+    var layout_ok = try post(&holder.server, "/rtc-meeting/set_layout", layout_body, host_tok.token);
+    defer layout_ok.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, layout_ok.body, "\"errCode\":0") != null);
+    try std.testing.expectEqual(@as(i32, 3), (try rtc_pers.getMeeting(room_id)).?.layout);
+
+    // recording: non-host start/stop → 10005; host start writes the local
+    // marker and host stop clears it (SFU unconfigured in this test config).
+    const record_body = try std.json.Stringify.valueAlloc(arena, .{ .roomID = room_id }, .{});
+    var record_denied = try post(&holder.server, "/rtc-meeting/record/start", record_body, outsider_tok.token);
+    defer record_denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, record_denied.body, "\"errCode\":10005") != null);
+    var record_ok = try post(&holder.server, "/rtc-meeting/record/start", record_body, host_tok.token);
+    defer record_ok.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, record_ok.body, "\"errCode\":0") != null);
+    try std.testing.expect((try rtc_pers.getMeeting(room_id)).?.record_id != null);
+    var stop_denied = try post(&holder.server, "/rtc-meeting/record/stop", record_body, outsider_tok.token);
+    defer stop_denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, stop_denied.body, "\"errCode\":10005") != null);
+    var stop_ok = try post(&holder.server, "/rtc-meeting/record/stop", record_body, host_tok.token);
+    defer stop_ok.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, stop_ok.body, "\"errCode\":0") != null);
+    try std.testing.expect((try rtc_pers.getMeeting(room_id)).?.record_id == null);
+
+    // signal: outsiders (even with a matching body id) cannot inject frames.
+    const signal_body = try std.json.Stringify.valueAlloc(arena, .{
+        .roomID = room_id,
+        .userID = outsider,
+        .signal = "{\"sdp\":\"offer\"}",
+    }, .{});
+    g_rtc_capture.reset();
+    var signal_denied = try post(&holder.server, "/rtc-meeting/signal", signal_body, outsider_tok.token);
+    defer signal_denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, signal_denied.body, "\"errCode\":10005") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+
+    // member body claiming to be the host → 10005.
+    const signal_spoof = try std.json.Stringify.valueAlloc(arena, .{
+        .roomID = room_id,
+        .userID = host,
+        .signal = "{\"sdp\":\"offer\"}",
+    }, .{});
+    var spoof_resp = try post(&holder.server, "/rtc-meeting/signal", signal_spoof, member_tok.token);
+    defer spoof_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, spoof_resp.body, "\"errCode\":10005") != null);
+    try std.testing.expectEqual(@as(usize, 0), g_rtc_capture.calls);
+
+    // participant (no body id) → accepted. (The legacy relay pushes the bare
+    // `rtc_signal` JSON frame rather than a 1004 SignalResp, so the capture
+    // seam does not see it; the endpoint response is the observable contract.)
+    const signal_ok_body = try std.json.Stringify.valueAlloc(arena, .{
+        .roomID = room_id,
+        .signal = "{\"sdp\":\"offer\"}",
+    }, .{});
+    var signal_ok = try post(&holder.server, "/rtc-meeting/signal", signal_ok_body, member_tok.token);
+    defer signal_ok.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, signal_ok.body, "\"errCode\":0") != null);
+
+    // join: body naming another user is rejected; token identity joins.
+    const join_spoof = try std.json.Stringify.valueAlloc(arena, .{ .roomID = room_id, .userID = outsider }, .{});
+    var join_denied = try post(&holder.server, "/rtc-meeting/join", join_spoof, joiner_tok.token);
+    defer join_denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, join_denied.body, "\"errCode\":10005") != null);
+    try std.testing.expect(!rtc_pers.participantExists(room_id, joiner));
+    const join_self = try std.json.Stringify.valueAlloc(arena, .{ .roomID = room_id }, .{});
+    var join_ok = try post(&holder.server, "/rtc-meeting/join", join_self, joiner_tok.token);
+    defer join_ok.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, join_ok.body, "\"errCode\":0") != null);
+    try std.testing.expect(rtc_pers.participantExists(room_id, joiner));
+
+    // leave: cannot leave as another user; token identity leaves.
+    const leave_spoof = try std.json.Stringify.valueAlloc(arena, .{ .roomID = room_id, .userID = host }, .{});
+    var leave_denied = try post(&holder.server, "/rtc-meeting/leave", leave_spoof, joiner_tok.token);
+    defer leave_denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, leave_denied.body, "\"errCode\":10005") != null);
+    try std.testing.expect(rtc_pers.participantExists(room_id, joiner));
+    var leave_ok = try post(&holder.server, "/rtc-meeting/leave", join_self, joiner_tok.token);
+    defer leave_ok.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, leave_ok.body, "\"errCode\":0") != null);
+    try std.testing.expect(!rtc_pers.participantExists(room_id, joiner));
+
+    // transfer: non-host (body old=host) → 10005; host body mismatch → 10005;
+    // host with token identity → succeeds.
+    const transfer_spoof = try std.json.Stringify.valueAlloc(arena, .{
+        .roomID = room_id,
+        .oldHostUserID = host,
+        .newHostUserID = outsider,
+    }, .{});
+    var transfer_denied = try post(&holder.server, "/rtc-meeting/transfer_host", transfer_spoof, outsider_tok.token);
+    defer transfer_denied.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, transfer_denied.body, "\"errCode\":10005") != null);
+    try std.testing.expectEqualStrings(host, (try rtc_pers.getMeeting(room_id)).?.host_user_id);
+
+    const transfer_mismatch = try std.json.Stringify.valueAlloc(arena, .{
+        .roomID = room_id,
+        .oldHostUserID = member,
+        .newHostUserID = member,
+    }, .{});
+    var mismatch_resp = try post(&holder.server, "/rtc-meeting/transfer_host", transfer_mismatch, host_tok.token);
+    defer mismatch_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, mismatch_resp.body, "\"errCode\":10005") != null);
+
+    const transfer_ok_body = try std.json.Stringify.valueAlloc(arena, .{
+        .roomID = room_id,
+        .newHostUserID = member,
+    }, .{});
+    var transfer_ok = try post(&holder.server, "/rtc-meeting/transfer_host", transfer_ok_body, host_tok.token);
+    defer transfer_ok.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, transfer_ok.body, "\"errCode\":0") != null);
+    try std.testing.expectEqualStrings(member, (try rtc_pers.getMeeting(room_id)).?.host_user_id);
+
+    // After transfer the old host loses host rights; the new host has them.
+    var old_host_layout = try post(&holder.server, "/rtc-meeting/set_layout", layout_body, host_tok.token);
+    defer old_host_layout.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, old_host_layout.body, "\"errCode\":10005") != null);
+    var new_host_layout = try post(&holder.server, "/rtc-meeting/set_layout", layout_body, member_tok.token);
+    defer new_host_layout.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, new_host_layout.body, "\"errCode\":0") != null);
+
+    // close by the new host (no body id) succeeds; a missing token is 401.
+    var close_no_token = try post(&holder.server, "/rtc-meeting/close", join_self, null);
+    defer close_no_token.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, close_no_token.body, "\"errCode\":401") != null);
+    var close_final = try post(&holder.server, "/rtc-meeting/close", join_self, member_tok.token);
+    defer close_final.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, close_final.body, "\"errCode\":0") != null);
+    try std.testing.expect((try rtc_pers.getMeeting(room_id)) == null);
+}
 
 /// Capture sink for server-originated 1004 frames (no WS transport needed).
 const RtcSignalCapture = struct {
@@ -4203,6 +4425,46 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
     defer su_resp.deinit(kit);
     try std.testing.expect(std.mem.indexOf(u8, su_resp.body, "\"errCode\":0") != null);
     try std.testing.expect(std.mem.indexOf(u8, su_resp.body, "\"nickname\":\"Self Renamed\"") != null);
+    // --- /block/add: the audit operator comes from the token, not the body ---
+    const spoof_block = try std.json.Stringify.valueAlloc(arena, .{
+        .userID = target,
+        .reason = "operator spoof test",
+        .operatorUserID = self,
+    }, .{});
+    var block_spoof = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/block/add", .{
+        .body = spoof_block,
+        .headers = &admin_headers,
+    });
+    defer block_spoof.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, block_spoof.body, "\"errCode\":10005") != null);
+    try std.testing.expect(!admin_mod.isBlocked(target));
+
+    const block_ok_body = try std.json.Stringify.valueAlloc(arena, .{
+        .userID = target,
+        .reason = "policy",
+        .operatorUserID = "admin",
+    }, .{});
+    var block_ok = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/block/add", .{
+        .body = block_ok_body,
+        .headers = &admin_headers,
+    });
+    defer block_ok.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, block_ok.body, "\"errCode\":0") != null);
+    var block_search = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/block/search", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer block_search.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, block_search.body, "\"operatorUserID\":\"admin\"") != null);
+    const unblock_body = try std.json.Stringify.valueAlloc(arena, .{ .userID = target }, .{});
+    var unblock = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/block/del", .{
+        .body = unblock_body,
+        .headers = &admin_headers,
+    });
+    defer unblock.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, unblock.body, "\"errCode\":0") != null);
+    try std.testing.expect(!admin_mod.isBlocked(target));
+
     const self_pwd = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"currentPassword\":\"test1234\",\"newPassword\":\"self5678\"}}", .{self});
     var sp_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/change_password", .{
         .body = self_pwd,

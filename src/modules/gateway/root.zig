@@ -45,12 +45,18 @@ fn databaseHealthCheck(ctx: ?*anyopaque) zmodu.HealthEndpoint.HealthStatus {
 pub fn ensureHealth() void {
     if (g_health != null) return;
     var endpoint = zmodu.HealthEndpoint.init(core.getGlobalAllocator());
-    endpoint.registerCheck("liveness", "ZIM process is alive", livenessCheck) catch {};
+    endpoint.registerCheck("liveness", "ZIM process is alive", livenessCheck) catch |err| {
+        core.logJson(.{ .event = "health_check_register_failed", .check = "liveness", .level = "warn", .err = @errorName(err) });
+    };
     if (db_mod.isInitialized()) {
-        endpoint.registerCheckWithContext("database", "PostgreSQL connectivity", databaseHealthCheck, db_mod.getClient()) catch {};
+        endpoint.registerCheckWithContext("database", "PostgreSQL connectivity", databaseHealthCheck, db_mod.getClient()) catch |err| {
+            core.logJson(.{ .event = "health_check_register_failed", .check = "database", .level = "warn", .err = @errorName(err) });
+        };
     } else {
         // Tests / pre-DB startup: report DOWN instead of crashing on null client.
-        endpoint.registerCheck("database", "PostgreSQL connectivity", databaseHealthCheck) catch {};
+        endpoint.registerCheck("database", "PostgreSQL connectivity", databaseHealthCheck) catch |err| {
+            core.logJson(.{ .event = "health_check_register_failed", .check = "database", .level = "warn", .err = @errorName(err) });
+        };
     }
     g_health = endpoint;
 }

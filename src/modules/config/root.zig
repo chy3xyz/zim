@@ -56,11 +56,53 @@ pub fn getConfig() model.Config {
 
 /// Shared production-secret guard. Keep this predicate in one place so startup
 /// checks, admin seeding and admin-token issuance cannot drift apart.
+///
+/// Rejected: anything shorter than 16 chars, every value this repository has
+/// ever shipped as a default (`zim-local-admin-*` is the historic local dev
+/// value), the generic placeholders, and the whole `zim-*` default namespace —
+/// an operator-generated production secret is never named after the product.
 pub fn isWeakJwtSecret(secret: []const u8) bool {
     if (secret.len < 16) return true;
-    return std.mem.eql(u8, secret, "change-me-in-production") or
-        std.mem.eql(u8, secret, "zim-secret-change-in-production") or
-        std.mem.eql(u8, secret, "zim-secret");
+    const shipped = [_][]const u8{
+        "zim-local-admin-2026-7f3c9a2e4b1d",
+        "zim-secret",
+        "zim-secret-change-in-production",
+        "change-me-in-production",
+        "changeme-in-production",
+        "changeme",
+    };
+    for (shipped) |bad| {
+        if (std.ascii.eqlIgnoreCase(secret, bad)) return true;
+    }
+    if (std.ascii.startsWithIgnoreCase(secret, "zim-")) return true;
+    return false;
+}
+
+/// Object-storage credentials have the same "shipped default" problem as the
+/// JWT secret: RustFS/S3 defaults (`zim` / `zim-secret`) are in every template.
+/// An empty pair means the storage feature is unconfigured; anything else must
+/// not be a repository default or a trivially short secret.
+pub fn isWeakObjectStorageSecret(access_key: []const u8, secret_key: []const u8) bool {
+    if (access_key.len == 0 and secret_key.len == 0) return false;
+    if (secret_key.len < 8) return true;
+    const weak_keys = [_][]const u8{ "zim", "access_key", "access-key", "admin", "minio", "rustfs" };
+    for (weak_keys) |bad| {
+        if (std.ascii.eqlIgnoreCase(access_key, bad)) return true;
+    }
+    const weak_secrets = [_][]const u8{
+        "zim-secret",
+        "secret",
+        "secret_key",
+        "secret-key",
+        "changeme",
+        "change-me",
+        "minioadmin",
+    };
+    for (weak_secrets) |bad| {
+        if (std.ascii.eqlIgnoreCase(secret_key, bad)) return true;
+    }
+    if (std.ascii.startsWithIgnoreCase(secret_key, "zim-")) return true;
+    return false;
 }
 
 /// Hot-reload config.yaml. Values read dynamically at call time (webhook

@@ -99,7 +99,7 @@ pub const QueuePersistence = struct {
     pub fn purge(self: *QueuePersistence, queue_name: []const u8) !void {
         const sql = "SELECT pgmq.purge_queue($1)";
         const params = &[_]db_mod.QueryParam{.{ .string = queue_name }};
-        _ = self.db.queryParams(sql, params) catch {};
+        _ = try self.db.queryParams(sql, params);
     }
 
     pub fn size(self: *QueuePersistence, queue_name: []const u8) !usize {

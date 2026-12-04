@@ -20,7 +20,13 @@ instance_id: ""
 region: ""
 
 [jwt]
-secret: "zim-local-admin-2026-7f3c9a2e4b1d"
+# Local development only. Generate your own before deploying:
+#   openssl rand -hex 32
+# Production configs (deploy/config/docker.yaml, deploy/k8s/zim.yaml) read
+# the secret from the ZIM_JWT_SECRET environment variable;
+# `require_strong_secret` rejects the historic shipped defaults and any
+# `zim-*` value.
+secret: "1058111009174d54b713714055ccbbb58f05edc0ebaef0ad405d14ae6868a491"
 expiry_hours: 24
 require_strong_secret: true
 

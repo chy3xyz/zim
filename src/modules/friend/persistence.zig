@@ -1,4 +1,5 @@
 const std = @import("std");
+const core = @import("core");
 const db_mod = @import("../db_postgres.zig");
 const zent = @import("zent");
 const zent_db = @import("../../zent_db.zig");
@@ -249,8 +250,10 @@ pub const FriendPersistence = struct {
     }
 
     pub fn addBlack(self: *FriendPersistence, owner_user_id: []const u8, block_user_id: []const u8) !void {
-        // Delete any existing friendship first
-        _ = self.deleteFriend(owner_user_id, block_user_id) catch {};
+        // Remove any existing friendship first. This is part of the block
+        // semantics (Go removes the relation); a silently retained friendship
+        // would keep the blocked user's conversation/approval state alive.
+        _ = try self.deleteFriend(owner_user_id, block_user_id);
 
         const sql = "INSERT INTO blacks (owner_user_id, block_user_id, add_source, operator_user_id, ex) VALUES ($1, $2, 0, '', '') ON CONFLICT DO NOTHING";
         const params = &[_]db_mod.QueryParam{ .{ .string = owner_user_id }, .{ .string = block_user_id } };
@@ -448,7 +451,17 @@ pub const FriendPersistence = struct {
                 .{ .string = owner_user_id },
                 .{ .string = owner_user_id },
             };
-            _ = self.db.execParams(sql2, params2) catch {};
+            _ = self.db.execParams(sql2, params2) catch |err| {
+                // One-way friendship is a correctness bug; log it and keep the
+                // bulk import going (the forward row already committed).
+                core.logJson(.{
+                    .event = "friend_import_reverse_failed",
+                    .owner = owner_user_id,
+                    .friend = fid,
+                    .level = "warn",
+                    .err = @errorName(err),
+                });
+            };
         }
         return count;
     }

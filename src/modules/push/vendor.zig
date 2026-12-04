@@ -526,7 +526,20 @@ fn deleteTempFile(io: std.Io, path: []const u8) void {
     std.Io.Dir.deleteFileAbsolute(io, path) catch {}; // audit: ignore b10 — best-effort temp cleanup
 }
 
+/// Build a curl `--config` file from request headers. Secrets (FCM/APNs
+/// bearer tokens, provider JWTs) must not appear in argv: `/proc/<pid>/cmdline`
+/// and `ps` expose command lines to co-tenants and support shells. The file is
+/// 0600 and deleted by the caller after curl exits.
+fn writeCurlHeaderConfig(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    headers: []const []const u8,
+) ![]u8 {
+    return core.writeCurlHeaderConfig(io, allocator, headers);
+}
+
 /// POST a body file through curl and return the HTTP status + response body.
+/// Request headers go through a private `--config` file, never argv.
 fn curlPostFile(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -541,17 +554,21 @@ fn curlPostFile(
     const data_arg = try std.fmt.allocPrint(allocator, "@{s}", .{body_path});
     defer allocator.free(data_arg);
 
+    const header_cfg_path = try writeCurlHeaderConfig(io, allocator, headers);
+    defer {
+        deleteTempFile(io, header_cfg_path);
+        allocator.free(header_cfg_path);
+    }
+
     try argv.appendSlice(allocator, &.{
         "curl",       "-sS",                                 "--connect-timeout", "3",
         "--max-time", timeoutSeconds(cfg.vendor_timeout_ms), "-w",                "\n%{http_code}",
         "-X",         "POST",                                "--data-binary",     data_arg,
+        "--config",   header_cfg_path,
     });
     if (http2) {
         // APNs only accepts HTTP/2. (On HTTPS curl still negotiates ALPN.)
         try argv.append(allocator, "--http2");
-    }
-    for (headers) |h| {
-        try argv.appendSlice(allocator, &.{ "-H", h });
     }
     try argv.append(allocator, url);
 

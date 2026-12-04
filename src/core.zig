@@ -375,6 +375,54 @@ pub fn secureRandomBytes(buf: []u8) void {
     }
 }
 
+/// Write `data` to a fresh 0600 temp file. Used for `curl --config <path>`
+/// files: bearer tokens and shared secrets must never appear in argv, where
+/// `/proc/<pid>/cmdline` (Linux) and `ps` (macOS) expose them to co-tenants.
+/// The caller owns the returned path and must delete it after the child exits.
+pub fn writePrivateTempFile(io: std.Io, allocator: std.mem.Allocator, data: []const u8) ![]u8 {
+    var seed: [8]u8 = undefined;
+    secureRandomBytes(&seed);
+    const rnd = std.mem.readInt(u64, &seed, .little);
+    const path = try std.fmt.allocPrint(allocator, "/tmp/zim-secret-{x}-{x}.tmp", .{ unixNowMillis(), rnd });
+    errdefer allocator.free(path);
+    const file = try std.Io.Dir.createFileAbsolute(io, path, .{
+        .exclusive = true,
+        .permissions = .fromMode(0o600),
+    });
+    errdefer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    defer file.close(io);
+    try file.writeStreamingAll(io, data);
+    return path;
+}
+
+/// Best-effort removal of a secret temp file (already gone / fs teardown are
+/// not actionable, and leaving the file longer is strictly worse).
+pub fn deletePrivateTempFile(io: std.Io, path: []const u8) void {
+    std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+}
+
+/// Build a 0600 `curl --config` file carrying request headers. Curl config
+/// quoting is applied so header values ([`"`], [`\`], CR/LF) cannot break out
+/// of the `header = "..."` line.
+pub fn writeCurlHeaderConfig(io: std.Io, allocator: std.mem.Allocator, headers: []const []const u8) ![]u8 {
+    var buf = std.ArrayList(u8).empty;
+    defer buf.deinit(allocator);
+    for (headers) |h| {
+        try buf.appendSlice(allocator, "header = \"");
+        for (h) |ch| {
+            switch (ch) {
+                '"' => try buf.appendSlice(allocator, "\\\""),
+                '\\' => try buf.appendSlice(allocator, "\\\\"),
+                '\n' => try buf.appendSlice(allocator, "\\n"),
+                '\r' => try buf.appendSlice(allocator, "\\r"),
+                else => try buf.append(allocator, ch),
+            }
+        }
+        try buf.appendSlice(allocator, "\"\n");
+    }
+    return writePrivateTempFile(io, allocator, buf.items);
+}
+
 // --------------------------------------------
 // Public API: Metrics (zmodu PrometheusMetrics)
 // --------------------------------------------

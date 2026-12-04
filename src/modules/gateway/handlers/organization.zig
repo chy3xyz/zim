@@ -770,7 +770,9 @@ pub fn handleAddOrganizationUser(ctx: *http.Context, _: *GatewayRoutes.State) an
         _ = user_mod.updatePassword(user.user_id, req.user.password);
     }
     if (req.user.birth) |birth| {
-        if (birth > 0) organization_mod.updateUserBirth(user.user_id, birth) catch {};
+        if (birth > 0) organization_mod.updateUserBirth(user.user_id, birth) catch |err| {
+            core.logJson(.{ .event = "org_import_birth_failed", .user = user.user_id, .level = "warn", .err = @errorName(err) });
+        };
     }
 
     if (req.departments) |assignments| {

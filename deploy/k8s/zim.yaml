@@ -40,8 +40,10 @@ data:
 
     [object_storage]
     endpoint: rustfs.internal:9000
-    access_key: zim
-    secret_key: zim-secret
+    # Bucket credentials come from the zim-secrets Secret (s3-access-key /
+    # s3-secret-key); empty = uploads unavailable.
+    access_key: "${?ZIM_S3_ACCESS_KEY}"
+    secret_key: "${?ZIM_S3_SECRET_KEY}"
     bucket: zim-files
     region: us-east-1
     use_ssl: false
@@ -86,6 +88,10 @@ spec:
               valueFrom: { secretKeyRef: { name: zim-secrets, key: jwt-secret } }
             - name: ZIM_METRICS_TOKEN
               valueFrom: { secretKeyRef: { name: zim-secrets, key: metrics-token } }
+            - name: ZIM_S3_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: zim-secrets, key: s3-access-key, optional: true } }
+            - name: ZIM_S3_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: zim-secrets, key: s3-secret-key, optional: true } }
             - name: HOSTNAME
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
           ports:

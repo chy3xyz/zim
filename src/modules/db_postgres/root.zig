@@ -59,7 +59,11 @@ pub fn ensureMigrations() !void {
     const allocator = core.getGlobalAllocator();
     const client = &global_client.?;
 
-    _ = client.exec("CREATE TABLE IF NOT EXISTS schema_migrations (filename VARCHAR(255) PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())") catch {};
+    _ = client.exec("CREATE TABLE IF NOT EXISTS schema_migrations (filename VARCHAR(255) PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())") catch |err| {
+        // The next query will fail too, but this names the actual cause.
+        core.logJson(.{ .event = "migration_tracking_table_failed", .level = "error", .err = @errorName(err) });
+        return err;
+    };
 
     var applied = std.StringHashMap(void).init(allocator);
     defer {
@@ -120,7 +124,12 @@ pub fn ensureMigrations() !void {
             std.log.err("[Migrations] FAILED to apply {s}: {s} — fix the migration or database and restart", .{ name, @errorName(err) });
             return error.MigrationFailed;
         };
-        _ = client.execParams("INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING", &.{.{ .string = name }}) catch {};
+        _ = client.execParams("INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING", &.{.{ .string = name }}) catch |err| {
+            // Losing the bookkeeping row re-applies this migration on the next
+            // boot; stop now instead of hiding a schema consistency problem.
+            core.logJson(.{ .event = "migration_record_failed", .migration = name, .level = "error", .err = @errorName(err) });
+            return error.MigrationRecordFailed;
+        };
         std.log.info("[Migrations] applied {s}", .{name});
         applied_count += 1;
     }

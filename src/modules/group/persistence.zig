@@ -315,7 +315,9 @@ pub const GroupPersistence = struct {
         // Touch group updated_at so incremental sync picks up member changes
         const touch_sql = "UPDATE groups SET updated_at = NOW() WHERE group_id = $1";
         const touch_params = &[_]db_mod.QueryParam{.{ .string = group_id }};
-        _ = self.db.execParams(touch_sql, touch_params) catch {};
+        _ = self.db.execParams(touch_sql, touch_params) catch |err| {
+            core.logJson(.{ .event = "group_touch_failed", .group = group_id, .level = "warn", .err = @errorName(err) });
+        };
     }
 
     /// Batch-invite members atomically: all member rows + the group updated_at
@@ -348,7 +350,9 @@ pub const GroupPersistence = struct {
         // Touch group updated_at so incremental sync picks up member changes
         const touch_sql = "UPDATE groups SET updated_at = NOW() WHERE group_id = $1";
         const touch_params = &[_]db_mod.QueryParam{.{ .string = group_id }};
-        _ = self.db.execParams(touch_sql, touch_params) catch {};
+        _ = self.db.execParams(touch_sql, touch_params) catch |err| {
+            core.logJson(.{ .event = "group_touch_failed", .group = group_id, .level = "warn", .err = @errorName(err) });
+        };
         return true;
     }
 

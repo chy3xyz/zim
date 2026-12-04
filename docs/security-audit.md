@@ -26,7 +26,17 @@ affect the admin bundle, not the Zig server.
 
 ### H-1 — RTC endpoints trust a user ID from the request body
 
-Severity: **High** (when RTC is enabled) · Status: open
+Severity: **High** (when RTC is enabled) · Status: **fixed (backend)**
+
+> **Remediation implemented (2026-12-04):** every RTC handler now resolves the
+> actor with `helpers.getAuthenticatedUserID` (`resolveActor` rejects a
+> mismatching body `userID`/`oldHostUserID` with 10005). Close/transfer/
+> set_layout/record require host (`requireHost`); signal requires host or
+> participant (`isRoomParticipant`); join/leave and the SFU token use the token
+> identity. `create` also derives the host from the token. Signalling payloads
+> are JSON-serialized instead of interpolated. Contract test:
+> `handler contract: rtc body identity is never trusted` (non-host close/
+> transfer/layout/record, non-participant signal, body spoofing, join/leave).
 
 `src/modules/gateway/handlers/rtc.zig` has both good and incomplete identity
 checks:
@@ -66,7 +76,19 @@ Remediation (backend, not done here per ops-only scope):
 
 ### H-2 — Shipped default secrets can pass the "strong secret" gate
 
-Severity: **High if deployed unchanged** · Status: open (configuration)
+Severity: **High if deployed unchanged** · Status: **fixed in code / rotation is ops**
+
+> **Remediation implemented (2026-12-04):** `config.isWeakJwtSecret` rejects
+> every shipped value (`zim-local-admin-2026-7f3c9a2e4b1d`, `zim-secret`,
+> `zim-secret-change-in-production`, `change-me-in-production`) and the whole
+> `zim-*` namespace; the repository local-dev secret was rotated. New
+> `config.isWeakObjectStorageSecret` flags the shipped `zim` / `zim-secret`
+> bucket credentials when `require_strong_secret = true` (startup warns with a
+> clear event). `deploy/config/docker.yaml` and `deploy/k8s/zim.yaml` now read
+> bucket credentials from `ZIM_S3_ACCESS_KEY` / `ZIM_S3_SECRET_KEY` instead of
+> hardcoded values. Unit test: `security: weak JWT + object-storage secret
+> predicates`. Operators must still rotate live secrets and keep
+> `ZIM_JWT_SECRET` different from the admin credential (M-5).
 
 - `config/config.yaml` sets `[jwt] secret: "zim-local-admin-2026-7f3c9a2e4b1d"`.
   `require_strong_secret: true` rejects only a short list and secrets < 16
@@ -154,7 +176,12 @@ trivy baseline.
 
 ### M-1 — Admin operator identity is caller-supplied
 
-Severity: **Medium** · Status: open
+Severity: **Medium** · Status: **fixed (backend)**
+
+> **Remediation implemented (2026-12-04):** `/block/add` derives the operator
+> from the token (`requireAdminCaller`); a body `operatorUserID` that differs
+> is rejected with 10005, and the persisted/audit value is the real caller
+> (`admin_block_user` JSON log includes operator + target).
 
 `POST /block/add` accepts `operatorUserID` in the body and persists it as the
 audit actor (`src/modules/gateway/handlers/adminapi.zig`). The caller itself is
@@ -175,7 +202,15 @@ consider a separate admin credential / IP allowlist.
 
 ### M-2 — Silent `catch {}` can hide persistence failures
 
-Severity: **Medium** · Status: open (95 sites in modules)
+Severity: **Medium** · Status: **fixed for persistence paths**
+
+> **Remediation implemented (2026-12-04):** persistence-path `catch {}` now
+> logs via `core.logJson` and, where a failure changes correctness, returns the
+> error: token storage (login/register), verification-code consumption
+> (fail-closed on delete), friend/black cleanup, tag-member writes, collect
+> deletion, message `has_read_seq` advance, queue purge, schema-migration
+> bookkeeping. Best-effort paths (WS sends, temp-file cleanup, rollback,
+> notification fan-out) intentionally keep their silent/soft-fail behavior.
 
 Most sites are legitimate best-effort (WS close, temp-file cleanup, rollback),
 and some are already annotated `// audit: ignore b10`. The risky ones are
@@ -199,7 +234,14 @@ log at error level. Keep the intentional socket/temp/rollback ignores.
 
 ### M-3 — Secrets and tokens in `curl` argv
 
-Severity: **Medium** · Status: open
+Severity: **Medium** · Status: **fixed**
+
+> **Remediation implemented (2026-12-04):** FCM/APNs (`push/vendor.zig`), SFU
+> admin JWTs (`gateway/rtc_sfu.zig`), and webhook delivery
+> (`crontask/service.zig`) pass credential headers through a 0600
+> `curl --config <path>` file (`core.writeCurlHeaderConfig`, deleted after the
+> child exits). Timeouts, error mapping and request bodies are unchanged;
+> tokens no longer appear in `/proc/<pid>/cmdline` or `ps`.
 
 `std.process.run` passes headers as command-line arguments:
 

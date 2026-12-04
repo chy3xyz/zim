@@ -51,7 +51,11 @@ pub fn getService() *service.CrontaskService {
 fn crontaskLoop() void {
     std.log.info("[Crontask] Background task loop started", .{});
 
-    getService().ensureTables() catch {};
+    getService().ensureTables() catch |err| {
+        // Without the webhook/lease tables every scheduled delivery fails;
+        // startup continues (the DB may come up later) but the cause is logged.
+        core.logJson(.{ .event = "crontask_ensure_tables_failed", .level = "error", .err = @errorName(err) });
+    };
 
     var iteration: u64 = 0;
     var last_cfg_mtime: ?i128 = null;

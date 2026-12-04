@@ -563,9 +563,22 @@ pub fn handleUpdateFriends(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
         return sendFail(ctx, 400, @errorName(err));
     };
     try helpers.ensureRequestUser(ctx, req.ownerUserID);
+    var failed: usize = 0;
     for (req.friendUserIDs) |uid| {
-        _ = friend_mod.updateFriend(req.ownerUserID, uid, req.remark, req.isPinned, req.ex) catch {};
+        _ = friend_mod.updateFriend(req.ownerUserID, uid, req.remark, req.isPinned, req.ex) catch |err| {
+            failed += 1;
+            core.logJson(.{
+                .event = "friend_update_failed",
+                .owner = req.ownerUserID,
+                .friend = uid,
+                .level = "warn",
+                .err = @errorName(err),
+            });
+        };
     }
+    // Partial batches are meaningful to the admin UI: report how many rows were
+    // not updated instead of claiming a clean success.
+    if (failed > 0) return sendFail(ctx, core.ErrorCode.internal_error, "some friends could not be updated");
     return sendOk(ctx, null);
 }
 

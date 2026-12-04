@@ -39,6 +39,9 @@ services:
       ZIM_METRICS_TOKEN: ${ZIM_METRICS_TOKEN:-}
       ZIM_INSTANCE_ID: ${ZIM_INSTANCE_ID:-zim-1}
       ZIM_REGION: ${ZIM_REGION:-}
+      # Object-storage credentials (leave empty to disable uploads).
+      ZIM_S3_ACCESS_KEY: ${ZIM_S3_ACCESS_KEY:-}
+      ZIM_S3_SECRET_KEY: ${ZIM_S3_SECRET_KEY:-}
     volumes:
       - ./deploy/config/docker.yaml:/etc/zim/config.yaml:ro
       - zimlogs:/var/lib/zim/logs

@@ -231,7 +231,9 @@ pub const AuthService = struct {
         });
 
         const token = try self.generateToken(user.user_id, 1);
-        self.pers.storeToken(user.user_id, token.token, 1, self.expiry_hours) catch {};
+        // A token that was never persisted fails every subsequent request;
+        // surface the storage error instead of returning a dead token.
+        try self.pers.storeToken(user.user_id, token.token, 1, self.expiry_hours);
 
         return token;
     }
@@ -241,7 +243,7 @@ pub const AuthService = struct {
         if (user == null) return error.UserNotFound;
 
         const token = try self.generateToken(input.user_id, input.platform_id);
-        self.pers.storeToken(input.user_id, token.token, input.platform_id, self.expiry_hours) catch {};
+        try self.pers.storeToken(input.user_id, token.token, input.platform_id, self.expiry_hours);
         user_mod.setOnline(input.user_id, true);
 
         return token;
@@ -287,7 +289,7 @@ pub const AuthService = struct {
         });
 
         const token = try self.generateToken(user.user_id, 1);
-        self.pers.storeToken(user.user_id, token.token, 1, self.expiry_hours) catch {};
+        try self.pers.storeToken(user.user_id, token.token, 1, self.expiry_hours);
         return token;
     }
 
@@ -313,7 +315,7 @@ pub const AuthService = struct {
         }
 
         const token = try self.generateToken(user_id, platform_id);
-        self.pers.storeToken(user_id, token.token, platform_id, self.expiry_hours) catch {};
+        try self.pers.storeToken(user_id, token.token, platform_id, self.expiry_hours);
         user_mod.setOnline(user_id, true);
         return token;
     }

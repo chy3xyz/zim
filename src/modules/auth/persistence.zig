@@ -71,13 +71,20 @@ pub const AuthPersistence = struct {
     }
 
     pub fn deleteByUser(self: *AuthPersistence, user_id: []const u8) void {
+        // forceLogout also invalidates the in-process token cache; a DB failure
+        // leaves the token valid on the next post-cache parse, so it must be
+        // visible in logs.
         if (zent_db.getDriver()) |drv| {
-            _ = drv.exec("DELETE FROM auth_tokens WHERE user_id = $1", &.{.{ .string = user_id }}) catch {};
+            _ = drv.exec("DELETE FROM auth_tokens WHERE user_id = $1", &.{.{ .string = user_id }}) catch |err| {
+                core.logJson(.{ .event = "auth_token_delete_failed", .user = user_id, .level = "warn", .err = @errorName(err) });
+            };
             return;
         }
         const sql = "DELETE FROM auth_tokens WHERE user_id = $1";
         const params = &[_]db_mod.QueryParam{.{ .string = user_id }};
-        _ = self.db.execParams(sql, params) catch {};
+        _ = self.db.execParams(sql, params) catch |err| {
+            core.logJson(.{ .event = "auth_token_delete_failed", .user = user_id, .level = "warn", .err = @errorName(err) });
+        };
     }
 
     pub fn createVerificationCode(self: *AuthPersistence, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8) ![]const u8 {
@@ -151,10 +158,14 @@ pub const AuthPersistence = struct {
         const key = if (phone_number) |p| std.fmt.allocPrint(self.allocator, "{s}:{s}", .{ area_code orelse "", p }) catch return else if (email) |e| self.allocator.dupe(u8, e) catch return else return;
         defer self.allocator.free(key);
         if (zent_db.getDriver()) |drv| {
-            _ = drv.exec("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch {};
+            _ = drv.exec("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch |err| {
+                core.logJson(.{ .event = "verification_code_delete_failed", .level = "warn", .err = @errorName(err) });
+            };
             return;
         }
-        _ = self.db.execParams("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch {};
+        _ = self.db.execParams("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch |err| {
+            core.logJson(.{ .event = "verification_code_delete_failed", .level = "warn", .err = @errorName(err) });
+        };
     }
 
     pub fn checkVerificationCode(self: *AuthPersistence, phone_number: ?[]const u8, email: ?[]const u8, area_code: ?[]const u8, code: []const u8) bool {
@@ -175,8 +186,13 @@ pub const AuthPersistence = struct {
             if (core.unixNowSeconds() > stored.expire_time) return false;
             if (!std.mem.eql(u8, stored.code, code)) return false;
 
-            // One-time use: consume the code on successful verification
-            _ = drv.exec("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch {};
+            // One-time use: consume the code on successful verification. If the
+            // delete fails the code would stay replayable — fail closed so the
+            // caller asks for a new code.
+            _ = drv.exec("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch |err| {
+                core.logJson(.{ .event = "verification_code_consume_failed", .level = "error", .err = @errorName(err) });
+                return false;
+            };
             return true;
         }
 
@@ -190,7 +206,10 @@ pub const AuthPersistence = struct {
         if (!std.mem.eql(u8, row[0], code)) return false;
 
         // One-time use: consume the code on successful verification
-        _ = self.db.execParams("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch {};
+        _ = self.db.execParams("DELETE FROM auth_verification_codes WHERE target = $1", &.{.{ .string = key }}) catch |err| {
+            core.logJson(.{ .event = "verification_code_consume_failed", .level = "error", .err = @errorName(err) });
+            return false;
+        };
         return true;
     }
 };

@@ -614,14 +614,25 @@ pub fn main(init: std.process.Init) !void {
     }
 
     // Initialize third-party services (RustFS object storage)
-    // The JWT secret must not be the shipped default in production.
+    // The JWT secret must not be a shipped default in production.
     const weak_secret = config.isWeakJwtSecret(cfg.jwt.secret);
     if (weak_secret and cfg.jwt.require_strong_secret) {
-        core.logErr("Refusing to start: [jwt] secret is the shipped default and require_strong_secret=true. Set a strong secret in config.yaml.", .{});
+        core.logErr("Refusing to start: [jwt] secret is a shipped/default value and require_strong_secret=true. Generate one with `openssl rand -hex 32` and set it via [jwt] secret / ZIM_JWT_SECRET.", .{});
         return error.WeakJwtSecret;
     }
     if (weak_secret) {
         core.logWarn("JWT secret is the default value — set [jwt] secret in config.yaml before production!", .{});
+    }
+    // Object-storage defaults (`zim` / `zim-secret`) are in every template.
+    // Warn instead of refusing boot: media uploads are optional for many
+    // deployments, and a hard failure here would also block DB-only setups.
+    if (cfg.jwt.require_strong_secret and config.isWeakObjectStorageSecret(cfg.object_storage.access_key, cfg.object_storage.secret_key)) {
+        core.logJson(.{
+            .event = "config_weak_object_storage_secret",
+            .level = "warn",
+            .access_key = cfg.object_storage.access_key,
+            .message = "object_storage credentials are repository defaults; set [object_storage] access_key/secret_key (ZIM_S3_*) before production",
+        });
     }
     try third.initStorage(.{
         .endpoint = cfg.object_storage.endpoint,

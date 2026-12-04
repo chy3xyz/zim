@@ -733,7 +733,11 @@ pub const ConversationPersistence = struct {
             _ = drv.exec(
                 "INSERT INTO encryption_keys (conversation_id, version, key_data) VALUES ($1, $2, $3)",
                 &.{ .{ .string = conversation_id }, .{ .int = next_version }, .{ .string = key_data } },
-            ) catch {};
+            ) catch |err| {
+                // Caller has no error channel; a lost key row means clients get
+                // a version that cannot be decrypted later — surface it.
+                core.logJson(.{ .event = "conversation_encryption_key_insert_failed", .conversation = conversation_id, .level = "warn", .err = @errorName(err) });
+            };
             return;
         }
         const version_sql = "SELECT COALESCE(MAX(version), 0) FROM encryption_keys WHERE conversation_id = $1";
@@ -754,6 +758,8 @@ pub const ConversationPersistence = struct {
             .{ .smallint = @intCast(next_version) },
             .{ .string = key_data },
         };
-        _ = self.db.execParams(insert_sql, i_params) catch {};
+        _ = self.db.execParams(insert_sql, i_params) catch |err| {
+            core.logJson(.{ .event = "conversation_encryption_key_insert_failed", .conversation = conversation_id, .level = "warn", .err = @errorName(err) });
+        };
     }
 };

@@ -442,7 +442,11 @@ pub const OfficePersistence = struct {
                     .{ .int = read_type },  .{ .int = read_type }, .{ .int = read_type },
                     .{ .int = read_type },
                 },
-            ) catch {};
+            ) catch |err| {
+                // Best-effort: the caller has no error channel, but a silent
+                // failure leaves the user's unread badge stuck.
+                core.logJson(.{ .event = "office_clear_unread_failed", .user = user_id, .level = "warn", .err = @errorName(err) });
+            };
             return;
         }
         const sql = "INSERT INTO user_read_times (user_id, count_time, list_time) VALUES ($1, $2, $3) " ++
@@ -458,7 +462,9 @@ pub const OfficePersistence = struct {
             .{ .int = read_type },
             .{ .int = read_type },
         };
-        _ = self.db.execParams(sql, params) catch {};
+        _ = self.db.execParams(sql, params) catch |err| {
+            core.logJson(.{ .event = "office_clear_unread_failed", .user = user_id, .level = "warn", .err = @errorName(err) });
+        };
     }
 
     pub fn findRelevantWorkMoments(self: *OfficePersistence, allocator: std.mem.Allocator, user_id: []const u8, page: u32, size: u32) ![]model.WorkMoment {
@@ -632,9 +638,11 @@ pub const OfficePersistence = struct {
                 "INSERT INTO tags (user_id, tag_name) VALUES ($1, $2) RETURNING id::text AS id, user_id, tag_name, EXTRACT(EPOCH FROM create_time)::bigint AS create_time",
                 &.{ .{ .string = input.user_id }, .{ .string = input.tag_name } },
             ) catch return error.InsertFailed) orelse return error.InsertFailed;
-            // Add members
+            // Add members. A partially-populated tag is incorrect state, so a
+            // failed insert propagates instead of returning a tag that
+            // silently lost recipients.
             for (input.user_ids) |uid| {
-                _ = drv.exec("INSERT INTO tag_members (tag_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", &.{ .{ .string = row.id }, .{ .string = uid } }) catch {};
+                _ = try drv.exec("INSERT INTO tag_members (tag_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", &.{ .{ .string = row.id }, .{ .string = uid } });
             }
             var user_id_list = std.ArrayList([]const u8).empty;
             for (input.user_ids) |uid| {
@@ -659,7 +667,7 @@ pub const OfficePersistence = struct {
         for (input.user_ids) |uid| {
             const m_sql = "INSERT INTO tag_members (tag_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING";
             const m_params = &[_]db_mod.QueryParam{ .{ .string = tag_id }, .{ .string = uid } };
-            _ = self.db.execParams(m_sql, m_params) catch {};
+            _ = try self.db.execParams(m_sql, m_params);
         }
         var user_id_list = std.ArrayList([]const u8).empty;
         for (input.user_ids) |uid| {
@@ -691,10 +699,10 @@ pub const OfficePersistence = struct {
                 _ = try drv.exec("UPDATE tags SET tag_name = $1 WHERE id = $2", &.{ .{ .string = name }, .{ .string = input.tag_id } });
             }
             for (input.add_user_ids) |uid| {
-                _ = drv.exec("INSERT INTO tag_members (tag_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", &.{ .{ .string = input.tag_id }, .{ .string = uid } }) catch {};
+                _ = try drv.exec("INSERT INTO tag_members (tag_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", &.{ .{ .string = input.tag_id }, .{ .string = uid } });
             }
             for (input.del_user_ids) |uid| {
-                _ = drv.exec("DELETE FROM tag_members WHERE tag_id = $1 AND user_id = $2", &.{ .{ .string = input.tag_id }, .{ .string = uid } }) catch {};
+                _ = try drv.exec("DELETE FROM tag_members WHERE tag_id = $1 AND user_id = $2", &.{ .{ .string = input.tag_id }, .{ .string = uid } });
             }
             return true;
         }
@@ -706,12 +714,12 @@ pub const OfficePersistence = struct {
         for (input.add_user_ids) |uid| {
             const sql = "INSERT INTO tag_members (tag_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING";
             const params = &[_]db_mod.QueryParam{ .{ .string = input.tag_id }, .{ .string = uid } };
-            _ = self.db.execParams(sql, params) catch {};
+            _ = try self.db.execParams(sql, params);
         }
         for (input.del_user_ids) |uid| {
             const sql = "DELETE FROM tag_members WHERE tag_id = $1 AND user_id = $2";
             const params = &[_]db_mod.QueryParam{ .{ .string = input.tag_id }, .{ .string = uid } };
-            _ = self.db.execParams(sql, params) catch {};
+            _ = try self.db.execParams(sql, params);
         }
         return true;
     }
@@ -759,14 +767,16 @@ pub const OfficePersistence = struct {
         if (zent_db.getClient()) |client| {
             const preds = client.collect.predicates;
             for (collect_ids) |cid| {
-                _ = zent.crud_helpers.delete(client.collect, .{ preds.idEQ(.{ .string = cid }), preds.user_idEQ(.{ .string = user_id }) }) catch {};
+                // Deleting someone else's row deletes 0; a DB failure must not
+                // be reported as a successful removal.
+                _ = try zent.crud_helpers.delete(client.collect, .{ preds.idEQ(.{ .string = cid }), preds.user_idEQ(.{ .string = user_id }) });
             }
             return true;
         }
         for (collect_ids) |cid| {
             const sql = "DELETE FROM collects WHERE id = $1 AND user_id = $2";
             const params = &[_]db_mod.QueryParam{ .{ .string = cid }, .{ .string = user_id } };
-            _ = self.db.execParams(sql, params) catch {};
+            _ = try self.db.execParams(sql, params);
         }
         return true;
     }

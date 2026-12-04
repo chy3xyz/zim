@@ -366,7 +366,9 @@ pub fn handleMarkMsgsAsRead(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     };
     const reader = getReaderFromToken(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
     for (req.seqs) |seq| {
-        _ = message_mod.markMessageRead(reader, req.conversationID, seq);
+        if (!message_mod.markMessageRead(reader, req.conversationID, seq)) {
+            return sendFail(ctx, core.ErrorCode.db_error, "failed to mark messages read");
+        }
     }
     // Read receipt (Go: HasReadReceipt=2200 notification to the peer) — single
     // chats only; group read receipts use a separate mechanism.
@@ -405,7 +407,7 @@ pub fn handleMarkUserMessageRead(ctx: *http.Context, _: *GatewayRoutes.State) an
         return sendFail(ctx, 400, @errorName(err));
     };
     const reader = getReaderFromToken(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
-    _ = message_mod.markMessageRead(reader, req.conversationID, req.seq);
+    _ = message_mod.markMessageRead(reader, req.conversationID, req.seq) or return sendFail(ctx, core.ErrorCode.db_error, "failed to mark message read");
     return sendOk(ctx, null);
 }
 

@@ -112,6 +112,33 @@ fn requireHost(ctx: *http.Context, room_id: []const u8, forbidden_msg: []const u
     return meeting;
 }
 
+/// Resolve the caller from the token. A body-supplied user id is accepted for
+/// backward compatibility with shipped clients, but it must name the token
+/// owner — impersonation is rejected with 10005. Returns null after emitting
+/// 401 (no/expired token) or 10005 (body identity mismatch).
+fn resolveActor(ctx: *http.Context, body_user_id: ?[]const u8, mismatch_msg: []const u8) !?[]const u8 {
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse {
+        try sendFail(ctx, 401, "Unauthorized");
+        return null;
+    };
+    if (body_user_id) |uid| {
+        if (uid.len > 0 and !std.mem.eql(u8, uid, caller)) {
+            try sendFail(ctx, core.ErrorCode.forbidden, mismatch_msg);
+            return null;
+        }
+    }
+    return caller;
+}
+
+/// True when the caller is the room host or a current participant. Used by
+/// signalling, where the media/control plane must only accept frames from
+/// users actually in the room.
+fn isRoomParticipant(room_id: []const u8, caller: []const u8) bool {
+    if (rtc_pers.participantExists(room_id, caller)) return true;
+    const host = (rtc_pers.getHostUserId(room_id) catch null) orelse return false;
+    return std.mem.eql(u8, host, caller);
+}
+
 /// Best-effort media-plane room teardown (the DB is already authoritative).
 fn teardownSfuRoom(room_id: []const u8) void {
     var result = rtc_sfu.deleteRoom(core.getAllocator(), core.getIo(), config_mod.getConfig().rtc, room_id);
@@ -184,14 +211,18 @@ pub fn handleRTCMeetingAccept(ctx: *http.Context, _: *GatewayRoutes.State) anyer
 pub fn handleRTCMeetingClose(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const CloseReq = struct {
         roomID: []const u8,
-        userID: []const u8,
+        /// Legacy caller hint; must match the token identity when present.
+        userID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(CloseReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    // Host check happens inside the transaction; non-host closes are a
-    // silent no-op exactly like the legacy map path.
-    const closed = rtc_pers.closeMeeting(req.roomID, req.userID) catch |err| {
+    const caller = (try resolveActor(ctx, req.userID, "cannot close a meeting on behalf of another user")) orelse return;
+    // Host-only (consistent with kick/mute/cancel): 404 unknown room, 10005
+    // for anyone else. The legacy map path silently ignored non-hosts, which
+    // made the authorization gap invisible to clients.
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may close the meeting")) orelse return;
+    const closed = rtc_pers.closeMeeting(req.roomID, caller) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
     if (closed) {
@@ -204,16 +235,19 @@ pub fn handleRTCMeetingClose(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
 
 pub fn handleRTCMeetingCreate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const CreateReq = struct {
-        hostUserID: []const u8,
+        /// Legacy host hint; defaults to the token identity and must match it
+        /// when present (a room is always owned by its authenticated creator).
+        hostUserID: ?[]const u8 = null,
         meetingName: []const u8,
     };
     const req = ctx.bindJson(CreateReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    const caller = (try resolveActor(ctx, req.hostUserID, "cannot create a meeting for another host")) orelse return;
     const room_id = gw_root.generateRoomID(core.getAllocator()) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_meeting_create, @errorName(err));
     };
-    rtc_pers.createMeeting(room_id, req.hostUserID, req.meetingName) catch |err| switch (err) {
+    rtc_pers.createMeeting(room_id, caller, req.meetingName) catch |err| switch (err) {
         error.RoomExists => return sendFail(ctx, 409, "room already active"),
         else => return sendFail(ctx, core.ErrorCode.rtc_meeting_create, @errorName(err)),
     };
@@ -351,17 +385,19 @@ pub fn handleRTCMeetingInvite(ctx: *http.Context, _: *GatewayRoutes.State) anyer
 pub fn handleRTCMeetingJoin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const JoinReq = struct {
         roomID: []const u8,
-        userID: []const u8,
+        /// Legacy caller hint; must match the token identity when present.
+        userID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(JoinReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    const caller = (try resolveActor(ctx, req.userID, "cannot join a room on behalf of another user")) orelse return;
     const meeting = rtc_pers.getMeeting(req.roomID) catch null;
     var role: []const u8 = "participant";
     if (meeting) |m| {
-        if (std.mem.eql(u8, m.host_user_id, req.userID)) role = "host";
+        if (std.mem.eql(u8, m.host_user_id, caller)) role = "host";
     }
-    _ = rtc_pers.addParticipant(req.roomID, req.userID) catch |err| {
+    _ = rtc_pers.addParticipant(req.roomID, caller) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
 
@@ -378,7 +414,9 @@ pub fn handleRTCMeetingJoin(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
         // token — otherwise a guessable room id becomes a free SFU room.
         return sendOk(ctx, null);
     }
-    const access = rtc_sfu.sfuToken(core.getAllocator(), req.userID, req.roomID, role) catch |err| {
+    // The SFU identity is the authenticated caller: a body userID can no
+    // longer mint a media token for someone else.
+    const access = rtc_sfu.sfuToken(core.getAllocator(), caller, req.roomID, role) catch |err| {
         return sendFail(ctx, 503, switch (err) {
             error.SfuNotConfigured => "SFU media plane is not configured",
             else => @errorName(err),
@@ -497,12 +535,14 @@ pub fn handleRTCMeetingKick(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
 pub fn handleRTCMeetingLeave(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const LeaveReq = struct {
         roomID: []const u8,
-        userID: []const u8,
+        /// Legacy caller hint; must match the token identity when present.
+        userID: ?[]const u8 = null,
     };
     const req = ctx.bindJson(LeaveReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    rtc_pers.removeParticipant(req.roomID, req.userID) catch |err| {
+    const caller = (try resolveActor(ctx, req.userID, "cannot leave a room on behalf of another user")) orelse return;
+    rtc_pers.removeParticipant(req.roomID, caller) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -546,6 +586,7 @@ pub fn handleRTCMeetingRecordStart(ctx: *http.Context, _: *GatewayRoutes.State) 
     const req = ctx.bindJson(RecordReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may start recording")) orelse return;
     const cfg = config_mod.getConfig().rtc;
     if (!rtc_sfu.isConfigured(cfg)) {
         if (rtc_sfu.isMisconfigured(cfg)) {
@@ -582,8 +623,8 @@ pub fn handleRTCMeetingRecordStop(ctx: *http.Context, _: *GatewayRoutes.State) a
     const req = ctx.bindJson(RecordReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const meeting = rtc_pers.getMeeting(req.roomID) catch null;
-    const record_id: ?[]const u8 = if (meeting) |m| m.record_id else null;
+    const meeting = (try requireHost(ctx, req.roomID, "only the meeting host may stop recording")) orelse return;
+    const record_id: ?[]const u8 = meeting.record_id;
     const cfg = config_mod.getConfig().rtc;
 
     // `rec_*` ids are the legacy local marker (created while the media plane
@@ -755,6 +796,7 @@ pub fn handleRTCMeetingSetLayout(ctx: *http.Context, _: *GatewayRoutes.State) an
     const req = ctx.bindJson(LayoutReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may change the layout")) orelse return;
     rtc_pers.setLayout(req.roomID, req.layout) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
@@ -764,19 +806,36 @@ pub fn handleRTCMeetingSetLayout(ctx: *http.Context, _: *GatewayRoutes.State) an
 pub fn handleRTCMeetingSignal(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const SignalReq = struct {
         roomID: []const u8,
-        userID: []const u8,
+        /// Legacy caller hint; must match the token identity when present.
+        userID: ?[]const u8 = null,
         signal: []const u8,
     };
     const req = ctx.bindJson(SignalReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
+    const caller = (try resolveActor(ctx, req.userID, "cannot signal on behalf of another user")) orelse return;
+    // Only room members may inject signalling: the frame is delivered to every
+    // other participant with `fromUserID=caller`.
+    if (!isRoomParticipant(req.roomID, caller)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "not a room participant");
+    }
     const ids = rtc_pers.getParticipantIds(req.roomID) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
-    const msg = try std.fmt.allocPrint(core.getAllocator(), "{{\"event\":\"rtc_signal\",\"roomID\":\"{s}\",\"fromUserID\":\"{s}\",\"signal\":\"{s}\"}}", .{ req.roomID, req.userID, req.signal });
-    defer core.getAllocator().free(msg);
+    // Structured serialization: the client-supplied signal is opaque JSON and
+    // must not be interpolated into the envelope (JSON injection).
+    const allocator = core.getAllocator();
+    const msg = std.json.Stringify.valueAlloc(allocator, .{
+        .event = "rtc_signal",
+        .roomID = req.roomID,
+        .fromUserID = caller,
+        .signal = req.signal,
+    }, .{}) catch |err| {
+        return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
+    };
+    defer allocator.free(msg);
     for (ids) |uid| {
-        if (!std.mem.eql(u8, uid, req.userID)) {
+        if (!std.mem.eql(u8, uid, caller)) {
             ws_module.pushToUser(uid, msg);
         }
     }
@@ -786,18 +845,21 @@ pub fn handleRTCMeetingSignal(ctx: *http.Context, _: *GatewayRoutes.State) anyer
 pub fn handleRTCMeetingTransferHost(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const TransferReq = struct {
         roomID: []const u8,
-        oldHostUserID: []const u8,
+        /// Legacy old-host hint; must match the token identity when present.
+        oldHostUserID: ?[]const u8 = null,
         newHostUserID: []const u8,
     };
     const req = ctx.bindJson(TransferReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    // Ownership is checked in SQL (host_user_id = old). The legacy in-memory
-    // path assigned the request-arena string into the global map — a
-    // use-after-free once the request ended; persistence removes that class.
-    _ = rtc_pers.transferHost(req.roomID, req.oldHostUserID, req.newHostUserID) catch |err| {
+    const caller = (try resolveActor(ctx, req.oldHostUserID, "cannot transfer host authority on behalf of another user")) orelse return;
+    // Host-only, checked against the token identity — the SQL where-clause
+    // below then re-checks the current host atomically.
+    _ = (try requireHost(ctx, req.roomID, "only the meeting host may transfer host authority")) orelse return;
+    const moved = rtc_pers.transferHost(req.roomID, caller, req.newHostUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.rtc_base, @errorName(err));
     };
+    if (!moved) return sendFail(ctx, 404, "Not Found");
     return sendOk(ctx, null);
 }
 

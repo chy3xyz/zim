@@ -94,27 +94,31 @@ fn sendWebhookViaCurl(io: std.Io, url: []const u8, secret: []const u8, event_typ
     const body = try std.fmt.allocPrint(allocator, "{{\"eventType\":\"{s}\",\"payload\":{s},\"timestamp\":{d}}}", .{ event_type, payload, currentMillis() });
     defer allocator.free(body);
 
-    var headers_arg: [512]u8 = undefined;
-    const headers = if (secret.len > 0)
-        try std.fmt.bufPrint(&headers_arg, "X-Webhook-Secret: {s}", .{secret})
-    else
-        null;
+    var argv = std.ArrayList([]const u8).empty;
+    defer argv.deinit(allocator);
+    try argv.appendSlice(allocator, &.{
+        "curl",       "-s",                             "-o",      "/dev/null", "-w", "%{http_code}",
+        "--max-time", "5",                              "--retry", "2",         "-X", "POST",
+        "-H",         "Content-Type: application/json",
+    });
 
-    const argv = if (headers) |h|
-        &[_][]const u8{
-            "curl",       "-s", "-o",      "/dev/null",                      "-w", "%{http_code}",
-            "--max-time", "5",  "--retry", "2",                              "-X", "POST",
-            "-H",         h,    "-H",      "Content-Type: application/json", "-d", body,
-            url,
-        }
-    else
-        &[_][]const u8{
-            "curl",       "-s",                             "-o",      "/dev/null", "-w", "%{http_code}",
-            "--max-time", "5",                              "--retry", "2",         "-X", "POST",
-            "-H",         "Content-Type: application/json", "-d",      body,        url,
-        };
+    // The webhook secret is long-lived: pass it through a 0600 curl `--config`
+    // file instead of argv, where `ps` / `/proc/<pid>/cmdline` expose it.
+    var secret_cfg_path: ?[]u8 = null;
+    defer if (secret_cfg_path) |path| {
+        core.deletePrivateTempFile(io, path);
+        allocator.free(path);
+    };
+    if (secret.len > 0) {
+        const secret_header = try std.fmt.allocPrint(allocator, "X-Webhook-Secret: {s}", .{secret});
+        defer allocator.free(secret_header);
+        const headers = [_][]const u8{secret_header};
+        secret_cfg_path = try core.writeCurlHeaderConfig(io, allocator, &headers);
+        try argv.appendSlice(allocator, &.{ "--config", secret_cfg_path.? });
+    }
+    try argv.appendSlice(allocator, &.{ "-d", body, url });
 
-    const result = std.process.run(allocator, io, .{ .argv = argv }) catch |err| {
+    const result = std.process.run(allocator, io, .{ .argv = argv.items }) catch |err| {
         std.log.err("[Crontask] Failed to run curl: {}", .{err});
         return false;
     };

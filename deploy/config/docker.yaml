@@ -1,6 +1,6 @@
 # Container config: every secret comes from the environment, nothing is baked
-# into the image. `${VAR}` is expanded by the server at load time and a missing
-# required variable refuses startup.
+# into the image. `$ENV`-style placeholders (braced form) are expanded by the
+# server at load time; a missing required variable refuses startup.
 
 [database]
 host: postgres
@@ -45,8 +45,10 @@ poll_timeout_ms: 5000
 [object_storage]
 # Internal endpoint the server uses (host[:port]; TLS scheme comes from use_ssl).
 endpoint: localhost:9000
-access_key: zim
-secret_key: zim-secret
+# Credentials must come from the environment — never bake bucket keys into the
+# image or a repo template. Empty = object storage unconfigured (uploads 503).
+access_key: "${?ZIM_S3_ACCESS_KEY}"
+secret_key: "${?ZIM_S3_SECRET_KEY}"
 bucket: zim-files
 # Signature scope; must match the bucket's region (any value for RustFS).
 region: us-east-1

@@ -57,13 +57,14 @@ token: "${?ZIM_METRICS_TOKEN}"
 |----|----|----------|
 | `[database]` | `password` | 用 `${ZIM_DB_PASSWORD}`，不要落盘明文 |
 | | `max_conns` | 每实例 20（默认）；实际占用 = `max_conns` + zent 池（`max_conns/4`，4–16）。`(max_conns + zent) × 副本数` 应 < `max_connections` 的 70% |
-| `[jwt]` | `secret` | ≥32 字节随机值；`require_strong_secret: true`（默认已开启） |
+| `[jwt]` | `secret` | ≥32 字节随机值；`require_strong_secret: true`（默认已开启）；仓库默认值/`zim-*` 前缀会被拒绝 |
 | | `expiry_hours` | 24 |
 | `[gateway]` | `login_policy` | 1 = 同端互踢（OpenIM 默认） |
 | | `instance_id` | 每个副本唯一；空则本进程生成 |
 | `[metrics]` | `token` | 非空时 `/metrics` 需要 `Authorization: Bearer` |
 | `[log]` | `file` | `/var/lib/zim/logs/zim.json`；`max_size` 控制轮转 |
-| `[object_storage]` | `endpoint` / `public_endpoint` | 见 §3.3；客户端直传，签名 host 必须客户端可达 |
+| `[object_storage]` | `access_key` / `secret_key` | 用 `${ZIM_S3_ACCESS_KEY}` / `${ZIM_S3_SECRET_KEY}`；`zim` / `zim-secret` 会触发启动告警 |
+| | `endpoint` / `public_endpoint` | 见 §3.3；客户端直传，签名 host 必须客户端可达 |
 | | `force_path_style` | RustFS/自建 `true`（默认）；AWS S3 `false` |
 | `[webhook]` | `url` / `secret` | 开启前确认回调端幂等 |
 
@@ -160,8 +161,11 @@ CONFIRM=yes DATABASE_URL=postgres://zim:***@db:5432/zim \
 useradd --system --home /var/lib/zim zim
 install -d -o zim -g zim /opt/zim /etc/zim /var/lib/zim/logs
 install -m 0755 zig-out/bin/zim /opt/zim/zim
-install -m 0644 config/config.yaml /etc/zim/config.yaml
-install -m 0600 deploy/systemd/zim.env /etc/zim/zim.env   # ZIM_DB_PASSWORD=...
+# Production config: every secret comes from the env file. Do not deploy the
+# repository's local-dev config/config.yaml unchanged (it contains a dev JWT).
+install -m 0644 deploy/config/docker.yaml /etc/zim/config.yaml
+# Adjust [database] host to localhost for a local PostgreSQL, then fill:
+install -m 0600 deploy/systemd/zim.env /etc/zim/zim.env   # ZIM_DB_PASSWORD / ZIM_JWT_SECRET / ZIM_S3_*
 install -m 0644 deploy/systemd/zim.service /etc/systemd/system/zim.service
 systemctl daemon-reload && systemctl enable --now zim
 ```
@@ -170,6 +174,7 @@ systemctl daemon-reload && systemctl enable --now zim
 
 ```bash
 export POSTGRES_PASSWORD=... ZIM_JWT_SECRET=... ZIM_METRICS_TOKEN=...
+export ZIM_S3_ACCESS_KEY=... ZIM_S3_SECRET_KEY=...   # 对象存储凭据（可留空禁用上传）
 docker compose up -d --build
 docker compose ps          # healthy = /ready passed
 ```

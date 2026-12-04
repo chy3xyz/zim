@@ -21,16 +21,22 @@ const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
 const sendFail = helpers.sendFail;
 
-/// Admin gate: valid token (authMiddleware) + admin secret header.
-fn requireAdmin(ctx: *http.Context) bool {
+/// Admin gate: valid token (authMiddleware) + admin secret header + app manager.
+/// Returns the authenticated operator (the audit actor) on success.
+fn requireAdminCaller(ctx: *http.Context) ?[]const u8 {
     const cfg = config_mod.getConfig();
-    if (config_mod.isWeakJwtSecret(cfg.jwt.secret)) return false;
-    const provided = ctx.header("X-Admin-Secret") orelse return false;
-    if (!std.mem.eql(u8, provided, cfg.jwt.secret)) return false;
+    if (config_mod.isWeakJwtSecret(cfg.jwt.secret)) return null;
+    const provided = ctx.header("X-Admin-Secret") orelse return null;
+    if (!std.mem.eql(u8, provided, cfg.jwt.secret)) return null;
     // A valid token is not enough: the token owner must be an app manager.
-    const caller = helpers.getAuthenticatedUserID(ctx) orelse return false;
+    const caller = helpers.getAuthenticatedUserID(ctx) orelse return null;
     const user = user_mod.getUser(caller) catch null;
-    return user != null and user.?.app_manager_level > 0;
+    if (user == null or user.?.app_manager_level <= 0) return null;
+    return caller;
+}
+
+fn requireAdmin(ctx: *http.Context) bool {
+    return requireAdminCaller(ctx) != null;
 }
 
 pub fn handleAdminLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -74,15 +80,21 @@ pub fn handleBlockAdd(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void
     const Req = struct {
         userID: []const u8,
         reason: []const u8 = "",
+        /// Accepted for backward compatibility, never trusted: the audit actor
+        /// is the authenticated operator. A mismatching value is rejected.
         operatorUserID: []const u8 = "",
     };
     const req = ctx.bindJson(Req) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
-    admin_mod.persistence.blockUser(req.userID, req.reason, req.operatorUserID) catch |err| {
+    const caller = requireAdminCaller(ctx) orelse return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.operatorUserID.len > 0 and !std.mem.eql(u8, req.operatorUserID, caller)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "cannot record another operator");
+    }
+    admin_mod.persistence.blockUser(req.userID, req.reason, caller) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
+    core.logJson(.{ .event = "admin_block_user", .operator = caller, .target = req.userID, .reason = req.reason });
     // Kick live sessions so the ban takes effect immediately.
     @import("../../websocket.zig").kickUser(req.userID, "account blocked by admin");
     // Other replicas may hold the socket; the origin instance skips itself.
