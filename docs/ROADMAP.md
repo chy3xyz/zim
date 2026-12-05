@@ -68,7 +68,9 @@ Status values: **Done**, **In progress**, **Planned**, **Not started**,
 | `chat_logic` decomposition | Done | Split into send/display/history/mention mixins |
 | Contract/unit tests in `zim_sdk` | Done | Message model, push codec, HTTP client, media upload, RTC signal |
 | Real backend E2E | Done | `backend_integration_test.dart` in CI |
-| Native release/signing | Not started | See blocker #5 |
+| OSS client credentials | Done | OAuth client IDs, AMap keys and release signing are build-time/env injected; no demo credentials in source; third-party login hidden when unconfigured (H-4) |
+| Quickstart / server-address docs | Done | `ui/zimapp/QUICKSTART.md` documents zim `:10000`/`:10001`, the Server Config page and optional integrations |
+| Native release/signing | Not started | See blocker #5; Android signing is now opt-in via `android/key.properties` |
 | Design-system coverage documentation | In progress | See [flutter-ui.md](flutter-ui.md) and [flutter-feature-map.md](flutter-feature-map.md) |
 
 ## Explicit non-goals

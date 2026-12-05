@@ -116,6 +116,55 @@ class ThirdPartyLoginConfig {
     this.customConfigs,
   });
 
+  /// True when at least one provider has a usable (non-empty) configuration.
+  ///
+  /// Callers can use this to hide the whole third-party login section when no
+  /// credentials were injected at build time.
+  bool get hasProviders => [
+        googleConfig,
+        githubConfig,
+        githubSecureConfig,
+        ...?customConfigs?.values,
+      ].any((config) => config?.isValid() ?? false);
+
+  /// Create a configuration from optional build-time values.
+  ///
+  /// Providers with an empty client id or redirect URI are omitted instead of
+  /// being registered with placeholder credentials.
+  factory ThirdPartyLoginConfig.conditional({
+    required String googleClientId,
+    required String googleRedirectUri,
+    required String githubClientId,
+    required String githubRedirectUri,
+    required String githubCustomScheme,
+    String? githubServerTokenEndpoint,
+    List<String>? githubScopes,
+  }) {
+    final googleConfigured =
+        googleClientId.isNotEmpty && googleRedirectUri.isNotEmpty;
+    final githubConfigured =
+        githubClientId.isNotEmpty && githubRedirectUri.isNotEmpty;
+
+    return ThirdPartyLoginConfig(
+      googleConfig: googleConfigured
+          ? GoogleOAuthConfig(
+              clientId: googleClientId,
+              redirectUri: googleRedirectUri,
+            )
+          : null,
+      githubSecureConfig: githubConfigured
+          ? secure_github.GitHubOAuthConfig(
+              clientId: githubClientId,
+              redirectUri: githubRedirectUri,
+              serverTokenEndpoint:
+                  githubServerTokenEndpoint ?? githubRedirectUri,
+              customScheme: githubCustomScheme,
+              scopes: githubScopes,
+            )
+          : null,
+    );
+  }
+
   /// Setup OAuth configurations globally
   static void setupGlobalConfigurations(ThirdPartyLoginConfig config) {
     final factory = OAuthServiceFactory();
@@ -350,6 +399,30 @@ class ThirdPartyLoginConfig {
   }
 }
 
+/// Returns a user-facing reason when [provider] has no usable credentials, or
+/// `null` when the provider is configured. Kept public so the disabled
+/// third-party login path can be tested without invoking a plugin.
+String? thirdPartyLoginUnavailableReason(
+  OAuthProvider provider,
+  ThirdPartyLoginConfig? config,
+) {
+  final bool configured;
+  switch (provider) {
+    case OAuthProvider.email:
+      return null;
+    case OAuthProvider.google:
+      configured = config?.googleConfig?.isValid() ?? false;
+      break;
+    case OAuthProvider.github:
+      configured = config?.githubConfig?.isValid() ?? false;
+      break;
+    case OAuthProvider.githubSecure:
+      configured = config?.githubSecureConfig?.isValid() ?? false;
+      break;
+  }
+  return configured ? null : StrRes.thirdPartyLoginNotConfigured;
+}
+
 /// Third-party login widget
 ///
 /// Provides third-party login functionality, supports Google and GitHub login
@@ -390,6 +463,10 @@ class ThirdPartyLoginWidget extends StatefulWidget {
   /// OAuth configuration
   final ThirdPartyLoginConfig? config;
 
+  /// When no provider is usable, render a short inline hint instead of hiding
+  /// the section. Disabled by default so production login pages stay clean.
+  final bool showUnconfiguredNotice;
+
   const ThirdPartyLoginWidget({
     super.key,
     this.onLoginSuccess,
@@ -407,6 +484,7 @@ class ThirdPartyLoginWidget extends StatefulWidget {
       OAuthProvider.githubSecure
     ],
     this.config,
+    this.showUnconfiguredNotice = false,
   });
 
   @override
@@ -416,6 +494,28 @@ class ThirdPartyLoginWidget extends StatefulWidget {
 class _ThirdPartyLoginWidgetState extends State<ThirdPartyLoginWidget> {
   final OAuthServiceManager _authManager = OAuthServiceManager();
   final Map<OAuthProvider, bool> _loadingStates = {};
+
+  /// Whether the provider has usable credentials (or a globally registered
+  /// service when no per-widget config was supplied).
+  bool _isProviderAvailable(OAuthProvider provider) {
+    if (provider == OAuthProvider.email) return true;
+    if (widget.config == null) {
+      return OAuthServiceFactory().getService(provider) != null;
+    }
+    return thirdPartyLoginUnavailableReason(provider, widget.config) == null;
+  }
+
+  String _providerLabel(OAuthProvider provider) {
+    switch (provider) {
+      case OAuthProvider.email:
+        return 'Email';
+      case OAuthProvider.google:
+        return 'Google';
+      case OAuthProvider.github:
+      case OAuthProvider.githubSecure:
+        return 'GitHub';
+    }
+  }
 
   @override
   void initState() {
@@ -476,6 +576,19 @@ class _ThirdPartyLoginWidgetState extends State<ThirdPartyLoginWidget> {
     // Special handling for email login
     if (provider == OAuthProvider.email) {
       _handleEmailLogin();
+      return;
+    }
+
+    // Never call an OAuth service without credentials: report a clear message
+    // instead of failing inside flutter_appauth with an empty client id.
+    final unavailableReason = widget.config == null
+        ? (OAuthServiceFactory().getService(provider) == null
+            ? StrRes.thirdPartyLoginNotConfigured
+            : null)
+        : thirdPartyLoginUnavailableReason(provider, widget.config);
+    if (unavailableReason != null) {
+      widget.onLoginFailure
+          ?.call('${_providerLabel(provider)}: $unavailableReason');
       return;
     }
 
@@ -663,13 +776,30 @@ class _ThirdPartyLoginWidgetState extends State<ThirdPartyLoginWidget> {
     final buttons = [
       if (widget.enabledProviders.contains(OAuthProvider.email))
         _buildEmailButton(),
-      if (widget.enabledProviders.contains(OAuthProvider.google))
+      if (widget.enabledProviders.contains(OAuthProvider.google) &&
+          _isProviderAvailable(OAuthProvider.google))
         _buildGoogleButton(),
-      if (widget.enabledProviders.contains(OAuthProvider.github))
+      if (widget.enabledProviders.contains(OAuthProvider.github) &&
+          _isProviderAvailable(OAuthProvider.github))
         _buildGitHubButton(),
-      if (widget.enabledProviders.contains(OAuthProvider.githubSecure))
+      if (widget.enabledProviders.contains(OAuthProvider.githubSecure) &&
+          _isProviderAvailable(OAuthProvider.githubSecure))
         _buildGitHubSecureButton(),
     ];
+
+    if (buttons.isEmpty) {
+      // No provider has credentials. Hide the section entirely unless the
+      // embedder explicitly asked for an inline hint.
+      if (!widget.showUnconfiguredNotice) return const SizedBox.shrink();
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
+        child: Text(
+          StrRes.thirdPartyLoginNotConfigured,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12.sp, color: Colors.grey.shade600),
+        ),
+      );
+    }
 
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 20.w),

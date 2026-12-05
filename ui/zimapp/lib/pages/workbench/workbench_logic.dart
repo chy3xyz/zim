@@ -19,7 +19,7 @@ class WorkbenchLogic extends GetxController {
     if (temp == null) {
       appLogic.queryClientConfig().then((value) {
         if (value['discoverPageURL'] == null) {
-          url.value = 'https://www.openim.io';
+          url.value = Config.discoverPageUrl;
         } else {
           url.value = value['discoverPageURL'];
         }

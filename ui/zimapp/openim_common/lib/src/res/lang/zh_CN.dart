@@ -655,6 +655,8 @@ const Map<String, String> zh_CN = {
   'noRobot': '没有机器人',
   'revokeMessageHint': '确定要撤回这条消息吗？',
   'otherLogin': '其他登录方式',
+  'thirdPartyLoginNotConfigured': '当前构建未配置第三方登录。',
+  'locationNotConfigured': '当前构建未配置位置分享。',
   'collectRepeat': '消息已收藏',
   'collectFailed': '收藏失败',
   'collectNone': '没有收藏任何内容',

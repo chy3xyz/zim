@@ -7,8 +7,20 @@ import 'package:media_kit/media_kit.dart';
 import 'package:openim_common/openim_common.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Config for Volo-OpenIM Backend
-/// This configuration points to the local volo-openim Rust backend
+/// Config for the zim backend.
+///
+/// Public client-side identifiers (OAuth client IDs, map keys) are **not**
+/// checked into the repository. Inject them at build time, for example:
+///
+/// ```bash
+/// flutter run \
+///   --dart-define=GOOGLE_ANDROID_CLIENT_ID=<reverse-client-id> \
+///   --dart-define=GOOGLE_IOS_CLIENT_ID=<reverse-client-id> \
+///   --dart-define=GITHUB_CLIENT_ID=<github-oauth-app-id>
+/// ```
+///
+/// Empty values disable the corresponding integration; the app never falls
+/// back to a demo credential.
 class Config {
   Config._();
 
@@ -16,31 +28,65 @@ class Config {
   static const double uiHeight = 812.0;
   static const double textScaleFactor = 1.0;
 
-  static const String discoverPageUrl = 'https://docs.openim.io/';
+  static const String discoverPageUrl = String.fromEnvironment(
+    'DISCOVER_PAGE_URL',
+    defaultValue: 'https://docs.openim.io/',
+  );
   static const String allowSendMsgNotFriend = '1';
-  static const String defaultWebKey = '75a0da9ec836d573102999e99abf4650';
 
-  /// Overridable at runtime (server config page) — avoids shipping the default
-  /// OpenIM web key in production.
+  /// AMap (高德) web keys used by the location picker. Optional: when they are
+  /// not injected (and not stored by the server-config page) the location
+  /// picker is disabled instead of opening a broken web view.
+  static const String defaultWebKey = String.fromEnvironment('AMAP_WEB_KEY');
   static String get webKey => DataSp.getWebKey() ?? defaultWebKey;
-  static const String defaultWebServerKey = '835638634b8f9b4bba386eeec94aa7df';
+  static const String defaultWebServerKey =
+      String.fromEnvironment('AMAP_WEB_SERVER_KEY');
   static String get webServerKey =>
       DataSp.getWebServerKey() ?? defaultWebServerKey;
+  static bool get locationPickerConfigured =>
+      webKey.isNotEmpty && webServerKey.isNotEmpty;
   static const String locationHost = 'http://location.xxx.xx';
 
-  static String get githubClientId => 'Ov23liElEK8rfHLPScaY';
-  static String get githubRedirectUri => '$githubCustomScheme://oauth/callback';
-  static String get githubCustomScheme => 'io.github.login';
-  static String get githubServerTokenEndpoint => appAuthUrl;
+  /// GitHub OAuth app client id. Empty = GitHub login disabled.
+  static const String githubClientId =
+      String.fromEnvironment('GITHUB_CLIENT_ID');
 
-  static String get googleAndroidClientId =>
-      '276390714151-s3oi687vd73ctgnagkakgu21io03g028.apps.googleusercontent.com';
-  static String get googleIosClientId =>
-      '276390714151-ngdgghc57iih8j88p7a0eb5vbe5s1ipp.apps.googleusercontent.com';
+  /// Custom URL scheme registered by the native app for the GitHub callback.
+  /// Override it together with the native manifest/plist if you use your own
+  /// scheme; the default is the scheme used by this app's checked-in config.
+  static const String githubCustomScheme = String.fromEnvironment(
+    'GITHUB_OAUTH_SCHEME',
+    defaultValue: 'io.github.login',
+  );
+  static String get githubRedirectUri =>
+      githubLoginConfigured ? '$githubCustomScheme://oauth/callback' : '';
+  static String get githubServerTokenEndpoint => appAuthUrl;
+  static bool get githubLoginConfigured => githubClientId.isNotEmpty;
+
+  /// Google OAuth client ids (Android/iOS). Empty = Google login disabled.
+  static const String googleAndroidClientId =
+      String.fromEnvironment('GOOGLE_ANDROID_CLIENT_ID');
+  static const String googleIosClientId =
+      String.fromEnvironment('GOOGLE_IOS_CLIENT_ID');
+
+  static String get googleCurrentClientId =>
+      PlatformCaps.isAndroid ? googleAndroidClientId : googleIosClientId;
   static String get googleAndroidRedirectUri =>
-      'com.googleusercontent.apps.276390714151-s3oi687vd73ctgnagkakgu21io03g028:/oauth2redirect';
+      _googleRedirectUri(googleAndroidClientId);
   static String get googleIosRedirectUri =>
-      'com.googleusercontent.apps.276390714151-ngdgghc57iih8j88p7a0eb5vbe5s1ipp:/oauth2redirect';
+      _googleRedirectUri(googleIosClientId);
+  static String get googleCurrentRedirectUri =>
+      PlatformCaps.isAndroid ? googleAndroidRedirectUri : googleIosRedirectUri;
+  static bool get googleLoginConfigured => googleCurrentClientId.isNotEmpty;
+
+  static String _googleRedirectUri(String clientId) => clientId.isEmpty
+      ? ''
+      : 'com.googleusercontent.apps.$clientId:/oauth2redirect';
+
+  /// True when at least one third-party provider has credentials. The login
+  /// page hides the whole third-party section otherwise.
+  static bool get thirdPartyLoginConfigured =>
+      googleLoginConfigured || githubLoginConfigured;
 
   static const String friendScheme = 'io.openim.app/addFriend/';
   static const String groupScheme = 'io.openim.app/joinGroup/';
@@ -60,7 +106,7 @@ class Config {
   );
 
   // ============================================
-  // Volo-OpenIM Backend Configuration
+  // zim Backend Configuration
   // ============================================
 
   // Default to localhost for development
@@ -68,7 +114,14 @@ class Config {
   // For iOS Simulator: use localhost
   // For Real Device: use your computer's IP
 
+  /// Optional build-time host override (`--dart-define=ZIM_SERVER_HOST=...`).
+  /// The Server Config page still takes precedence at runtime.
+  static const String _hostOverride = String.fromEnvironment('ZIM_SERVER_HOST');
+
   static String get _defaultHost {
+    if (_hostOverride.isNotEmpty) {
+      return _hostOverride;
+    }
     if (kIsWeb) {
       return '127.0.0.1';
     }
@@ -146,17 +199,16 @@ class Config {
   static String get serverIp => _getServerConfig()?['serverIP'] ?? _defaultHost;
 
   // ============================================
-  // Volo-OpenIM uses unified API on port 10002
+  // zim serves HTTP on :10000 and WebSocket on :10001
   // ============================================
 
-  /// Auth URL - Volo-OpenIM uses the same port for auth
+  /// Auth URL - zim uses the same HTTP port for auth.
   static String get chatTokenUrl {
     final url = _getServerConfig()?['chatTokenUrl'];
-    // Volo-OpenIM: auth is on port 10002 (same as API)
     return url ?? 'http://$serverIp:10000';
   }
 
-  /// App Auth URL - Volo-OpenIM uses the same port
+  /// App Auth URL - zim uses the same HTTP port.
   static String get appAuthUrl {
     final url = _getServerConfig()?['authUrl'];
     return url ?? 'http://$serverIp:10000';
@@ -179,7 +231,7 @@ class Config {
     return level != null ? int.parse(level) : 5;
   }
 
-  /// Robot API URL - Volo-OpenIM uses the same port
+  /// Robot API URL - zim serves it on the same HTTP port
   static String get robotApiUrl {
     final url = _getServerConfig()?['robotApiUrl'];
     return url ?? 'http://$serverIp:10000';

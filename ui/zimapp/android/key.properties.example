@@ -1,0 +1,6 @@
+# Copy to android/key.properties (gitignored) and point storeFile at your own
+# release keystore. Never commit the keystore or these passwords.
+storePassword=change-me
+keyPassword=change-me
+keyAlias=upload
+storeFile=/absolute/path/to/upload-keystore.jks

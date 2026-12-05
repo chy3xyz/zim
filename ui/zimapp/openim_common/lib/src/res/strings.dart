@@ -1233,6 +1233,9 @@ class StrRes {
   static String get noRobot => 'noRobot'.tr;
   static String get revokeMessageHint => 'revokeMessageHint'.tr;
   static String get otherLogin => 'otherLogin'.tr;
+  static String get thirdPartyLoginNotConfigured =>
+      'thirdPartyLoginNotConfigured'.tr;
+  static String get locationNotConfigured => 'locationNotConfigured'.tr;
   static String get collectRepeat => 'collectRepeat'.tr;
   static String get collectFailed => 'collectFailed'.tr;
   static String get collectNone => 'collectNone'.tr;

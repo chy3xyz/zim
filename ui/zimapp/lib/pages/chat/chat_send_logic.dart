@@ -535,6 +535,10 @@ mixin ChatSendLogic on ChatLogicBase {
   }
 
   void onTapLocation() async {
+    if (!Config.locationPickerConfigured) {
+      IMViews.showToast(StrRes.locationNotConfigured);
+      return;
+    }
     var location = await Get.to(
       ChatWebViewMap(
           host: Config.locationHost,

@@ -54,7 +54,7 @@ class NetworkMonitor {
     if (kIsWeb) return true;
     if (_currentStatus.contains(ConnectivityResult.none)) return false;
     try {
-      final result = await InternetAddress.lookup('www.openim.io');
+      final result = await InternetAddress.lookup('one.one.one.one');
       return result.isNotEmpty && result[0].rawAddress.isNotEmpty;
     } on SocketException catch (_) {
       return false;

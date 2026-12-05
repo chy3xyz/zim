@@ -21,13 +21,13 @@ class ServerConfigLogic extends GetxController {
   void switchServer(bool isIp) {
     isIP.value = isIp;
     ipCtrl.clear();
-    final hintText = isIP.value ? 'ip' : 'web.rentsoft.cn';
+    final hintText = isIP.value ? 'ip' : 'example.com';
     if (isIP.value) {
       authCtrl.text = 'http://$hintText:10000';
       imApiCtrl.text = 'http://$hintText:10000';
       imWsCtrl.text = 'ws://$hintText:10001';
     } else {
-      ipCtrl.text = 'web.rentsoft.cn';
+      ipCtrl.text = 'example.com';
       authCtrl.text = 'https://$hintText/chat';
       imApiCtrl.text = 'https://$hintText/api';
       imWsCtrl.text = 'wss://$hintText/msg_gateway';

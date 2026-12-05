@@ -8,8 +8,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FLUTTER_PROJECT_PATH="$(cd "$SCRIPT_DIR/.." && pwd)"
 echo "FLUTTER_PROJECT_PATH: $FLUTTER_PROJECT_PATH"
 
-# Server Configuration
-HOST="web.openim.io"
+# Server Configuration (host name or IP compiled into the app). Optional:
+# export HOST=im.example.com before building; the Server Config page can still
+# override it at runtime.
+HOST="${HOST:-}"
 
 # Pgyer Upload API — never hardcode credentials; export them in CI/local env.
 # PGYER_APP_KEY is only needed for the in-app update check (dart-define below).
@@ -19,6 +21,9 @@ PGYER_APP_KEY="${PGYER_APP_KEY:-}"
 # Optional build-time defines. Set the matching environment variable to inject
 # credentials without committing them (see docs/firebase-setup.md).
 DART_DEFINE_ARGS=()
+if [ -n "$HOST" ]; then
+    DART_DEFINE_ARGS+=("--dart-define=ZIM_SERVER_HOST=$HOST")
+fi
 if [ -n "$PGYER_API_KEY" ]; then
     DART_DEFINE_ARGS+=("--dart-define=PGYER_API_KEY=$PGYER_API_KEY")
 fi
@@ -409,11 +414,8 @@ cd "$FLUTTER_PROJECT_PATH" || { echo "Failed to change to project directory"; ex
 # Pgyer keys are injected via --dart-define (DART_DEFINE_ARGS above), not by
 # rewriting source files.
 
-CONFIG_DART_FILE="./openim_common/lib/src/config.dart"
-if [ -f "$CONFIG_DART_FILE" ]; then
-    sed -i.bak "s/static const _host = \"[^\"]*\";/static const _host = \"$HOST\";/" "$CONFIG_DART_FILE"
-    rm -f "${CONFIG_DART_FILE}.bak"
-fi
+# Server host is injected with --dart-define=ZIM_SERVER_HOST (see
+# DART_DEFINE_ARGS above), not by rewriting source files.
 
 # Update app version
 PROJECT_PUBSPEC_FILE="$FLUTTER_PROJECT_PATH/pubspec.yaml"

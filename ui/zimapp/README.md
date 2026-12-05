@@ -1,12 +1,12 @@
-### OpenIM
-An OpenIM Flutter demo; Android and iOS only.
+### zimapp
 
-> **zim backend note:** this app is the bundled client for the zim server in
-> this repository. Point it at the zim HTTP API (`http://<host>:10000`) and
-> WebSocket (`ws://<host>:10001`) — not the multi-service OpenIM ports. The
-> [`zim_sdk`](zim_sdk) package is a pure-Dart SDK for zim; see the root
-> [README](../../README.md) and [docs/flutter-feature-map.md](../../docs/flutter-feature-map.md).
-> The admin console lives in [`../admin`](../admin).
+The bundled Flutter client for the zim server in this repository. Point it at
+the zim HTTP API (`http://<host>:10000`) and WebSocket (`ws://<host>:10001`) —
+not the multi-service OpenIM ports. The [`zim_sdk`](zim_sdk) package is a
+pure-Dart SDK for zim; see the root [README](../../README.md),
+[QUICKSTART.md](QUICKSTART.md) and
+[docs/flutter-feature-map.md](../../docs/flutter-feature-map.md). The admin
+console lives in [`../admin`](../admin).
 
 ### 当前项目运行环境：flutter stable 3.32+（CI 使用 3.35.7），XCode: 26.1.1, Android Studio: Koala | 2024.1.1 Patch, JDK: 17
 
@@ -44,9 +44,29 @@ An OpenIM Flutter demo; Android and iOS only.
 ```
 - ###### ios：用xcode打开工程修改应用名
 
-##### 3，替换 openim/openim_common/lib/src/config.dart 文件里的服务器地址为自己的服务器地址
+##### 3，配置服务器地址
 
-##### 3.1，可选：Firebase/FCM 与蒲公英更新检测
+首次启动会进入 **Server Config** 页；之后在登录页双击 logo 可再次打开。填写
+服务器地址后，App/API 地址使用 `http://<host>:10000`，WebSocket 地址使用
+`ws://<host>:10001`。默认值见 `openim_common/lib/src/config.dart`，也支持直接修改
+默认值后再出包。详见 [QUICKSTART.md](QUICKSTART.md)。
+
+##### 3.1，可选：第三方登录（Google / GitHub）
+
+客户端 ID 不写入仓库，构建时通过 `--dart-define` 注入：
+
+```bash
+flutter run \
+  --dart-define=GOOGLE_ANDROID_CLIENT_ID=... \
+  --dart-define=GOOGLE_IOS_CLIENT_ID=... \
+  --dart-define=GITHUB_CLIENT_ID=...
+```
+
+未配置时登录页隐藏第三方登录入口（不会崩溃）；Google 还需同步修改
+`android/app/build.gradle` 的 `appAuthRedirectScheme` 与 `ios/Runner/Info.plist`
+的 `CFBundleURLSchemes`（仓库内为非功能占位值）。
+
+##### 3.2，可选：Firebase/FCM 与蒲公英更新检测
 
 两者默认关闭，仓库不包含任何 OpenIM 演示项目的 Firebase/Pgyer 凭据。
 需要推送或应用内更新时，按 [docs/firebase-setup.md](docs/firebase-setup.md)

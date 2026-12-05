@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:openim_common/openim_common.dart';
 
 import '../../theme/app_tokens.dart';
+import '../../utils/auth/services/oauth_service_factory.dart';
 import '../../utils/auth/third_party_login_widget.dart';
 import '../../widgets/app_backdrop.dart';
 import '../../widgets/app_buttons.dart';
@@ -44,6 +45,7 @@ class LoginPage extends StatelessWidget {
                   _buildHeader(context),
                   _buildLoginCard(context),
                   _buildRegisterLink(),
+                  _buildThirdPartyLogin(),
                   const Spacer(),
                   _buildVersionInfo(context),
                 ],
@@ -377,23 +379,33 @@ class LoginPage extends StatelessWidget {
     );
   }
 
-  /// Build third party login section
+  /// Build third party login section.
+  ///
+  /// Client IDs are injected with `--dart-define` (see [Config]). When none
+  /// are configured the whole section is hidden instead of rendering buttons
+  /// that cannot complete a login.
   Widget _buildThirdPartyLogin() {
-    return ThirdPartyLoginWidget(
-      config: ThirdPartyLoginConfig.both(
-        googleClientId: PlatformCaps.isAndroid
-            ? Config.googleAndroidClientId
-            : Config.googleIosClientId,
-        googleRedirectUri: PlatformCaps.isAndroid
-            ? Config.googleAndroidRedirectUri
-            : Config.googleIosRedirectUri,
-        githubClientId: Config.githubClientId,
-        githubRedirectUri: Config.githubRedirectUri,
-        githubCustomScheme: Config.githubCustomScheme,
-        githubServerTokenEndpoint: Config.githubServerTokenEndpoint,
+    final config = ThirdPartyLoginConfig.conditional(
+      googleClientId: Config.googleCurrentClientId,
+      googleRedirectUri: Config.googleCurrentRedirectUri,
+      githubClientId: Config.githubClientId,
+      githubRedirectUri: Config.githubRedirectUri,
+      githubCustomScheme: Config.githubCustomScheme,
+      githubServerTokenEndpoint: Config.githubServerTokenEndpoint,
+    );
+    if (!config.hasProviders) return const SizedBox.shrink();
+
+    return Padding(
+      padding: EdgeInsets.only(top: AppSpacing.lg),
+      child: ThirdPartyLoginWidget(
+        config: config,
+        enabledProviders: [
+          if (config.googleConfig != null) OAuthProvider.google,
+          if (config.githubSecureConfig != null) OAuthProvider.githubSecure,
+        ],
+        onLoginSuccess: logic.handleThirdPartyLogin,
+        onLoginFailure: logic.handleThirdPartyLoginError,
       ),
-      onLoginSuccess: logic.handleThirdPartyLogin,
-      onLoginFailure: logic.handleThirdPartyLoginError,
     );
   }
 

@@ -179,11 +179,22 @@ config files. It keeps working when Firebase is disabled. To configure it:
 
 - Google Cloud console → **APIs & Services → Credentials** → OAuth client IDs
   for Android and iOS.
-- Put the IDs/redirect URIs in `openim_common/lib/src/config.dart`
-  (`googleAndroidClientId`, `googleIosClientId`, redirect URIs).
-- The Android redirect scheme is already declared in
-  `android/app/build.gradle` (`appAuthRedirectScheme`) and in the iOS URL
-  types. Change it if you use your own OAuth client.
+- Inject the IDs at build time (empty values disable Google login; the login
+  page then hides the third-party buttons):
+
+  ```bash
+  flutter run \
+    --dart-define=GOOGLE_ANDROID_CLIENT_ID=<reverse-client-id> \
+    --dart-define=GOOGLE_IOS_CLIENT_ID=<reverse-client-id>
+  ```
+
+- Android: provide the same client ID to Gradle via the
+  `GOOGLE_ANDROID_CLIENT_ID` environment variable or
+  `google.android.clientId` in `android/local.properties`. The
+  `appAuthRedirectScheme` manifest placeholder is derived from it.
+- iOS: replace the placeholder `CFBundleURLSchemes` entry in
+  `ios/Runner/Info.plist` with
+  `com.googleusercontent.apps.<your-ios-client-id>`.
 
 If you later switch Google login to the Firebase Auth plugin, the Firebase
 setup above becomes a prerequisite.

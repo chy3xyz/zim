@@ -81,7 +81,7 @@ class ServerConfigPage extends StatelessWidget {
               ),
               Obx(() => _buildItemField(
                     label: StrRes.serverAddress,
-                    hintText: logic.isIP.value ? 'IP' : 'web.rentsoft.cn',
+                    hintText: logic.isIP.value ? 'IP' : 'example.com',
                     controller: logic.ipCtrl,
                   )),
               _buildItemField(

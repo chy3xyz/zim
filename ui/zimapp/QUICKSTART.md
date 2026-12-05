@@ -1,214 +1,194 @@
-# OpenIM Flutter + Volo-OpenIM 快速开始
+# zimapp Quickstart
 
-## ✅ 当前状态
+`zimapp` is the bundled Flutter client for the **zim** server in this
+repository. It talks to zim through the pure-Dart [`zim_sdk`](zim_sdk) package:
 
-| 组件 | 状态 | 地址 |
-|------|------|------|
-| Volo-OpenIM 后端 | ✅ 运行中 | http://localhost:10002 |
-| WebSocket 服务 | ✅ 运行中 | ws://localhost:10001 |
-| PostgreSQL | ✅ Docker | localhost:5432 |
-| Redis | ✅ Docker | localhost:6379 |
-| Flutter 配置 | ✅ 已配置 | Android 模拟器 |
+| Service | Default address |
+|---------|-----------------|
+| HTTP API | `http://<host>:10000` |
+| WebSocket | `ws://<host>:10001` |
 
-## 🚀 5分钟快速开始
+This is not the multi-service OpenIM deployment: HTTP and WebSocket are served
+by one process, with no separate auth/chat/robot ports. The backend also serves
+`/health`, `/ready` and `/metrics` from the same HTTP listener.
 
-### 步骤 1: 确认后端运行 (已运行)
+## 1. Start the zim backend
+
+From the repository root:
 
 ```bash
-# 检查后端健康状态
-curl http://localhost:10002/health
-# 应返回: {"errCode":0,"data":{"healthy":true}}
+cd src
+zig build
+./zig-out/bin/zim        # HTTP :10000, WebSocket :10001
+# or: zig build run
 ```
 
-✅ **后端已运行** (PID: 77809)
-
-### 步骤 2: 进入 Flutter 项目
+Verify it is up:
 
 ```bash
-cd /Users/n0x/ws_clawworld/volo_modulith/openim/_ref/openimsdk-open-im-flutter-enterprise
+curl -fsS http://localhost:10000/health
 ```
 
-### 步骤 3: 安装依赖
+The server needs PostgreSQL. It applies `migrations/` automatically at startup;
+connection settings live in [`config/config.yaml`](../../config/config.yaml)
+(`[database]`, `[gateway]`, `[jwt]`, ...). Environment variables can be expanded
+with `${VAR}` / `${?VAR}`, and `ZIM_CONFIG` selects another config file.
+
+Docker alternative (PostgreSQL + zim):
 
 ```bash
+export POSTGRES_PASSWORD=... ZIM_JWT_SECRET=... ZIM_METRICS_TOKEN=...
+docker compose up -d --build
+curl -fsS http://localhost:10000/ready
+```
+
+The admin console in [`../admin`](../admin) is a separate web app; it is not
+required to use zimapp.
+
+## 2. Install Flutter dependencies
+
+```bash
+cd ui/zimapp
 flutter pub get
 ```
 
-### 步骤 4: 配置设备类型 (已完成)
+The workspace contains local packages (`openim_common`, `zim_sdk`, ...). Use the
+Flutter version pinned by CI (3.35.x, Dart 3.6+).
 
-已配置为 **Android 模拟器**，如需更改：
+## 3. Point the app at your server
+
+There are two supported paths:
+
+1. **First launch** — when no server config is stored, the splash screen opens
+   the **Server Config** page automatically.
+2. **Later** — double-tap the logo on the login page to reopen the same page.
+
+On the Server Config page:
+
+| Field | Value |
+|-------|-------|
+| Server Address | host name or IP, e.g. `192.168.1.10`, `localhost`, `10.0.2.2` |
+| App Address | `http://<host>:10000` |
+| SDK API Address | `http://<host>:10000` |
+| SDK WS Address | `ws://<host>:10001` |
+
+Pressing **Save** persists the values, re-initialises the SDK, clears the login
+certificate and returns to the login page.
+
+Host to use:
+
+- **Android emulator**: `10.0.2.2` (the emulator's alias for the host machine)
+- **iOS simulator / desktop / web**: `localhost` or `127.0.0.1`
+- **Physical device**: the host machine's LAN IP, reachable from the phone
+
+The compiled-in defaults live in
+[`openim_common/lib/src/config.dart`](openim_common/lib/src/config.dart)
+(`_defaultHost`, `imApiUrl`, `imWsUrl`). Values saved from the Server Config page
+(`DataSp.getServerConfig()`) take precedence. Change the defaults if you ship an
+app that should connect to a fixed deployment, otherwise leave them and use the
+config page. `--dart-define=ZIM_SERVER_HOST=<host>` overrides the compiled-in
+host without editing source.
+
+## 4. Register and log in
+
+1. Open the app and complete the Server Config page if it appears.
+2. On the login page use the **Phone**, **Email** or **Account** tab.
+3. Tap **Register now** to create a user (normal users are stored in
+   PostgreSQL by zim; the only seeded account is the admin-console user).
+4. Log in with the same credentials. zim returns an IM token, and the app opens
+   the WebSocket connection to `ws://<host>:10001`.
+
+The admin account used by the admin console is seeded separately by the backend
+from the `[jwt] secret`; it is not needed for normal app login.
+
+## 5. Optional build-time integrations
+
+All optional integrations are **disabled by default** and fail open: no
+credential means no network call and no disabled button.
+
+| Integration | Build-time setting |
+|-------------|--------------------|
+| Google login | `--dart-define=GOOGLE_ANDROID_CLIENT_ID=<reverse-client-id>` and/or `--dart-define=GOOGLE_IOS_CLIENT_ID=<reverse-client-id>` |
+| GitHub login | `--dart-define=GITHUB_CLIENT_ID=<github-oauth-app-id>` (optionally `GITHUB_OAUTH_SCHEME`) |
+| Location picker (AMap) | `--dart-define=AMAP_WEB_KEY=... --dart-define=AMAP_WEB_SERVER_KEY=...` |
+| Firebase / FCM | see [docs/firebase-setup.md](docs/firebase-setup.md) |
+| Pgyer update check | see [docs/firebase-setup.md](docs/firebase-setup.md) |
+
+Example:
 
 ```bash
-# Android 模拟器
-./setup-volo.sh android
-
-# iOS 模拟器
-./setup-volo.sh ios
-
-# 真机调试
-./setup-volo.sh device
+flutter run \
+  --dart-define=GOOGLE_ANDROID_CLIENT_ID=1234567890-abc.apps.googleusercontent.com \
+  --dart-define=GITHUB_CLIENT_ID=Iv1.abcdef123456
 ```
 
-### 步骤 5: 运行 Flutter 应用
+When no OAuth client ID is present the third-party section is hidden on the
+login page; if a login is attempted programmatically the UI shows a clear
+"not configured" message instead of crashing. Google login additionally needs
+the matching redirect scheme in `android/app/build.gradle`
+(`GOOGLE_ANDROID_CLIENT_ID` environment variable or
+`google.android.clientId` in `android/local.properties`) and in
+`ios/Runner/Info.plist` (`CFBundleURLSchemes`). The checked-in values are
+non-functional placeholders — replace them with your own.
+
+## 6. Run and verify
 
 ```bash
-# 启动 Android 模拟器 (如果尚未启动)
-emulator -avd <your_avd_name>
-
-# 运行应用
+flutter devices
 flutter run
 ```
 
-## 📱 测试连接
-
-应用启动后：
-
-1. **点击登录页** → 进入登录界面
-2. **输入测试账号**:
-   - 用户名: `flutter_test_user`
-   - 密码: `test123456`
-3. **或注册新账号**
-
-## 🔧 配置文件说明
-
-当前配置文件: `openim_common/lib/src/config.dart`
-
-```dart
-// Android 模拟器配置
-static String get _defaultHost => '10.0.2.2';
-
-// API 端点
-API URL:    http://10.0.2.2:10002
-WebSocket:  ws://10.0.2.2:10001
-```
-
-## 🐛 常见问题
-
-### 1. 连接超时
-
-**现象**: 应用显示 "Connection timed out"
-
-**解决**:
-```bash
-# 检查后端是否运行
-curl http://localhost:10002/health
-
-# 如果未运行，重启后端
-cd /path/to/volo-openim/apps/openim-main
-cargo run --release
-```
-
-### 2. 端口冲突
-
-**现象**: "Address already in use"
-
-**解决**:
-```bash
-# 查找占用端口的进程
-lsof -i :10002
-lsof -i :10001
-
-# 终止进程
-kill -9 <PID>
-```
-
-### 3. Flutter 构建失败
-
-**现象**: 编译错误
-
-**解决**:
-```bash
-# 清理并重新构建
-flutter clean
-flutter pub get
-flutter run
-```
-
-## 📝 目录结构
-
-```
-openimsdk-open-im-flutter-enterprise/
-├── openim_common/
-│   └── lib/src/
-│       ├── config.dart           ← 当前配置文件
-│       ├── config_volo.dart      ← Volo 配置模板
-│       └── config.dart.backup    ← 原配置备份
-├── lib/                          ← Flutter 应用代码
-├── setup-volo.sh                 ← 配置脚本
-├── VOLO_SETUP.md                 ← 详细配置文档
-└── QUICKSTART.md                 ← 本文件
-```
-
-## 🔄 切换配置
+Static checks and unit/widget tests:
 
 ```bash
-# 查看当前状态
-./setup-volo.sh status
-
-# 恢复原始配置
-./setup-volo.sh restore
-
-# 重新配置 Android
-./setup-volo.sh android
-
-# 配置 iOS
-./setup-volo.sh ios
-
-# 配置真机
-./setup-volo.sh device
+cd ui/zimapp
+flutter analyze          # 0 errors gate in CI
+flutter test
 ```
 
-## 📊 验证清单
+The SDK has its own tests:
 
-- [ ] Volo-OpenIM 后端运行 (curl http://localhost:10002/health)
-- [ ] Flutter 依赖安装完成 (flutter pub get)
-- [ ] 配置文件已更新 (config.dart)
-- [ ] 设备/模拟器已连接 (flutter devices)
-- [ ] 应用成功运行 (flutter run)
-- [ ] 登录/注册功能正常
-- [ ] WebSocket 连接正常
-
-## 🎯 下一步
-
-1. **测试基础功能**: 注册 → 登录 → 添加好友
-2. **测试消息**: 发送文字消息 → 接收消息
-3. **测试群组**: 创建群组 → 邀请成员 → 群聊
-4. **查看文档**: [VOLO_SETUP.md](VOLO_SETUP.md) 了解详细配置
-
-## 📞 获取帮助
-
-如果遇到问题：
-
-1. 查看后端日志: `tail -f /tmp/openim-flutter.log`
-2. 查看 Flutter 日志: `flutter run --verbose`
-3. 检查配置: `./setup-volo.sh status`
-4. 参考详细文档: [VOLO_SETUP.md](VOLO_SETUP.md)
-
-## 🎉 成功标志
-
-当你看到以下信息，说明一切正常：
-
-**后端日志**:
-```
-🌐 HTTP server listening on 0.0.0.0:10002
-WebSocket gateway listening on 0.0.0.0:10001
+```bash
+cd ui/zimapp/zim_sdk
+flutter test
 ```
 
-**Flutter 日志**:
+`zim_sdk/test/backend_integration_test.dart` exercises the real HTTP + WS path
+(register → login → friend → send → conversation sync → read receipt) and skips
+cleanly when the backend is not running. Start zim first to run it:
+
+```bash
+flutter test test/backend_integration_test.dart
 ```
-Connected to device
-Login successful
-WebSocket connected
+
+## 7. Release builds
+
+Android release signing is **not** checked into the repository. Copy
+`android/key.properties.example` to `android/key.properties`, point `storeFile`
+at your own keystore, and set the passwords. Without that file, release builds
+fall back to the debug key (local testing only; never publish such an artifact).
+
+```bash
+flutter build apk --release
+# iOS: open ios/Runner.xcworkspace, configure signing, then:
+flutter build ipa --release
 ```
 
-**应用界面**:
-- 登录成功
-- 消息列表显示
-- 可以收发消息
+## Troubleshooting
 
----
-
-**当前时间**: 2026-03-14
-**配置状态**: ✅ 已配置 Android 模拟器
-**后端状态**: ✅ 运行中
-**就绪状态**: ✅ 可以运行 Flutter 应用
+- **Connection refused / timeout** — check `curl http://<host>:10000/health`
+  from the same network as the device, and make sure `10000` and `10001` are
+  reachable (firewall / security group). On an Android emulator use `10.0.2.2`,
+  not `localhost`.
+- **`address already in use` or reset connections** — a stale zim process may
+  still own the port. Stop it (`pkill -f zig-out/bin/zim`) before starting a new
+  one; SO_REUSEPORT can otherwise route new connections to the old process.
+- **401 after switching servers** — the saved token belongs to the previous
+  deployment. Saving the Server Config page clears it; log in again.
+- **Third-party buttons missing** — no OAuth client ID was injected. Rebuild
+  with the `--dart-define` values above.
+- **Location button says "not configured"** — set `AMAP_WEB_KEY` and
+  `AMAP_WEB_SERVER_KEY`, or enter them through `DataSp` before using the map.
+- **HTTP works, WebSocket does not** — some proxies terminate plain `ws://`.
+  Put zim behind TLS (see [`deploy/nginx/zim.conf`](../../deploy/nginx/zim.conf))
+  and use `wss://` on the Server Config page.

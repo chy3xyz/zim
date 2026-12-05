@@ -34,7 +34,10 @@
 			<string>OAuth Callback</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.googleusercontent.apps.276390714151-ngdgghc57iih8j88p7a0eb5vbe5s1ipp</string>
+				<!-- Replace with com.googleusercontent.apps.<your-ios-client-id>
+				     when enabling Google login (must match
+				     --dart-define=GOOGLE_IOS_CLIENT_ID). -->
+				<string>com.example.zim.oauth</string>
 			</array>
 		</dict>
 		<dict>

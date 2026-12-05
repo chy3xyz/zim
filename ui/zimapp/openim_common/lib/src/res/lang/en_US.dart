@@ -687,6 +687,9 @@ const Map<String, String> en_US = {
   'noRobot': 'No robot',
   'revokeMessageHint': 'Are you sure you want to revoke this message?',
   'otherLogin': 'Other login methods',
+  'thirdPartyLoginNotConfigured':
+      'Third-party login is not configured in this build.',
+  'locationNotConfigured': 'Location sharing is not configured in this build.',
   'collectRepeat': 'Message has been collected',
   'collectFailed': 'Collect failed',
   'collectNone': 'Collect None',
@@ -757,6 +760,7 @@ const Map<String, String> errorMessages = {
   '200004': 'The meeting has ended',
   '100010': 'The login status has expired and you need to log in again',
   'noConversationsYet': 'No conversations yet',
-  'noConversationsHint': 'Start a chat from Contacts or tap + to create a group.',
+  'noConversationsHint':
+      'Start a chat from Contacts or tap + to create a group.',
   'chooseCallType': 'Choose a call type',
 };

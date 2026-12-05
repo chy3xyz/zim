@@ -235,6 +235,10 @@ jobs:
         working-directory: ui/zimapp/openim_common
         run: flutter test test/openim_common_test.dart
 
+      - name: Test (zimapp optional integrations / OAuth disabled path)
+        working-directory: ui/zimapp
+        run: flutter test test/config
+
       - name: Build backend for e2e integration test
         # The zim_sdk integration test talks to a real zim backend (HTTP+WS).
         working-directory: src

@@ -142,40 +142,47 @@ admin build. Re-scan after every lockfile change.
 
 ### H-4 — Hardcoded client keys in the Flutter app
 
-Severity: **High (credential exposure)** · Status: partially remediated
-(frontend; OpenIM web keys still defaulted in source)
+Severity: **High (credential exposure)** · Status: **fixed in source
+(2026-12-05)**; rotation of previously published third-party keys remains an
+operator/upstream action
 
-`gitleaks` found 11 source findings (build artifacts/Podfile.lock excluded):
+`gitleaks` found 11 source findings (build artifacts/Podfile.lock excluded),
+plus a tracked Android demo keystore that was not reported because it is binary:
 
 | File | Finding | Status |
 |------|---------|--------|
-| `ui/zimapp/openim_common/lib/src/config.dart` | `defaultWebKey`, `defaultWebServerKey` | open |
-| `ui/zimapp/openim_common/lib/src/config_volo.dart` | same keys (variant) | open |
-| `ui/zimapp/openim_common/lib/src/config.dart.backup` | stale copy with the keys | open |
+| `ui/zimapp/openim_common/lib/src/config.dart` | `defaultWebKey`, `defaultWebServerKey` | fixed: `String.fromEnvironment('AMAP_WEB_KEY'/'AMAP_WEB_SERVER_KEY')`, empty defaults; runtime `DataSp` override retained |
+| `ui/zimapp/openim_common/lib/src/config_volo.dart` | stale Volo variant with the same keys | deleted (obsolete port-10002 setup) |
+| `ui/zimapp/openim_common/lib/src/config.dart.backup` | stale copy with the keys | deleted |
+| `ui/zimapp/openim_common/lib/src/config.dart` | Google/GitHub demo OAuth client IDs | fixed: `String.fromEnvironment('GOOGLE_ANDROID_CLIENT_ID'/'GOOGLE_IOS_CLIENT_ID'/'GITHUB_CLIENT_ID')`, empty defaults |
+| `ui/zimapp/android/app/build.gradle` | demo Google `appAuthRedirectScheme` + tracked demo release keystore/passwords | fixed: scheme comes from `GOOGLE_ANDROID_CLIENT_ID`/`local.properties`; signing reads `android/key.properties` (ignored), demo keystore removed |
+| `ui/zimapp/ios/Runner/Info.plist` | demo Google reverse-client URL scheme | fixed: non-functional placeholder, documented replacement |
 | `ui/zimapp/shell/gen_release.sh` | `PGYER_API_KEY` / `PGYER_APP_KEY` | fixed: env vars, no defaults |
 | `ui/zimapp/openim_common/lib/src/apis.dart` | Pgyer `_api_key` | fixed: `--dart-define` |
 | `ui/zimapp/openim_common/lib/src/controller/firebase_options.dart` | Firebase API key | fixed: credential-free stub |
-| `ui/zimapp/android/app/google-services.json` | Firebase API key | fixed: untracked + gitignored |
-| `ui/zimapp/ios/Runner/GoogleService-Info.plist` | Firebase API key | fixed: untracked + gitignored |
-| `ui/zimapp/firebase.json` | Firebase project ids | fixed: untracked + gitignored |
+| `ui/zimapp/android/app/google-services.json` | Firebase API key | fixed: untracked + gitignored; demo copy removed |
+| `ui/zimapp/ios/Runner/GoogleService-Info.plist` | Firebase API key | fixed: untracked + gitignored; demo copy removed |
+| `ui/zimapp/firebase.json` | Firebase project ids | fixed: untracked + gitignored; demo copy removed |
 
-Phase 71 made the web keys overridable (`DataSp` + getters) but kept the
-defaults in source. These are client-distributed values, not server secrets,
-but the Pgyer key allows upload/replacement of app builds if the account
-permits it, and the web keys are request-signing material for the OpenIM
-client. Treat them as compromised once the repository is public.
+The Flutter client now ships **no** vendor credentials or OpenIM demo keys.
+Optional integrations are configured per deployment:
 
-Pgyer/Firebase remediation (see `ui/zimapp/docs/firebase-setup.md`): Pgyer
-keys and Firebase options are injected with `--dart-define` / env vars, both
-integrations are optional no-ops when unconfigured, and the native config
-files are ignored with checked-in `.example` templates. Google OAuth client IDs
-in `config.dart` are separate from Firebase and remain client-side identifiers
-(configure your own OAuth clients for production).
+- OAuth client IDs and AMap keys via `--dart-define` (see
+  `ui/zimapp/QUICKSTART.md`); empty values disable the feature. The login page
+  hides third-party buttons when no provider is configured and reports
+  "third-party login is not configured" if a login is attempted anyway
+  (`test/config/third_party_oauth_test.dart`).
+- Firebase/Pgyer as described in `ui/zimapp/docs/firebase-setup.md` (no-ops
+  when unconfigured).
+- Android release signing via `android/key.properties`; the previously tracked
+  `android/app/openim` demo keystore is removed. Existing installs signed with
+  it will not accept an update signed by a new key — use a fresh application id
+  or a documented migration.
 
-Remediation: rotate the Pgyer keys, delete `config.dart.backup`, inject keys at
-build time (`--dart-define` / CI secret), restrict Firebase keys by package
-name/bundle ID and API, and add gitleaks to frontend CI. Server-side rotation of
-the OpenIM web key also requires updating the server's expected key set.
+Previously published demo keys must still be treated as compromised: rotate
+the Pgyer keys and restrict Firebase keys by package name/bundle ID and API.
+Google/GitHub client IDs are public identifiers, but the corresponding OAuth
+clients should be recreated for production deployments.
 
 ### H-5 — IaC scanner findings (trivy)
 
@@ -404,7 +411,7 @@ to anyone who can reach it. Set a token in production and keep the port private.
 | Input validation | ✅ | JSON binding, explicit length checks; verify SMS/email codes |
 | SQL injection | ✅ | parameterized queries |
 | XSS/CSRF | ⚠️ | JSON API + CSP; admin UI still stores its credential client-side (M-5) |
-| Secrets management | ⚠️ | env expansion + weak-secret denylist (H-2 fixed); curl argv fixed (M-3); frontend keys still partially open (H-4) |
+| Secrets management | ✅ | env expansion + weak-secret denylist (H-2 fixed); curl argv fixed (M-3); frontend demo keys removed, OAuth/AMap/signing injected at build time (H-4 fixed in source) |
 | Transport security | ⚠️ | nginx TLS good; backend plaintext must stay private (M-5) |
 | Rate limiting | ⚠️ | login/code/WS covered; register/verify rely on nginx (M-4) |
 | Dependency security | ✅ | admin UI 0 known vulns after overrides (H-3); backend deps pinned |
@@ -449,7 +456,8 @@ SECURITY_USE_DOCKER=1 scripts/security-scan.sh
 |----------|------|-------|
 | ✅ P0 | Fix RTC body-identity trust (H-1) — close/transfer/signal/join/record | backend |
 | ✅ P0 | Rotate config JWT + object-storage secrets; extend weak-secret denylist (H-2) — code fixed; rotate live values | ops |
-| P0 | Rotate Pgyer keys, remove `config.dart.backup`, stop embedding client keys (H-4) | frontend |
+| ✅ P0 | Remove `config.dart.backup`/`config_volo.dart`, stop embedding client keys, externalize Android signing (H-4 code) | frontend |
+| P0 | Rotate previously published Pgyer keys and OAuth/keystore material (H-4 ops) | ops |
 | ✅ P1 | Update admin UI lockfile / overrides for lodash + path-to-regexp (H-3) | frontend |
 | ✅ P1 | Derive admin operator from token (M-1) | backend |
 | ✅ P1 | Log persistence-path `catch {}` failures (M-2) | backend |
