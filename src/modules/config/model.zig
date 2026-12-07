@@ -152,6 +152,38 @@ pub const RtcConfig = struct {
     webhook_secret: []const u8 = "",
 };
 
+/// Cross-replica WebSocket fanout transport (evaluation prototype, see
+/// `docs/zmodu-cluster-evaluation.md`).
+///
+/// `fanout = "postgres"` (default) keeps the LISTEN/NOTIFY path in
+/// `modules/ws_fanout.zig`; `"zmodu"` switches it to zmodu's
+/// `DistributedEventBus` (TCP, optionally HMAC-authenticated) and carries the
+/// message body inline so the receiving replica does not re-read `messages`.
+pub const ClusterConfig = struct {
+    /// `"postgres"` | `"zmodu"`. Anything else falls back to `"postgres"` with
+    /// a startup warning.
+    fanout: []const u8 = "postgres",
+    /// This replica's id on the cluster bus. Empty → `[gateway] instance_id`,
+    /// then a generated `zim-<hex>` id.
+    node_id: []const u8 = "",
+    /// Cluster bus listen port. Dedicated to the bus; must differ from
+    /// `[gateway] http_port` / `ws_port` on every replica.
+    port: u16 = 17000,
+    /// Comma-separated static peers, `"<id>@<host>:<port>"` (the `@<id>` is
+    /// required — a bus peer keyed by host cannot be matched to its id).
+    peers: []const u8 = "",
+    /// 32-byte pre-shared key as 64 hex chars. Empty = unauthenticated bare
+    /// frames (development only; startup warns).
+    secret: []const u8 = "",
+    /// Reconnect sweep interval for peers whose socket dropped.
+    reconnect_ms: u32 = 5000,
+    /// Per-peer outbound write bound. The bus holds one global peer-registry
+    /// lock across the fan-out, so a peer that stops reading must fail fast
+    /// (its failure counter then quarantines it) instead of parking every
+    /// publish for the bus default of 5 000 ms. 0 keeps the bus default.
+    send_timeout_ms: u32 = 500,
+};
+
 pub const Config = struct {
     database: DatabaseConfig,
     gateway: GatewayConfig,
@@ -166,6 +198,7 @@ pub const Config = struct {
     webhook: WebhookConfig,
     rtc: RtcConfig = .{},
     log: LogConfig = .{},
+    cluster: ClusterConfig = .{},
 };
 
 pub const LogConfig = struct {

@@ -1,14 +1,23 @@
-//! Cross-replica WebSocket fanout over PostgreSQL `LISTEN/NOTIFY`.
+//! Cross-replica WebSocket fanout.
 //!
-//! A message handled by replica A is pushed locally to every receiver that is
-//! connected to A. Receivers connected to other replicas are published as a
-//! compact notification (`origin`, conversation, server message ID, user IDs);
-//! every replica listens and pushes to the IDs it actually holds. With no
-//! fanout (single replica), `onMessageSent` simply pushes locally as before.
+//! Two transports, selected by `[cluster] fanout`:
 //!
-//! PostgreSQL caps a NOTIFY payload at 8000 bytes, so user IDs are chunked and
-//! the message body is re-read from `messages` by `server_msg_id` on the
-//! receiving replica instead of travelling in the notification.
+//!   * `"postgres"` (default) — `LISTEN/NOTIFY` on channel `zim_ws_push`. A
+//!     message handled by replica A is pushed locally to every receiver that
+//!     is connected to A. Receivers connected to other replicas are published
+//!     as a compact notification (`origin`, conversation, server message ID,
+//!     user IDs); every replica listens and pushes to the IDs it actually
+//!     holds. PostgreSQL caps a NOTIFY payload at 8000 bytes, so user IDs are
+//!     chunked and the message body is re-read from `messages` by
+//!     `server_msg_id` on the receiving replica instead of travelling in the
+//!     notification.
+//!   * `"zmodu"` — zmodu's `DistributedEventBus` over TCP (see
+//!     `ws_fanout_zmodu.zig` and `docs/zmodu-cluster-evaluation.md`). The body
+//!     travels inline (1 MiB frame cap), so the receiving replica does no DB
+//!     read; the sender pays one write per peer instead of one `pg_notify`.
+//!
+//! With no fanout (single replica), `onMessageSent` simply pushes locally as
+//! before.
 
 const std = @import("std");
 const core = @import("core");
@@ -18,10 +27,11 @@ const config_mod = @import("config.zig");
 const db_mod = @import("db_postgres.zig");
 const ws = @import("websocket.zig");
 const sdkws = @import("sdkws");
+const zmodu_fanout = @import("ws_fanout_zmodu.zig");
 
 pub const info = zmodu.api.Module{
     .name = "ws_fanout",
-    .description = "Cross-replica WebSocket push via PostgreSQL LISTEN/NOTIFY",
+    .description = "Cross-replica WebSocket push (PostgreSQL LISTEN/NOTIFY or zmodu bus)",
     .dependencies = &.{ "db_postgres", "websocket", "config" },
 };
 
@@ -29,6 +39,9 @@ const channel = "zim_ws_push";
 /// 120 IDs × ~40 bytes keeps a notification comfortably under 8 KB.
 const users_per_notify = 120;
 
+const Mode = enum { postgres, zmodu };
+
+var g_mode: Mode = .postgres;
 var g_thread: ?std.Thread = null;
 var g_running = std.atomic.Value(bool).init(false);
 var g_enabled: bool = false;
@@ -45,6 +58,37 @@ pub fn init() !void {
         const hex = std.fmt.bytesToHex(bytes, .lower);
         g_instance_id = try std.fmt.allocPrint(allocator, "zim-{s}", .{hex});
     }
+
+    if (std.mem.eql(u8, cfg.cluster.fanout, "zmodu")) {
+        // Prototype transport: on any init failure fall through to PostgreSQL
+        // rather than running with no cross-replica delivery at all.
+        zmodu_fanout.init(allocator, cfg) catch |err| {
+            core.logJson(.{
+                .event = "ws_fanout_zmodu_init_failed",
+                .module = "ws_fanout",
+                .level = "warn",
+                .err = @errorName(err),
+                .fallback = "postgres",
+            });
+            return initPostgres();
+        };
+        g_mode = .zmodu;
+        g_enabled = true;
+        return;
+    }
+    if (!std.mem.eql(u8, cfg.cluster.fanout, "postgres") and cfg.cluster.fanout.len > 0) {
+        core.logJson(.{
+            .event = "ws_fanout_unknown_transport",
+            .module = "ws_fanout",
+            .level = "warn",
+            .requested = cfg.cluster.fanout,
+            .using = "postgres",
+        });
+    }
+    return initPostgres();
+}
+
+fn initPostgres() !void {
     if (!db_mod.isInitialized()) return;
     g_running.store(true, .release);
     g_thread = std.Thread.spawn(.{}, worker, .{}) catch |err| {
@@ -58,6 +102,8 @@ pub fn init() !void {
 
 pub fn deinit() void {
     g_enabled = false;
+    g_mode = .postgres;
+    zmodu_fanout.deinit();
     if (g_thread) |t| {
         g_running.store(false, .release);
         t.join();
@@ -73,15 +119,28 @@ pub fn isEnabled() bool {
 
 /// Publish to peers. `user_ids` must contain only receivers this replica did
 /// NOT push to locally.
-pub fn publishMessage(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8) void {
-    publishMessageKind(conversation_id, server_msg_id, user_ids, false);
+///
+/// `msg` is the message body when the caller has one: the zmodu transport
+/// carries it inline (no DB read on the receiving replica), the PostgreSQL
+/// transport ignores it because a NOTIFY payload is capped at 8 KB.
+pub fn publishMessage(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8, msg: ?sdkws.MsgData) void {
+    if (g_mode == .zmodu) {
+        zmodu_fanout.publishMessage(conversation_id, server_msg_id, user_ids, msg);
+        return;
+    }
+    publishMessageKind(conversation_id, server_msg_id, user_ids, msg, false);
 }
 
-pub fn publishNotification(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8) void {
-    publishMessageKind(conversation_id, server_msg_id, user_ids, true);
+pub fn publishNotification(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8, msg: ?sdkws.MsgData) void {
+    if (g_mode == .zmodu) {
+        zmodu_fanout.publishNotification(conversation_id, server_msg_id, user_ids, msg);
+        return;
+    }
+    publishMessageKind(conversation_id, server_msg_id, user_ids, msg, true);
 }
 
-fn publishMessageKind(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8, notification: bool) void {
+fn publishMessageKind(conversation_id: []const u8, server_msg_id: []const u8, user_ids: []const []const u8, msg: ?sdkws.MsgData, notification: bool) void {
+    _ = msg; // The NOTIFY payload cannot carry the body (8 KB cap).
     if (!g_enabled or user_ids.len == 0) return;
     var start: usize = 0;
     while (start < user_ids.len) : (start += users_per_notify) {
@@ -98,6 +157,10 @@ fn publishMessageKind(conversation_id: []const u8, server_msg_id: []const u8, us
 
 pub fn publishKick(user_ids: []const []const u8) void {
     if (!g_enabled or user_ids.len == 0) return;
+    if (g_mode == .zmodu) {
+        zmodu_fanout.publishKick(user_ids);
+        return;
+    }
     var start: usize = 0;
     while (start < user_ids.len) : (start += users_per_notify) {
         const end = @min(start + users_per_notify, user_ids.len);

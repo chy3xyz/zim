@@ -119,7 +119,7 @@ fn onMessageSent(ev: core.Event) void {
                     ws_module.pushMsgProtobuf(receiver_id, conversation_id, msg_data);
                 } else if (ws_fanout.isEnabled()) {
                     // Receiver may be connected to another replica.
-                    ws_fanout.publishMessage(conversation_id, server_msg_id, &.{receiver_id});
+                    ws_fanout.publishMessage(conversation_id, server_msg_id, &.{receiver_id}, msg_data);
                 }
             }
         },
@@ -143,7 +143,7 @@ fn onMessageSent(ev: core.Event) void {
                 }
             }
             if (ws_fanout.isEnabled() and remote.items.len > 0) {
-                ws_fanout.publishMessage(conversation_id, server_msg_id, remote.items);
+                ws_fanout.publishMessage(conversation_id, server_msg_id, remote.items, msg_data);
             }
         },
         3 => { // System notification (friend/group tips, revoke notices)
@@ -166,13 +166,13 @@ fn onMessageSent(ev: core.Event) void {
                     }
                 }
                 if (ws_fanout.isEnabled() and remote.items.len > 0) {
-                    ws_fanout.publishNotification(conversation_id, server_msg_id, remote.items);
+                    ws_fanout.publishNotification(conversation_id, server_msg_id, remote.items, msg_data);
                 }
             } else if (receiver_id.len > 0) {
                 if (ws_module.hasLocalClient(receiver_id)) {
                     ws_module.pushNotificationProtobuf(receiver_id, conversation_id, msg_data);
                 } else if (ws_fanout.isEnabled()) {
-                    ws_fanout.publishNotification(conversation_id, server_msg_id, &.{receiver_id});
+                    ws_fanout.publishNotification(conversation_id, server_msg_id, &.{receiver_id}, msg_data);
                 }
             }
         },

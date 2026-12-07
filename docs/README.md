@@ -26,6 +26,7 @@ welcome — see [CONTRIBUTING.md](../CONTRIBUTING.md).
 | [PITR](pitr.md) | EN | WAL-G base backups + continuous archiving, restore runbook and drill |
 | [24-hour soak](soak.md) | EN | Soak methodology, knobs, pass criteria, failure triage |
 | [Multi-region design](multi-region.md) | EN | Single-writer topology, read replicas, regional routing, cost model |
+| [zmodu cluster bus evaluation](zmodu-cluster-evaluation.md) | ZH | Cross-replica fanout: LISTEN/NOTIFY vs zmodu `DistributedEventBus`, measured numbers, `[cluster] fanout` switch, decision matrix |
 | [Observability assets](../deploy/observability) | — | Prometheus alert rules and Grafana dashboard |
 
 ## Testing and quality

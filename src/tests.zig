@@ -6,6 +6,12 @@ const zmodu = @import("zmodu");
 const gateway = @import("modules/gateway.zig");
 const auth_svc = @import("modules/auth/service.zig");
 
+// Pull the opt-in zmodu fanout adapter's own tests (wire shape, peer parsing,
+// secret parsing — no sockets) into the test binary.
+test {
+    _ = @import("modules/ws_fanout_zmodu.zig");
+}
+
 // ============================================================
 // Core event bus — sync dispatch
 // ============================================================

@@ -117,3 +117,21 @@ webhook_secret: "${?ZIM_SFU_WEBHOOK_SECRET}"
 [log]
 file: ""
 max_size: 67108864
+
+[cluster]
+# Cross-replica WebSocket fanout transport (see docs/zmodu-cluster-evaluation.md).
+#   postgres = LISTEN/NOTIFY (default, no extra ports — the supported topology)
+#   zmodu    = zmodu DistributedEventBus over TCP (body inline, no DB re-read)
+# Switching transports is a coordinated restart of every replica: the two
+# transports do not bridge, so a mixed fleet drops cross-replica pushes.
+fanout: "postgres"
+# Bus identity/port must be unique per replica (e.g. zim-a 17000, zim-b 17001).
+node_id: "${?ZIM_CLUSTER_NODE_ID}"
+port: 17000
+# "<id>@<host>:<port>" list of the OTHER replicas; the @id part is required.
+peers: "${?ZIM_CLUSTER_PEERS}"
+# 32-byte master key as 64 hex chars; per-node keys are derived from it.
+# Empty + peers configured refuses to start (no bare-frame cluster).
+secret: "${?ZIM_CLUSTER_SECRET}"
+reconnect_ms: 5000
+send_timeout_ms: 500

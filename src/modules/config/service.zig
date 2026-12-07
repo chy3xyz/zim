@@ -190,6 +190,8 @@ pub const ConfigService = struct {
                 .before_timeout_ms = 3000,
             },
             .rtc = .{},
+            .log = .{},
+            .cluster = .{},
         };
     }
 
@@ -326,6 +328,14 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("log.file")) |v| cfg.log.file = try dupeStr(allocator, v);
     if (map.get("log.max_size")) |v| cfg.log.max_size = std.fmt.parseInt(u64, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.log.max_size;
 
+    if (map.get("cluster.fanout")) |v| cfg.cluster.fanout = try dupeStr(allocator, v);
+    if (map.get("cluster.node_id")) |v| cfg.cluster.node_id = try dupeStr(allocator, v);
+    if (map.get("cluster.port")) |v| cfg.cluster.port = parseUInt(u16, v, cfg.cluster.port);
+    if (map.get("cluster.peers")) |v| cfg.cluster.peers = try dupeStr(allocator, v);
+    if (map.get("cluster.secret")) |v| cfg.cluster.secret = try dupeStr(allocator, v);
+    if (map.get("cluster.reconnect_ms")) |v| cfg.cluster.reconnect_ms = parseUInt(u32, v, cfg.cluster.reconnect_ms);
+    if (map.get("cluster.send_timeout_ms")) |v| cfg.cluster.send_timeout_ms = parseUInt(u32, v, cfg.cluster.send_timeout_ms);
+
     return true;
 }
 
@@ -411,6 +421,13 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     if (parseString(c, "webhook_secret:", "rtc")) |v| cfg.rtc.webhook_secret = try dupeStr(allocator, v);
     if (parseString(c, "file:", "log")) |v| cfg.log.file = try dupeStr(allocator, v);
     if (parseString(c, "max_size:", "log")) |v| cfg.log.max_size = std.fmt.parseInt(u64, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.log.max_size;
+    if (parseString(c, "fanout:", "cluster")) |v| cfg.cluster.fanout = try dupeStr(allocator, v);
+    if (parseString(c, "node_id:", "cluster")) |v| cfg.cluster.node_id = try dupeStr(allocator, v);
+    if (parseString(c, "port:", "cluster")) |v| cfg.cluster.port = std.fmt.parseInt(u16, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.cluster.port;
+    if (parseString(c, "peers:", "cluster")) |v| cfg.cluster.peers = try dupeStr(allocator, v);
+    if (parseString(c, "secret:", "cluster")) |v| cfg.cluster.secret = try dupeStr(allocator, v);
+    if (parseString(c, "reconnect_ms:", "cluster")) |v| cfg.cluster.reconnect_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.cluster.reconnect_ms;
+    if (parseString(c, "send_timeout_ms:", "cluster")) |v| cfg.cluster.send_timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.cluster.send_timeout_ms;
     if (parseString(c, "enabled:", "webhook")) |v| {
         const trimmed = std.mem.trim(u8, v, " \t\r\n");
         cfg.webhook.enabled = std.mem.eql(u8, trimmed, "true");

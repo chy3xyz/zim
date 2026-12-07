@@ -25,6 +25,7 @@ pub const AdminConfig = model.AdminConfig;
 pub const PushConfig = model.PushConfig;
 pub const RtcConfig = model.RtcConfig;
 pub const WebhookConfig = model.WebhookConfig;
+pub const ClusterConfig = model.ClusterConfig;
 pub const Config = model.Config;
 
 // Re-export service API
