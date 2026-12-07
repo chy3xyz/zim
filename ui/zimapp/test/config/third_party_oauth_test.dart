@@ -12,7 +12,7 @@ ThirdPartyLoginConfig _emptyConfig() => ThirdPartyLoginConfig.conditional(
       googleRedirectUri: '',
       githubClientId: '',
       githubRedirectUri: '',
-      githubCustomScheme: 'io.github.login',
+      githubCustomScheme: 'zim.github',
     );
 
 Widget _wrap(Widget child) => ScreenUtilInit(
@@ -53,7 +53,7 @@ void main() {
         googleRedirectUri: 'com.googleusercontent.apps.x:/oauth2redirect',
         githubClientId: '',
         githubRedirectUri: '',
-        githubCustomScheme: 'io.github.login',
+        githubCustomScheme: 'zim.github',
       );
       expect(config.hasProviders, isTrue);
       expect(config.googleConfig?.isValid(), isTrue);
@@ -82,7 +82,7 @@ void main() {
         googleRedirectUri: 'com.googleusercontent.apps.x:/oauth2redirect',
         githubClientId: '',
         githubRedirectUri: '',
-        githubCustomScheme: 'io.github.login',
+        githubCustomScheme: 'zim.github',
       );
       expect(
         thirdPartyLoginUnavailableReason(OAuthProvider.google, config),
@@ -134,8 +134,8 @@ void main() {
             googleClientId: '',
             googleRedirectUri: '',
             githubClientId: 'github-client',
-            githubRedirectUri: 'io.github.login://oauth/callback',
-            githubCustomScheme: 'io.github.login',
+            githubRedirectUri: 'zim.github://oauth/callback',
+            githubCustomScheme: 'zim.github',
           ),
           enabledProviders: const [
             OAuthProvider.google,

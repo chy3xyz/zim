@@ -196,7 +196,12 @@
 
 -keep public class com.tencent.bugly.**{*;}
 
-# OpenIM
+# ZIM application namespace (MainActivity / app-level classes).
+-keep class com.zim.im.**{*;}
+
+# Optional upstream OpenIM native SDK bindings (vendored flutter_openim_sdk,
+# not on the dependency graph of the current zim_sdk build). Kept so the
+# compatibility package still works if it is re-enabled.
 -keep class io.openim.**{*;}
 -keep class open_im_sdk.**{*;}
 -keep class open_im_sdk_callback.**{*;}

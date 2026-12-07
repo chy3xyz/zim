@@ -8,6 +8,35 @@ pure-Dart SDK for zim; see the root [README](../../README.md),
 [docs/flutter-feature-map.md](../../docs/flutter-feature-map.md). The admin
 console lives in [`../admin`](../admin).
 
+#### Product identity (ZIM)
+
+| Surface | Value |
+|---------|-------|
+| Display name | `ZIM` (`AndroidManifest.xml`, `Info.plist`, `AppInfo.xcconfig`, `web/`) |
+| Android `applicationId` / `namespace` | `com.zim.im` |
+| MainActivity package | `com.zim.im.MainActivity` |
+| iOS / macOS bundle identifier | `com.zim.im` (push extension: `com.zim.im.NotificationService`) |
+| iOS app group | `group.com.zim.im` |
+| URL scheme | `zim://` (`zim://addFriend/<userID>`, `zim://joinGroup/<groupID>`) |
+| GitHub OAuth callback | `zim.github://oauth/callback` |
+| Google OAuth fallback | `zim.oauth://oauth2redirect` (real builds inject the Google reverse client id via `GOOGLE_ANDROID_CLIENT_ID` / `GOOGLE_IOS_CLIENT_ID`) |
+
+Dart package names (`zim_sdk`, `openim_common`, `openim_organization`,
+`openim_working_circle`) stay as-is: they are library names, not product
+identity, and renaming them would churn every import. The canonical map is
+[`docs/branding.md`](../../docs/branding.md).
+
+> **Migration note.** The app used to ship as `io.openim.flutter.enterprise`
+> (Android) / `io.openim.flutter.openim` (macOS) with the
+> `group.cn.rentsoft.openim.flutter.rtc` app group and the
+> `io.openim.app/addFriend/...` QR prefix. Changing the application id
+> and bundle id makes the ZIM build a **different app** from an old OpenIM-signed
+> install: it installs side by side, starts with empty local data, and needs a
+> fresh login. Re-create the Firebase Android/iOS apps (package/bundle
+> `com.zim.im`) and the APNs topic, and re-provision the notification-service
+> extension with `group.com.zim.im`. QR codes printed by the old build
+> (`io.openim.app/...`) are not recognised by `zim://...` parsing.
+
 ### 当前项目运行环境：flutter stable 3.32+（CI 使用 3.35.7），XCode: 26.1.1, Android Studio: Koala | 2024.1.1 Patch, JDK: 17
 
 ### 源码使用
@@ -31,7 +60,7 @@ console lives in [`../admin`](../admin).
 
 ##### 2， 替换 app 的名称
 
-- ###### Android：修改 openim/android/app/src/main/res/AndroidManifest.xm文件里 android:label的值
+- ###### Android：修改 android/app/src/main/AndroidManifest.xml 文件里 android:label 的值
 
 ```xml
   <application
@@ -119,7 +148,7 @@ release {
 答：在混淆规则里加入以下规则
 
 ```
--keep class io.openim.**{*;}
+-keep class com.zim.im.**{*;}
 -keep class open_im_sdk.**{*;}
 -keep class open_im_sdk_callback.**{*;}
 ```

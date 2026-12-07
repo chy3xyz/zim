@@ -60,9 +60,9 @@ the "check for updates" UI reports "already latest".
 ### 1. Create the Firebase project
 
 1. <https://console.firebase.google.com/> → **Add project**.
-2. Add an **Android app** with package name `io.openim.flutter.enterprise`
+2. Add an **Android app** with package name `com.zim.im`
    (or your `applicationId` from `android/app/build.gradle`).
-3. Add an **iOS app** with bundle ID `io.openim.flutter.enterprise`
+3. Add an **iOS app** with bundle ID `com.zim.im`
    (or your `PRODUCT_BUNDLE_IDENTIFIER`).
 
 ### 2. Android client config
@@ -165,7 +165,7 @@ service-account JSON: it is a real server secret (unlike the client API key).
 apns_key_path: "/run/secrets/AuthKey_XXXXXXXXXX.p8"
 apns_key_id: "XXXXXXXXXX"
 apns_team_id: "YYYYYYYYYY"
-apns_topic: "io.openim.flutter.enterprise"
+apns_topic: "com.zim.im"
 apns_use_sandbox: false
 ```
 

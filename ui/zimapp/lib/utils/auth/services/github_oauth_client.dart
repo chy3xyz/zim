@@ -194,7 +194,7 @@ class GitHubOAuthClient {
 
     try {
       final response = await dio.get(
-        '$serverTokenEndpoint/oauth/login/github?cb=io.github.login://oauth/callback',
+        '$serverTokenEndpoint/oauth/login/github?cb=$customScheme://oauth/callback',
         options: Options(
           followRedirects: false, // 禁止自动跟随重定向
           validateStatus: (status) => status != null && status < 400, // 接受 3xx

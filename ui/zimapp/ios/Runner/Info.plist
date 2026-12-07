@@ -31,13 +31,21 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
+			<string>ZIM Deep Link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>zim</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
 			<string>OAuth Callback</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<!-- Replace with com.googleusercontent.apps.<your-ios-client-id>
 				     when enabling Google login (must match
 				     --dart-define=GOOGLE_IOS_CLIENT_ID). -->
-				<string>com.example.zim.oauth</string>
+				<string>zim.oauth</string>
 			</array>
 		</dict>
 		<dict>
@@ -45,7 +53,7 @@
 			<string>GitHub OAuth Callback</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>io.github.login</string>
+				<string>zim.github</string>
 			</array>
 		</dict>
 	</array>

@@ -1,4 +1,4 @@
-package io.openim;
+package com.zim.im;
 
 import io.flutter.embedding.android.FlutterFragmentActivity;
 

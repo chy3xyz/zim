@@ -30,6 +30,8 @@ class Config {
 
   static const String discoverPageUrl = String.fromEnvironment(
     'DISCOVER_PAGE_URL',
+    // Upstream OpenIM wire-protocol documentation is the closest public doc
+    // for this server; override with --dart-define=DISCOVER_PAGE_URL=...
     defaultValue: 'https://docs.openim.io/',
   );
   static const String allowSendMsgNotFriend = '1';
@@ -56,7 +58,7 @@ class Config {
   /// scheme; the default is the scheme used by this app's checked-in config.
   static const String githubCustomScheme = String.fromEnvironment(
     'GITHUB_OAUTH_SCHEME',
-    defaultValue: 'io.github.login',
+    defaultValue: 'zim.github',
   );
   static String get githubRedirectUri =>
       githubLoginConfigured ? '$githubCustomScheme://oauth/callback' : '';
@@ -88,8 +90,11 @@ class Config {
   static bool get thirdPartyLoginConfigured =>
       googleLoginConfigured || githubLoginConfigured;
 
-  static const String friendScheme = 'io.openim.app/addFriend/';
-  static const String groupScheme = 'io.openim.app/joinGroup/';
+  /// Product deep-link prefixes embedded in friend / group QR codes.
+  /// Both are registered natively (Android intent filter, iOS CFBundleURLTypes)
+  /// under the `zim` scheme.
+  static const String friendScheme = 'zim://addFriend/';
+  static const String groupScheme = 'zim://joinGroup/';
 
   static final OfflinePushInfo offlinePushInfo = OfflinePushInfo(
     title: 'ZIM',

@@ -105,7 +105,7 @@
         android:usesCleartextTraffic="true"
         tools:replace="android:label">
         <activity
-            android:name="io.openim.MainActivity"
+            android:name="com.zim.im.MainActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:exported="true"
             android:hardwareAccelerated="true"
@@ -130,6 +130,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Primary product deep link: zim://... (friend / group QR codes). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="zim" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
@@ -159,7 +166,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data
-                android:scheme="io.github.login"/>
+                android:scheme="zim.github"/>
             </intent-filter>
         </activity>
 
@@ -170,10 +177,6 @@
             android:name="com.dexterous.flutterlocalnotifications.ForegroundService"
             android:exported="false"
             android:stopWithTask="false" />
-
-        <service
-            android:name="io.openim.live.alert.flutter_openim_live_alert.services.CallService"
-            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -55,6 +55,12 @@ flutter pub get
 The workspace contains local packages (`openim_common`, `zim_sdk`, ...). Use the
 Flutter version pinned by CI (3.35.x, Dart 3.6+).
 
+The native identity is **ZIM**: Android/iOS/macOS id `com.zim.im`, display name
+`ZIM`, URL scheme `zim://`, iOS app group `group.com.zim.im`. Those values are
+compiled into the native projects, so a build from an older checkout (which used
+`io.openim.flutter.enterprise`) is a different app — see the migration note in
+[README.md](README.md#product-identity-zim).
+
 ## 3. Point the app at your server
 
 There are two supported paths:

@@ -41,9 +41,9 @@ for _define in FIREBASE_API_KEY FIREBASE_ANDROID_API_KEY FIREBASE_IOS_API_KEY \
 done
 
 # App Configuration
-ANDROID_APP_ID="io.openim.flutter.enterprise"
-IOS_BUNDLE_IDENTIFIER="io.openim.flutter.enterprise"
-APP_NAME="IM-FE"
+ANDROID_APP_ID="com.zim.im"
+IOS_BUNDLE_IDENTIFIER="com.zim.im"
+APP_NAME="ZIM"
 
 # Push Configuration (release defaults to FCM)
 GETUI_APPID=""

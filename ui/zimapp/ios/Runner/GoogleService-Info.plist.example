@@ -9,7 +9,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>io.openim.flutter.enterprise</string>
+	<string>com.zim.im</string>
 	<key>PROJECT_ID</key>
 	<string>your-firebase-project</string>
 	<key>STORAGE_BUCKET</key>

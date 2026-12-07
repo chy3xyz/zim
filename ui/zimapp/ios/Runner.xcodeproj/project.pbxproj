@@ -448,7 +448,7 @@
 				MARKETING_VERSION = 3.3.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = io.openim.flutter.enterprise.NotificationService;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zim.im.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -485,7 +485,7 @@
 				);
 				MARKETING_VERSION = 3.3.1;
 				MTL_FAST_MATH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = io.openim.flutter.enterprise.NotificationService;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zim.im.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -520,7 +520,7 @@
 				);
 				MARKETING_VERSION = 3.3.1;
 				MTL_FAST_MATH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = io.openim.flutter.enterprise.NotificationService;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zim.im.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -598,8 +598,8 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 3.8.1;
-				PRODUCT_BUNDLE_IDENTIFIER = io.openim.flutter.enterprise;
-				PRODUCT_NAME = "IM-FE";
+				PRODUCT_BUNDLE_IDENTIFIER = com.zim.im;
+				PRODUCT_NAME = ZIM;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
@@ -737,8 +737,8 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 3.8.1;
-				PRODUCT_BUNDLE_IDENTIFIER = io.openim.flutter.enterprise;
-				PRODUCT_NAME = "IM-FE";
+				PRODUCT_BUNDLE_IDENTIFIER = com.zim.im;
+				PRODUCT_NAME = ZIM;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
@@ -768,8 +768,8 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 3.8.1;
-				PRODUCT_BUNDLE_IDENTIFIER = io.openim.flutter.enterprise;
-				PRODUCT_NAME = "IM-FE";
+				PRODUCT_BUNDLE_IDENTIFIER = com.zim.im;
+				PRODUCT_NAME = ZIM;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;

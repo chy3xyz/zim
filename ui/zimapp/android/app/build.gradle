@@ -31,7 +31,7 @@ def flutterVersionName = localProperties.getProperty('flutter.versionName') ?: '
 def googleAndroidClientId = System.getenv('GOOGLE_ANDROID_CLIENT_ID') ?:
         localProperties.getProperty('google.android.clientId') ?: ''
 def googleAppAuthRedirectScheme = googleAndroidClientId.isEmpty()
-        ? 'com.example.zim.oauth'
+        ? 'zim.oauth'
         : "com.googleusercontent.apps.${googleAndroidClientId}"
 
 // Release signing is optional and never checked in (android/key.properties).
@@ -43,7 +43,7 @@ if (keystorePropertiesFile.exists()) {
 def hasReleaseKeystore = keystorePropertiesFile.exists()
 
 android {
-    namespace "io.openim"
+    namespace "com.zim.im"
     compileSdk 36
     ndkVersion "27.0.12077973"
 
@@ -58,7 +58,7 @@ android {
     }
 
     defaultConfig {
-        applicationId "io.openim.flutter.enterprise"
+        applicationId "com.zim.im"
         minSdk 29
         targetSdk 33
         versionCode flutter.versionCode

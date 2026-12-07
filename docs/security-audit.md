@@ -155,8 +155,8 @@ plus a tracked Android demo keystore that was not reported because it is binary:
 | `ui/zimapp/openim_common/lib/src/config_volo.dart` | stale Volo variant with the same keys | deleted (obsolete port-10002 setup) |
 | `ui/zimapp/openim_common/lib/src/config.dart.backup` | stale copy with the keys | deleted |
 | `ui/zimapp/openim_common/lib/src/config.dart` | Google/GitHub demo OAuth client IDs | fixed: `String.fromEnvironment('GOOGLE_ANDROID_CLIENT_ID'/'GOOGLE_IOS_CLIENT_ID'/'GITHUB_CLIENT_ID')`, empty defaults |
-| `ui/zimapp/android/app/build.gradle` | demo Google `appAuthRedirectScheme` + tracked demo release keystore/passwords | fixed: scheme comes from `GOOGLE_ANDROID_CLIENT_ID`/`local.properties`; signing reads `android/key.properties` (ignored), demo keystore removed |
-| `ui/zimapp/ios/Runner/Info.plist` | demo Google reverse-client URL scheme | fixed: non-functional placeholder, documented replacement |
+| `ui/zimapp/android/app/build.gradle` | demo Google `appAuthRedirectScheme` + tracked demo release keystore/passwords | fixed: scheme comes from `GOOGLE_ANDROID_CLIENT_ID`/`local.properties` (placeholder `zim.oauth`); signing reads `android/key.properties` (ignored), demo keystore removed |
+| `ui/zimapp/ios/Runner/Info.plist` | demo Google reverse-client URL scheme | fixed: non-functional placeholder `zim.oauth`, documented replacement |
 | `ui/zimapp/shell/gen_release.sh` | `PGYER_API_KEY` / `PGYER_APP_KEY` | fixed: env vars, no defaults |
 | `ui/zimapp/openim_common/lib/src/apis.dart` | Pgyer `_api_key` | fixed: `--dart-define` |
 | `ui/zimapp/openim_common/lib/src/controller/firebase_options.dart` | Firebase API key | fixed: credential-free stub |
@@ -175,9 +175,11 @@ Optional integrations are configured per deployment:
 - Firebase/Pgyer as described in `ui/zimapp/docs/firebase-setup.md` (no-ops
   when unconfigured).
 - Android release signing via `android/key.properties`; the previously tracked
-  `android/app/openim` demo keystore is removed. Existing installs signed with
-  it will not accept an update signed by a new key — use a fresh application id
-  or a documented migration.
+  `android/app/openim` demo keystore is removed. Native product identity is now
+  `com.zim.im` (Android `applicationId`/`namespace`, iOS/macOS bundle id), so
+  installs of the old `io.openim.flutter.enterprise` build are **separate apps**:
+  the ZIM build installs alongside them and does not migrate their local data.
+  A fresh install is required (see `docs/branding.md`).
 
 Previously published demo keys must still be treated as compromised: rotate
 the Pgyer keys and restrict Firebase keys by package name/bundle ID and API.

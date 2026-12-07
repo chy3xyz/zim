@@ -8,7 +8,7 @@
 PRODUCT_NAME = ZIM
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = io.openim.flutter.openim
+PRODUCT_BUNDLE_IDENTIFIER = com.zim.im
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 ZIM. All rights reserved.

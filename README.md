@@ -181,6 +181,37 @@ The bundled [`ui/zimapp`](ui/zimapp) Flutter client includes
 [`zim_sdk`](ui/zimapp/zim_sdk), a pure-Dart SDK for this backend. Its
 `backend_integration_test.dart` is the CI E2E suite.
 
+### Client app identity
+
+`ui/zimapp` ships under the **ZIM** product identity:
+
+| Surface | Value |
+|---------|-------|
+| Display name (Android / iOS / macOS / web) | `ZIM` |
+| Android `applicationId` + `namespace` | `com.zim.im` |
+| iOS / macOS bundle identifier | `com.zim.im` |
+| iOS app group | `group.com.zim.im` |
+| URL scheme (deep links, QR codes) | `zim://` |
+| GitHub OAuth callback scheme | `zim.github` |
+| Google OAuth fallback scheme | `zim.oauth` (real builds inject the reverse client id) |
+
+Dart package names (`zim_sdk`, `openim_common`, `openim_organization`,
+`openim_working_circle`) are intentionally unchanged — they are library names,
+not product identity. The full before→after map and the list of intentional
+remaining upstream references live in [docs/branding.md](docs/branding.md).
+
+> **Migration note:** the previous demo identity was `io.openim.flutter.enterprise`
+> (Android) / `io.openim.flutter.openim` (macOS). Because the application id and
+> bundle identifier changed, **an existing OpenIM-signed install and the ZIM
+> build are two separate apps**: ZIM installs alongside the old one and starts
+> with empty local storage, so users must sign in again. Uninstall the old app
+> after migrating. Push tokens must be re-registered under the new package/bundle
+> id (Firebase / APNs), and the iOS app group changed from
+> `group.cn.rentsoft.openim.flutter.rtc` to `group.com.zim.im` — re-provision the
+> Push Notification Service extension with the new group before shipping.
+> Friend/group QR links also changed (`io.openim.app/addFriend/…` →
+> `zim://addFriend/…`); codes printed by the old build are not recognised.
+
 ### Configuration
 
 Runtime configuration lives in [`config/config.yaml`](config/config.yaml).
