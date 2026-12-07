@@ -6,7 +6,7 @@
 
 - **形态**：单进程 Modulith（19 个模块），HTTP `:10000` + WebSocket `:10001`。
 - **必需依赖**：PostgreSQL 14+（`uuid-ossp` 提供 `uuid_generate_v4()`）。
-- **可选**：PGMQ 扩展（离线推送队列；缺失时服务自动降级）、RustFS/S3（预签名上传）、FCM/APNs 厂商推送（或 `[push] offline_url` 外部网关）。
+- **可选**：PGMQ 扩展（离线推送队列；缺失时服务自动降级，启用方式见 §5.4）、RustFS/S3（预签名上传）、FCM/APNs 厂商推送（或 `[push] offline_url` 外部网关）。
 - **状态**：业务状态全部在 PostgreSQL；进程内存只保留可重建的运行态（WS 连接表、10 秒 token 校验缓存、2005 在线状态订阅、指标、限流窗口）。
 
 > **扩容**：跨实例在线推送已通过 PostgreSQL `LISTEN/NOTIFY` 实现 fanout（消息只携带 serverMsgID，接收实例回查数据库后推送本地连接）。HTTP 与 WS 均可水平扩展；无需 sticky session。事件总线、2005 在线状态订阅仍是进程内的，见 §9。
@@ -134,6 +134,64 @@ WS:   wss://chat.example.com/ws
 - 增量版本日志保留 **7 天**，更旧的客户端自动 full-refresh。
 - 需要更长保留时，调大清理参数并评估 `messages` 表分区（当前单表 + `(conversation_id, seq)` 索引）。
 
+### 5.4 PGMQ（可选，离线推送队列）
+
+离线推送通过 PostgreSQL 的 `pgmq` 扩展排队（`push_notification` / `offline_push`
+两个队列）。基础 compose **不安装**该扩展：服务降级运行——消息仍落库、登录后照常
+同步，但离线推送不入队，首次触发时日志出现：
+
+```json
+{"event":"db_query_failed","module":"db_postgres","err":"ERROR:  schema \"pgmq\" does not exist"}
+```
+
+需要离线推送队列时叠加覆盖层（只替换 postgres 镜像；数据目录仍是 PostgreSQL 16，
+可直接复用现有 `pgdata`）：
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.pgmq.yaml up -d --build
+```
+
+- 镜像：`ghcr.io/pgmq/pg16-pgmq:v1.13.2`（官方 PGMQ 构建；用 `.env` 的
+  `PGMQ_IMAGE` / `PGMQ_IMAGE_TAG` 覆盖）。
+- 首次初始化（空 `pgdata`）自动执行 `deploy/postgres/pgmq/init-pgmq.sql`：
+  `CREATE EXTENSION pgmq` + 创建 `push_notification` / `offline_push` 队列。
+- 已初始化过的基础栈（`pgdata` 已有数据）不会重跑 init 脚本。执行一次幂等脚本：
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.pgmq.yaml up -d
+docker compose exec -T postgres psql -U zim -d zim < deploy/postgres/pgmq/init-pgmq.sql
+docker compose restart zim
+```
+
+验证：
+
+```bash
+# 1) 扩展与队列存在
+docker compose exec -T postgres psql -U zim -d zim \
+  -c "SELECT extversion FROM pg_extension WHERE extname = 'pgmq';" \
+  -c "SELECT queue_name FROM pgmq.list_queues();"
+
+# 2) 触发一次离线消息（收件人没有 WS 连接）后队列长度 +1
+docker compose exec -T postgres psql -U zim -d zim \
+  -c "SELECT queue_length FROM pgmq.metrics('offline_push');"
+
+# 3) crontask 每 5 分钟上报一次深度
+curl -fsS http://127.0.0.1:10000/metrics | grep zim_queue_depth
+```
+
+说明：
+
+- 扩展缺失时 `zim_queue_depth` 为 0，push worker 不消费队列；未配置
+  `[push] offline_url` 或 FCM/APNs 时队列只堆积、不投递，属于预期（消息本身不受影响）。
+- PGMQ 是纯 PostgreSQL 扩展，无需额外进程；多副本共享同一队列，天然竞争消费（§9）。
+- 只想验证而不想换镜像时，也可在任意已装 `pgmq` 的 PostgreSQL 上执行
+  `deploy/postgres/pgmq/init-pgmq.sql`（systemd 部署同理）。
+- 镜像的 PostgreSQL 主版本必须与基础栈 / 现有 `pgdata` 一致（默认 16；升级
+  PostgreSQL 大版本时同步改 `PGMQ_IMAGE`）。
+- PITR 覆盖层（§6，`docker-compose.pitr.yaml`）也替换 postgres 镜像，两个覆盖层
+  不能直接叠加；需要 PITR + PGMQ 时请在 `deploy/postgres/pitr` 的镜像里额外安装
+  pgmq，或只对数据库单独启用 PGMQ。
+
 ## 6. 备份与恢复
 
 ```bash
@@ -188,6 +246,9 @@ docker compose --profile admin up -d --build
 
 # PITR 覆盖层（WAL-G 归档），与基础文件组合使用
 docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml config
+
+# PGMQ 覆盖层（离线推送队列，可选），与基础文件组合使用；详见 §5.4
+docker compose -f docker-compose.yaml -f docker-compose.pgmq.yaml config
 ```
 
 默认包含：`restart: unless-stopped`、postgres/zim/admin 健康检查、json-file

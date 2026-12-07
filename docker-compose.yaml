@@ -9,7 +9,9 @@
 #   docker compose --profile admin up -d --build
 #   open http://localhost:8080
 #
-# The server only needs PostgreSQL (PGMQ is optional and detected at runtime).
+# The server only needs PostgreSQL (PGMQ is optional and detected at runtime;
+# enable the offline push queue with docker-compose.pgmq.yaml — see
+# docs/deployment.md §5.4).
 # Every knob below has a working default; override via `.env` or the shell.
 
 name: zim

@@ -1,0 +1,33 @@
+# Optional PGMQ overlay: PostgreSQL with the pgmq extension pre-installed.
+#
+# The default stack runs without PGMQ (queue features degrade gracefully; the
+# first offline push logs `schema "pgmq" does not exist`). Use this overlay to
+# queue offline push notifications in PostgreSQL:
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.pgmq.yaml up -d --build
+#
+# Only the postgres image changes (official PGMQ build on the same PostgreSQL
+# 16 data directory, so existing pgdata volumes keep working). On a fresh data
+# directory the init script creates the extension and the two zim queues.
+#
+# Already-initialized pgdata volume: init scripts do not run again. Apply the
+# same idempotent script once, then restart zim:
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.pgmq.yaml up -d
+#   docker compose exec -T postgres psql -U zim -d zim \
+#     < deploy/postgres/pgmq/init-pgmq.sql
+#   docker compose restart zim
+#
+# Verify:
+#   docker compose exec -T postgres psql -U zim -d zim \
+#     -c "SELECT queue_name FROM pgmq.list_queues();"
+#
+# The pinned tag is the official PGMQ release; override with PGMQ_IMAGE /
+# PGMQ_IMAGE_TAG (see .env.example). See docs/deployment.md §5.4.
+
+services:
+  postgres:
+    image: ${PGMQ_IMAGE:-ghcr.io/pgmq/pg16-pgmq}:${PGMQ_IMAGE_TAG:-v1.13.2}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/pgmq/init-pgmq.sql:/docker-entrypoint-initdb.d/10-pgmq.sql:ro

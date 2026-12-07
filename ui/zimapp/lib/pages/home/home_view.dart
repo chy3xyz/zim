@@ -4,7 +4,7 @@ import 'package:zim_common/zim_common.dart';
 import 'package:persistent_bottom_nav_bar_v2/persistent_bottom_nav_bar_v2.dart';
 
 import '../../core/controller/theme_controller.dart';
-import '../../widgets/app_badge.dart';
+import '../../widgets/app_tab_icon.dart';
 import '../contacts/contacts_view.dart';
 import '../conversation/conversation_view.dart';
 import '../mine/mine_view.dart';
@@ -23,11 +23,15 @@ class HomePage extends StatelessWidget {
               onDoubleTap: () {
                 logic.scrollToUnreadMessage();
               },
-              child: _setupIcon(
-                  ImageRes.homeTab1Sel.toImage, logic.unreadMsgCount.value),
+              child: AppTabIcon(
+                asset: ImageRes.homeTab1Sel,
+                badgeCount: logic.unreadMsgCount.value,
+              ),
             ),
-            inactiveIcon: _setupIcon(
-                ImageRes.homeTab1Nor.toImage, logic.unreadMsgCount.value),
+            inactiveIcon: AppTabIcon(
+              asset: ImageRes.homeTab1Nor,
+              badgeCount: logic.unreadMsgCount.value,
+            ),
             title: StrRes.home,
             textStyle: Styles.ts_0089FF_10sp_semibold,
           ),
@@ -35,10 +39,14 @@ class HomePage extends StatelessWidget {
         PersistentTabConfig(
           screen: ContactsPage(),
           item: ItemConfig(
-            icon: _setupIcon(
-                ImageRes.homeTab2Sel.toImage, logic.unhandledCount.value),
-            inactiveIcon: _setupIcon(
-                ImageRes.homeTab2Nor.toImage, logic.unhandledCount.value),
+            icon: AppTabIcon(
+              asset: ImageRes.homeTab2Sel,
+              badgeCount: logic.unhandledCount.value,
+            ),
+            inactiveIcon: AppTabIcon(
+              asset: ImageRes.homeTab2Nor,
+              badgeCount: logic.unhandledCount.value,
+            ),
             title: StrRes.contacts,
             textStyle: Styles.ts_0089FF_10sp_semibold,
           ),
@@ -46,33 +54,13 @@ class HomePage extends StatelessWidget {
         PersistentTabConfig(
           screen: MinePage(),
           item: ItemConfig(
-            icon: ImageRes.homeTab4Sel.toImage,
-            inactiveIcon: ImageRes.homeTab4Nor.toImage,
+            icon: AppTabIcon(asset: ImageRes.homeTab4Sel),
+            inactiveIcon: AppTabIcon(asset: ImageRes.homeTab4Nor),
             title: StrRes.mine,
             textStyle: Styles.ts_0089FF_10sp_semibold,
           ),
         ),
       ];
-
-  Widget _setupIcon(Widget icon, int unReadCount) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        icon,
-        Positioned(
-          top: 0,
-          right: 0,
-          child: Transform.translate(
-            offset: const Offset(3, -3),
-            child: AppBadge(
-              count: unReadCount,
-              size: 16,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +75,8 @@ class HomePage extends StatelessWidget {
             tabs: _tabs(),
             navBarBuilder: (navBarConfig) => Style1BottomNavBar(
               navBarConfig: navBarConfig,
-              height: 58,
+              // No fixed height: the bar hugs icon + label + decoration
+              // padding, so it can never overflow (and grows with text scale).
               navBarDecoration: NavBarDecoration(
                 color: scheme.surface,
                 border: Border(
