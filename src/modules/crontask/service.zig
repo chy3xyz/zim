@@ -21,7 +21,18 @@ pub const CrontaskService = struct {
             self.owner_set = true;
         }
         const hex = std.fmt.bytesToHex(self.owner, .lower);
-        return self.pers.acquireLease(name, &hex);
+        const acquired = self.pers.acquireLease(name, &hex);
+        // The lease row only stores the random owner token; log the attempt so
+        // operators can tell which replica actually ran a scheduled job (and
+        // that exactly one replica acquired it).
+        core.logJson(.{
+            .event = "crontask_lease",
+            .task = name,
+            .owner = hex[0..],
+            .acquired = acquired,
+            .instance = config_mod.getConfig().gateway.instance_id,
+        });
+        return acquired;
     }
 
     pub fn ensureTables(self: *CrontaskService) !void {

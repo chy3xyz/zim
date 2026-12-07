@@ -131,6 +131,9 @@ def percentile(values, p):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="target host for HTTP and WS (default 127.0.0.1; set a "
+                         "container IP to hit one replica directly)")
     ap.add_argument("--api", type=int, default=10000)
     ap.add_argument("--ws", type=int, default=10001)
     ap.add_argument("--users", type=int, default=20)
@@ -144,7 +147,12 @@ def main():
                          "creating a fresh timestamped set every iteration")
     ap.add_argument("--tag", default="",
                     help="stable suffix for --reuse-users (default: current ms timestamp)")
+    ap.add_argument("--hold", type=float, default=0.0,
+                    help="keep the WS sockets open this many seconds after the ramp "
+                         "(lets a sidecar scrape per-instance connection counts)")
     args = ap.parse_args()
+    global HOST
+    HOST = args.host
     users = max(2, args.users - (args.users % 2))
 
     stamp = args.tag or str(int(time.time() * 1000))
@@ -236,6 +244,10 @@ def main():
         except Exception as exc:  # noqa: BLE001
             ws_errors += 1
             ws_error_kinds[type(exc).__name__ + ": " + str(exc)[:100]] += 1
+    # Hold the sockets open so an operator can scrape per-instance
+    # `zim_ws_connections` while the LB-distributed set is live.
+    if args.hold > 0 and sockets:
+        time.sleep(args.hold)
     for sock in sockets:
         try:
             sock.close()

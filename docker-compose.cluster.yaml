@@ -1,0 +1,165 @@
+# Three-replica zim cluster behind nginx. Layered on the base stack:
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.cluster.yaml up -d --build
+#
+#   curl -fsS http://localhost:18000/health          # via the load balancer
+#   scripts/load_test.py --api 18000 --ws 18001 ...
+#
+# Topology
+#   postgres  (shared state: messages, conversations, leases, LISTEN/NOTIFY)
+#     ├── zim-a  :10000/:10001  (internal)
+#     ├── zim-b  :10000/:10001  (internal)
+#     └── zim-c  :10000/:10001  (internal)
+#   nginx :80 (published 18000) / :18001 (published 18001) / :9090 (internal)
+#
+# Cross-replica WebSocket push uses PostgreSQL LISTEN/NOTIFY, so no sticky
+# sessions are needed. Cron jobs are elected through the `zim_leases` table:
+# exactly one replica runs each scheduled job.
+#
+# Services from the base file that must not run in cluster mode:
+#   zim     -> moved to the `standalone` profile (only zim-a/b/c start)
+#   admin   -> still opt-in via `--profile admin`; it calls the API on :10000,
+#              so it needs an override when used with the LB (see docs).
+
+name: zim
+
+x-cluster-logging: &cluster-logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILE:-5}"
+
+# Shared environment for every replica. Instance-specific keys are added by
+# each service below (YAML merge keeps the mapping intact).
+x-zim-env: &zim-env
+  ZIM_CONFIG: /etc/zim/config.yaml
+  ZIM_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  ZIM_JWT_SECRET: ${ZIM_JWT_SECRET:?set ZIM_JWT_SECRET in .env}
+  ZIM_ADMIN_SECRET: ${ZIM_ADMIN_SECRET:-}
+  ZIM_METRICS_TOKEN: ${ZIM_METRICS_TOKEN:-}
+  ZIM_REGION: ${ZIM_REGION:-local}
+  ZIM_S3_ACCESS_KEY: ${ZIM_S3_ACCESS_KEY:-}
+  ZIM_S3_SECRET_KEY: ${ZIM_S3_SECRET_KEY:-}
+  ZIM_SFU_URL: ${ZIM_SFU_URL:-${LIVEKIT_URL:-}}
+  ZIM_SFU_API_KEY: ${ZIM_SFU_API_KEY:-${LIVEKIT_API_KEY:-}}
+  ZIM_SFU_API_SECRET: ${ZIM_SFU_API_SECRET:-${LIVEKIT_API_SECRET:-}}
+  ZIM_SFU_WEBHOOK_SECRET: ${ZIM_SFU_WEBHOOK_SECRET:-}
+
+x-zim-service: &zim-service
+  image: zim:${ZIM_IMAGE_TAG:-local}
+  build:
+    context: .
+    args:
+      ZMODU_REF: ${ZMODU_REF:-v0.43.11}
+      ZENT_REF: ${ZENT_REF:-v0.97.6}
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 45s
+  environment:
+    <<: *zim-env
+  volumes:
+    # Cluster tuning: per-replica connection budget, LB-aware handshake rate,
+    # stdout logging (rotated by the json-file driver below).
+    - ./deploy/config/cluster.yaml:/etc/zim/config.yaml:ro
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:10000/ready >/dev/null"]
+    interval: 10s
+    timeout: 5s
+    # First boot applies migrations + seeds the admin account.
+    start_period: 90s
+    retries: 6
+  logging: *cluster-logging
+  mem_limit: "${ZIM_MEM_LIMIT:-1g}"
+  cpus: "${ZIM_CPUS:-4.0}"
+  # Optional CPU pinning. The runtime sizes its io/worker threads from the
+  # CPU count it can see (16 here), so a quota-only limit of 2-4 CPUs leaves
+  # ~100 threads competing for it and CFS throttling collapses latency.
+  # Pinning makes sched_getaffinity report the quota, so thread count matches.
+  #   ZIM_CPUSET_A=0-3 ZIM_CPUSET_B=4-7 ZIM_CPUSET_C=8-11 docker compose ...
+  # (each service sets its own cpuset below)
+  pids_limit: 512
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  # Three replicas × (max_conns 24 + zent 12 + 1 NOTIFY) = 111 pooled
+  # connections; raise max_connections so the budget stays under 70%.
+  postgres:
+    command: ["postgres", "-c", "max_connections=200"]
+    mem_limit: "${POSTGRES_MEM_LIMIT:-2g}"
+    # Message sends are PostgreSQL-bound (every send is a transaction plus
+    # fanout lookups); give the single shared database more CPU than a
+    # replica. Pin it away from the replicas when using ZIM_CPUSET_*.
+    cpus: "${POSTGRES_CPUS:-4.0}"
+    cpuset: "${POSTGRES_CPUSET:-}"
+
+  # The single-replica service from docker-compose.yaml must not start next to
+  # zim-a/b/c (it would bind 10000/10001 on the host and compete for leases).
+  zim:
+    profiles: ["standalone"]
+
+  zim-a:
+    <<: *zim-service
+    cpuset: "${ZIM_CPUSET_A:-}"
+    environment:
+      <<: *zim-env
+      ZIM_INSTANCE_ID: zim-a
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # b/c wait for a to be healthy so the first boot applies migrations exactly
+  # once. Concurrent first boots race on DDL and can fail with a catalog
+  # duplicate (CREATE TABLE IF NOT EXISTS is not atomic against a concurrent
+  # creator); steady-state restarts are independent.
+  zim-b:
+    <<: *zim-service
+    cpuset: "${ZIM_CPUSET_B:-}"
+    environment:
+      <<: *zim-env
+      ZIM_INSTANCE_ID: zim-b
+    depends_on:
+      postgres:
+        condition: service_healthy
+      zim-a:
+        condition: service_healthy
+
+  zim-c:
+    <<: *zim-service
+    cpuset: "${ZIM_CPUSET_C:-}"
+    environment:
+      <<: *zim-env
+      ZIM_INSTANCE_ID: zim-c
+    depends_on:
+      postgres:
+        condition: service_healthy
+      zim-a:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      zim-a:
+        condition: service_healthy
+      zim-b:
+        condition: service_healthy
+      zim-c:
+        condition: service_healthy
+    ports:
+      - "${ZIM_LB_HTTP_PORT:-18000}:80"    # HTTP API
+      - "${ZIM_LB_WS_PORT:-18001}:18001"   # WebSocket
+    volumes:
+      - ./deploy/nginx/cluster.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 5
+    logging: *cluster-logging
+    mem_limit: "${NGINX_MEM_LIMIT:-128m}"
+    cpus: "${NGINX_CPUS:-1.0}"
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true

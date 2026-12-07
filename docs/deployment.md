@@ -297,6 +297,11 @@ docker compose -f docker-compose.yaml \
 | 单活 + LB 故障切换 | 1k–1w 在线 | 最简单；HTTP 可多副本 |
 | 多副本（任意路由） | ≥1k 在线 | 在线推送经 `pg_notify('zim_ws_push')` 跨实例投递，无需 sticky |
 
+完整的 3 副本 compose + nginx 拓扑、连接预算与实测结果见
+[`docs/cluster-deployment.md`](cluster-deployment.md)。要点：副本提升的是**并发
+上限**（单副本 zent 池 12 个写事务，超出即 `PoolExhausted`），消息吞吐受共享
+PostgreSQL 限制；上线前务必应用 `022_messages_server_msg_id_index.sql`。
+
 跨副本机制：
 
 - 发送实例只向**本机没有连接**的接收者发布通知（单聊 1 个，群聊按 120 个用户 ID 分块，避开 NOTIFY 8KB 上限）。

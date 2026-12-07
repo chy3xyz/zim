@@ -1,0 +1,119 @@
+# Cluster config for a multi-replica zim deployment behind a load balancer.
+#
+# Same contract as deploy/config/docker.yaml (every secret from the
+# environment, nothing baked into the image), with three cluster-specific
+# changes:
+#
+#   1. [database] max_conns is sized per replica. Each instance opens
+#      `max_conns` legacy pool connections at boot plus up to
+#      min(max(max_conns/2, 8), 16) zent connections, plus one dedicated
+#      LISTEN connection for ws_fanout:
+#          per-instance budget = max_conns + zent_max + 1
+#                              = 24 + 12 + 1 = 37
+#          total for 3 replicas = 111
+#      That is 111 / 200 = 56% of the cluster's max_connections (raised to
+#      200 by docker-compose.cluster.yaml), inside the 70% rule.
+#      Under-sizing this pool does not degrade gracefully: db_postgres.acquire
+#      spins on a slot, so a saturated pool burns CPU and latency collapses
+#      (measured: a hard cliff at 10 concurrent sends with max_conns 10).
+#   2. [gateway] ws_handshake_rate is raised: behind an L7 load balancer every
+#      handshake arrives from the proxy IP, so the default 30/s per-IP budget
+#      would throttle the whole cluster. The limiter keys on X-Real-IP, which
+#      the bundled nginx sets, so per-client limiting still works in
+#      production; the higher ceiling is headroom for a burst behind one NAT.
+#   3. [log] file is disabled: replicas log to stdout and Docker's json-file
+#      driver rotates them (docker-compose.cluster.yaml sets max-size/max-file).
+#      A shared log volume would have three processes rotating the same file.
+
+[database]
+host: postgres
+port: 5432
+name: zim
+user: zim
+password: "${ZIM_DB_PASSWORD}"
+max_conns: 24
+min_conns: 5
+
+[gateway]
+host: 0.0.0.0
+http_port: 10000
+ws_port: 10001
+login_policy: 1
+# Unique per replica; injected by docker-compose.cluster.yaml.
+instance_id: "${?ZIM_INSTANCE_ID}"
+region: "${?ZIM_REGION}"
+ws_handshake_rate: 100
+
+[jwt]
+secret: "${ZIM_JWT_SECRET}"
+expiry_hours: 24
+require_strong_secret: true
+
+[metrics]
+# Empty = no bearer check. /metrics is never exposed on the public listener
+# (nginx returns 403 there); scrape the instance ports from the private
+# network, or set this token as defence in depth.
+token: "${?ZIM_METRICS_TOKEN}"
+
+[admin]
+secret: "${?ZIM_ADMIN_SECRET}"
+
+[auth]
+expose_verification_code: false
+code_delivery_url: ""
+code_delivery_secret: ""
+code_delivery_timeout_ms: 5000
+
+[redis]
+host: localhost
+port: 6379
+password: ""
+db: 0
+
+[queue]
+poll_timeout_ms: 5000
+
+[object_storage]
+endpoint: localhost:9000
+access_key: "${?ZIM_S3_ACCESS_KEY}"
+secret_key: "${?ZIM_S3_SECRET_KEY}"
+bucket: zim-files
+region: us-east-1
+use_ssl: false
+force_path_style: true
+public_endpoint: ""
+
+[push]
+offline_url: ""
+offline_secret: ""
+timeout_ms: 5000
+fcm_service_account_json: "${?ZIM_FCM_SERVICE_ACCOUNT_JSON}"
+fcm_project_id: "${?ZIM_FCM_PROJECT_ID}"
+apns_key_path: "${?ZIM_APNS_KEY_PATH}"
+apns_key_id: "${?ZIM_APNS_KEY_ID}"
+apns_team_id: "${?ZIM_APNS_TEAM_ID}"
+apns_topic: "${?ZIM_APNS_TOPIC}"
+apns_use_sandbox: false
+vendor_timeout_ms: 5000
+
+[webhook]
+url: ""
+secret: ""
+enabled: false
+allowed_types: ""
+denied_types: ""
+attention_ids: ""
+before_send_url: ""
+before_url: ""
+before_timeout_ms: 3000
+
+[rtc]
+sfu_url: "${?ZIM_SFU_URL}"
+api_key: "${?ZIM_SFU_API_KEY}"
+api_secret: "${?ZIM_SFU_API_SECRET}"
+token_ttl_seconds: 21600
+webhook_secret: "${?ZIM_SFU_WEBHOOK_SECRET}"
+
+[log]
+file: ""
+max_size: 67108864
