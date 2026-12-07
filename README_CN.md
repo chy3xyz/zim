@@ -151,10 +151,10 @@ zig build test
 也可以使用 Docker：
 
 ```bash
-export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
-export ZIM_JWT_SECRET="$(openssl rand -hex 32)"
+cp .env.example .env       # 填写数据库 / JWT / 管理员密钥
 docker compose up -d --build
 curl -fsS http://localhost:10000/ready
+# 可选管理控制台：docker compose --profile admin up -d
 ```
 
 将 OpenIM 客户端指向 `http://localhost:10000` 与 `ws://localhost:10001`：

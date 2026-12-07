@@ -160,10 +160,10 @@ zig build test
 Docker is an alternative:
 
 ```bash
-export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
-export ZIM_JWT_SECRET="$(openssl rand -hex 32)"
+cp .env.example .env       # fill in database/JWT/admin secrets
 docker compose up -d --build
 curl -fsS http://localhost:10000/ready
+# optional admin console: docker compose --profile admin up -d
 ```
 
 Point an OpenIM client at `http://localhost:10000` and `ws://localhost:10001`:

@@ -172,19 +172,19 @@ class LoginPage extends StatelessWidget {
 
   /// Build tab bar
   Widget _buildTabBar(BuildContext context) {
-    return Obx(() => TabBar(
-          tabs: LoginType.values.map((e) => Tab(text: e.name)).toList(),
-          controller: logic.tabController,
-          isScrollable: true,
-          indicatorColor: Styles.c_0089FF,
-          labelColor: Styles.c_0089FF,
-          unselectedLabelColor: Theme.of(context).colorScheme.onSurfaceVariant,
-          tabAlignment: TabAlignment.start,
-          labelPadding: const EdgeInsets.only(right: 16),
-          overlayColor: WidgetStateProperty.all(Colors.transparent),
-          dividerHeight: 0.5,
-          onTap: _handleTabTap,
-        ));
+    return TabBar(
+      tabs: LoginType.values.map((e) => Tab(text: e.name)).toList(),
+      controller: logic.tabController,
+      isScrollable: true,
+      indicatorColor: Styles.c_0089FF,
+      labelColor: Styles.c_0089FF,
+      unselectedLabelColor: Theme.of(context).colorScheme.onSurfaceVariant,
+      tabAlignment: TabAlignment.start,
+      labelPadding: const EdgeInsets.only(right: 16),
+      overlayColor: WidgetStateProperty.all(Colors.transparent),
+      dividerHeight: 0.5,
+      onTap: _handleTabTap,
+    );
   }
 
   /// Handle tab tap

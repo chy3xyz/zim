@@ -5,6 +5,9 @@ zig-out/
 .zmodu-cache/
 .zmodu-test-cache/
 
+# Local secrets for docker compose (see .env.example)
+.env
+
 # macOS / IDE
 .DS_Store
 .codegraph/

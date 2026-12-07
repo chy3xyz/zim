@@ -7,7 +7,7 @@ buildscript {
     dependencies { 
         classpath 'com.android.tools.build:gradle:8.9.1'
         classpath 'com.huawei.agconnect:agcp:1.9.3.302'
-        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.0'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0'
     } 
 }
 
@@ -51,7 +51,14 @@ allprojects {
 def newBuildDir = rootProject.layout.buildDirectory.dir("../../build").get()
 rootProject.layout.buildDirectory.set(newBuildDir)
 
-subprojects {
+subprojects { project ->
+    // app_badge_plus 1.4.0 ships a Kotlin `compilerOptions {}` block but no
+    // longer applies the Kotlin plugin itself. Apply it here (the Flutter app
+    // already pins Kotlin 2.1.0 in settings.gradle).
+    if (project.name == 'app_badge_plus') {
+        project.pluginManager.apply('org.jetbrains.kotlin.android')
+    }
+
     def newSubprojectBuildDir = newBuildDir.dir(project.name)
     project.layout.buildDirectory.set(newSubprojectBuildDir)
 }

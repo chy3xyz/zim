@@ -1,26 +1,53 @@
 # Production-shaped local deployment: PostgreSQL + zim.
 #
-#   export POSTGRES_PASSWORD=... ZIM_JWT_SECRET=... ZIM_METRICS_TOKEN=...
+# Quick start:
+#   cp .env.example .env        # then edit the required secrets
 #   docker compose up -d --build
+#   curl -fsS http://localhost:10000/ready
+#
+# Optional admin console (static Ant Design Pro build):
+#   docker compose --profile admin up -d --build
+#   open http://localhost:8080
 #
 # The server only needs PostgreSQL (PGMQ is optional and detected at runtime).
+# Every knob below has a working default; override via `.env` or the shell.
+
+name: zim
+
+# Shared json-file log rotation. Container logs are also required for `docker
+# compose logs`; the server additionally writes JSON lines to the zimlogs
+# volume (`[log] file` in deploy/config/docker.yaml).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILE:-5}"
 
 services:
   postgres:
     image: postgres:16
     restart: unless-stopped
+    stop_grace_period: 30s
+    shm_size: 256mb
     environment:
       POSTGRES_USER: zim
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: zim
       # Migrations are idempotent; keep the default fsync settings.
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U zim -d zim"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
+    mem_limit: "${POSTGRES_MEM_LIMIT:-1g}"
+    cpus: "${POSTGRES_CPUS:-2.0}"
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
 
   zim:
     build:
@@ -28,14 +55,17 @@ services:
       args:
         ZMODU_REF: ${ZMODU_REF:-v0.43.11}
         ZENT_REF: ${ZENT_REF:-v0.97.6}
+    image: zim:${ZIM_IMAGE_TAG:-local}
     restart: unless-stopped
+    init: true
+    stop_grace_period: 45s # server graceful shutdown takes up to 40s
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       ZIM_CONFIG: /etc/zim/config.yaml
-      ZIM_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-      ZIM_JWT_SECRET: ${ZIM_JWT_SECRET:?set ZIM_JWT_SECRET}
+      ZIM_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      ZIM_JWT_SECRET: ${ZIM_JWT_SECRET:?set ZIM_JWT_SECRET in .env}
       ZIM_ADMIN_SECRET: ${ZIM_ADMIN_SECRET:-}
       ZIM_METRICS_TOKEN: ${ZIM_METRICS_TOKEN:-}
       ZIM_INSTANCE_ID: ${ZIM_INSTANCE_ID:-zim-1}
@@ -43,19 +73,58 @@ services:
       # Object-storage credentials (leave empty to disable uploads).
       ZIM_S3_ACCESS_KEY: ${ZIM_S3_ACCESS_KEY:-}
       ZIM_S3_SECRET_KEY: ${ZIM_S3_SECRET_KEY:-}
+      # Optional LiveKit media plane. LIVEKIT_* is the friendly alias used in
+      # .env.example; ZIM_SFU_* matches deploy/config/docker.yaml.
+      ZIM_SFU_URL: ${ZIM_SFU_URL:-${LIVEKIT_URL:-}}
+      ZIM_SFU_API_KEY: ${ZIM_SFU_API_KEY:-${LIVEKIT_API_KEY:-}}
+      ZIM_SFU_API_SECRET: ${ZIM_SFU_API_SECRET:-${LIVEKIT_API_SECRET:-}}
+      ZIM_SFU_WEBHOOK_SECRET: ${ZIM_SFU_WEBHOOK_SECRET:-}
     volumes:
       - ./deploy/config/docker.yaml:/etc/zim/config.yaml:ro
       - zimlogs:/var/lib/zim/logs
     ports:
-      - "10000:10000" # HTTP API
-      - "10001:10001" # WebSocket
+      - "${ZIM_HTTP_PORT:-10000}:10000" # HTTP API
+      - "${ZIM_WS_PORT:-10001}:10001" # WebSocket
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:10000/ready >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s # first boot applies migrations
+      retries: 6
+    logging: *default-logging
+    mem_limit: "${ZIM_MEM_LIMIT:-1g}"
+    cpus: "${ZIM_CPUS:-2.0}"
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+
+  # Optional static admin console. The browser loads the SPA from :8080 and
+  # calls the API directly at http://127.0.0.1:10000 (hardcoded in
+  # ui/admin/src/config/index.ts), so the published zim ports must stay on the
+  # host loopback for the default build. Not started unless `--profile admin`.
+  admin:
+    profiles: ["admin"]
+    build:
+      context: ./ui/admin
+    image: zim-admin:${ZIM_IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      zim:
+        condition: service_healthy
+    ports:
+      - "${ADMIN_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
       interval: 15s
       timeout: 3s
-      start_period: 30s
-      retries: 3
-    stop_grace_period: 30s
+      start_period: 10s
+      retries: 5
+    logging: *default-logging
+    mem_limit: "${ADMIN_MEM_LIMIT:-128m}"
+    cpus: "${ADMIN_CPUS:-0.5}"
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   pgdata:

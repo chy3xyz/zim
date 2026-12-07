@@ -5,12 +5,19 @@
 #
 #   docker build -t zim:latest .
 #
-# Both refs are release tags, not branches: a rebuild resolves the same code.
+# Both dependency refs are release tags, not branches: a rebuild resolves the
+# same code. Zig is installed from the official tarball (the old
+# `ziglang/zig` Docker Hub repository no longer publishes tags) with a
+# per-architecture SHA-256 check.
+
+ARG ZIG_VERSION=0.17.1
+ARG ZIG_SHA256_AMD64=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ARG ZIG_SHA256_ARM64=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
 
 ARG ZMODU_REF=v0.43.11
 ARG ZENT_REF=v0.97.6
 
-FROM ziglang/zig:0.17.1 AS deps
+FROM debian:12.12-slim AS deps
 ARG ZMODU_REF
 ARG ZENT_REF
 RUN apt-get update \
@@ -19,7 +26,29 @@ RUN apt-get update \
 RUN git clone --depth 1 --branch "${ZMODU_REF}" https://github.com/chy3xyz/zmodu /zig_ws/zigmodu \
  && git clone --depth 1 --branch "${ZENT_REF}" https://github.com/chy3xyz/zent /zig_ws/zent
 
-FROM ziglang/zig:0.17.1 AS build
+FROM debian:12.12-slim AS zig
+ARG ZIG_VERSION
+ARG ZIG_SHA256_AMD64
+ARG ZIG_SHA256_ARM64
+ARG TARGETARCH
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$ARCH" in \
+      amd64) ZIG_ARCH=x86_64; ZIG_SHA="${ZIG_SHA256_AMD64}" ;; \
+      arm64) ZIG_ARCH=aarch64; ZIG_SHA="${ZIG_SHA256_ARM64}" ;; \
+      *) echo "unsupported build architecture: $ARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_ARCH}-linux-${ZIG_VERSION}.tar.xz" \
+      -o /tmp/zig.tar.xz; \
+    echo "${ZIG_SHA}  /tmp/zig.tar.xz" | sha256sum -c -; \
+    mkdir -p /opt/zig; \
+    tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1; \
+    rm /tmp/zig.tar.xz
+ENV PATH=/opt/zig:${PATH}
+
+FROM zig AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libpq-dev libsqlite3-dev libmariadb-dev pkg-config \
@@ -40,6 +69,8 @@ RUN apt-get update \
 
 COPY --from=build /out/bin/zim /usr/local/bin/zim
 COPY config/config.yaml /etc/zim/config.yaml
+# Migrations are applied at startup from `migrations/` (cwd or ../migrations).
+COPY --chown=zim:zim migrations /var/lib/zim/migrations
 
 USER zim
 WORKDIR /var/lib/zim

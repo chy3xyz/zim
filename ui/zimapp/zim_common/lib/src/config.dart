@@ -122,11 +122,21 @@ class Config {
   // For Real Device: use your computer's IP
 
   /// Optional build-time host override (`--dart-define=ZIM_SERVER_HOST=...`).
-  /// The Server Config page still takes precedence at runtime.
+  /// Accepts either a bare host (`10.0.2.2`) or a full base URL
+  /// (`http://10.0.2.2:10000`). The Server Config page still takes precedence
+  /// at runtime.
   static const String _hostOverride = String.fromEnvironment('ZIM_SERVER_HOST');
+
+  /// Optional WebSocket override (`--dart-define=ZIM_WS_HOST=...`), e.g.
+  /// `ws://10.0.2.2:10001`. Ignored when the Server Config page saved a value.
+  static const String _wsOverride = String.fromEnvironment('ZIM_WS_HOST');
 
   static String get _defaultHost {
     if (_hostOverride.isNotEmpty) {
+      final uri = Uri.tryParse(_hostOverride);
+      if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+        return uri.host;
+      }
       return _hostOverride;
     }
     if (kIsWeb) {
@@ -230,7 +240,9 @@ class Config {
   /// IM WebSocket URL
   static String get imWsUrl {
     final url = _getServerConfig()?['wsUrl'];
-    return url ?? 'ws://$serverIp:10001';
+    if (url != null) return url;
+    if (_wsOverride.isNotEmpty) return _wsOverride;
+    return 'ws://$serverIp:10001';
   }
 
   static int get logLevel {

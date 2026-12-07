@@ -178,12 +178,22 @@ systemctl daemon-reload && systemctl enable --now zim
 ### 7.2 Docker Compose
 
 ```bash
-export POSTGRES_PASSWORD=... ZIM_JWT_SECRET=... ZIM_METRICS_TOKEN=...
-export ZIM_ADMIN_SECRET=...   # 管理面凭证，建议与 JWT secret 不同
-export ZIM_S3_ACCESS_KEY=... ZIM_S3_SECRET_KEY=...   # 对象存储凭据（可留空禁用上传）
+cp .env.example .env       # 必填：POSTGRES_PASSWORD / ZIM_JWT_SECRET / ZIM_ADMIN_SECRET
+$EDITOR .env               # 可选：ZIM_S3_*、LIVEKIT_*、端口、资源上限
 docker compose up -d --build
 docker compose ps          # healthy = /ready passed
+
+# 可选管理控制台（静态站点，:8080；浏览器直连宿主 :10000）
+docker compose --profile admin up -d --build
+
+# PITR 覆盖层（WAL-G 归档），与基础文件组合使用
+docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml config
 ```
+
+默认包含：`restart: unless-stopped`、postgres/zim/admin 健康检查、json-file
+日志轮转（`LOG_MAX_SIZE` / `LOG_MAX_FILE`）、容器资源上限（`*_MEM_LIMIT` /
+`*_CPUS`）、`stop_grace_period`（zim 45s，覆盖 40s 优雅停机）以及
+`depends_on: service_healthy` 启动顺序。所有变量见 `.env.example`。
 
 ## 8. 升级与回滚
 

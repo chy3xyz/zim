@@ -92,8 +92,10 @@ The compiled-in defaults live in
 (`_defaultHost`, `imApiUrl`, `imWsUrl`). Values saved from the Server Config page
 (`DataSp.getServerConfig()`) take precedence. Change the defaults if you ship an
 app that should connect to a fixed deployment, otherwise leave them and use the
-config page. `--dart-define=ZIM_SERVER_HOST=<host>` overrides the compiled-in
-host without editing source.
+config page. `--dart-define=ZIM_SERVER_HOST=<host-or-url>` overrides the
+compiled-in host without editing source (a bare host or a full URL such as
+`http://10.0.2.2:10000` both work); `--dart-define=ZIM_WS_HOST=ws://...`
+overrides the WebSocket URL.
 
 ## 4. Register and log in
 
