@@ -4,7 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:common_utils/common_utils.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/routes/app_navigator.dart';
+import 'package:zimapp/routes/app_navigator.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:zim_working_circle/zim_working_circle.dart';
 import 'package:sprintf/sprintf.dart';

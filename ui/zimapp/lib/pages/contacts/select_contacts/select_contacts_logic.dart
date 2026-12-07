@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/core/cache/friend_applications_cache.dart';
-import 'package:openim/pages/conversation/conversation_logic.dart';
-import 'package:openim/routes/app_navigator.dart';
+import 'package:zimapp/core/cache/friend_applications_cache.dart';
+import 'package:zimapp/pages/conversation/conversation_logic.dart';
+import 'package:zimapp/routes/app_navigator.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:zim_organization/zim_organization.dart';
 

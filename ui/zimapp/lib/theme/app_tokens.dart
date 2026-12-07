@@ -47,7 +47,7 @@ class AppColors {
   static const Color online = Color(0xFF18E875);
   static const Color away = Color(0xFFFFB300);
 
-  /// Legacy OpenIM red, darkened slightly so white 10-12sp badge labels keep
+  /// Legacy demo red, darkened slightly so white 10-12sp badge labels keep
   /// a >=4.5:1 contrast ratio.
   static const Color unread = Color(0xFFE02B20);
 }

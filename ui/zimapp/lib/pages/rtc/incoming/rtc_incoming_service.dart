@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:get/get.dart';
-import 'package:openim/routes/app_pages.dart';
+import 'package:zimapp/routes/app_pages.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 

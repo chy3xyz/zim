@@ -5,7 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/pages/chat/group_setup/edit_name/edit_name_logic.dart';
+import 'package:zimapp/pages/chat/group_setup/edit_name/edit_name_logic.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:sprintf/sprintf.dart';
 import 'package:synchronized/synchronized.dart';

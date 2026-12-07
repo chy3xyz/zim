@@ -17,12 +17,14 @@ console lives in [`../admin`](../admin).
 | MainActivity package | `com.zim.im.MainActivity` |
 | iOS / macOS bundle identifier | `com.zim.im` (push extension: `com.zim.im.NotificationService`) |
 | iOS app group | `group.com.zim.im` |
+| Dart app package | `zimapp` (`pubspec.yaml` `name:`; self-imports use `package:zimapp/...`) |
 | URL scheme | `zim://` (`zim://addFriend/<userID>`, `zim://joinGroup/<groupID>`) |
 | GitHub OAuth callback | `io.github.login://oauth/callback` |
 | Google OAuth fallback | `zim.oauth://oauth2redirect` (real builds inject the Google reverse client id via `GOOGLE_ANDROID_CLIENT_ID` / `GOOGLE_IOS_CLIENT_ID`) |
 
-Dart packages follow the ZIM prefix (`zim_sdk`, `zim_common`,
-`zim_organization`, `zim_working_circle`) and the SDK entry point is
+Dart packages follow the ZIM prefix (`zimapp` for the application,
+`zim_sdk`, `zim_common`, `zim_organization`, `zim_working_circle`) and the SDK
+entry point is
 `Zim` / `Zim.iMManager` (`zim_sdk/lib/src/zim.dart`). The canonical map is
 [`docs/branding.md`](../../docs/branding.md).
 
@@ -97,7 +99,7 @@ flutter run \
 
 ##### 3.2，可选：Firebase/FCM 与蒲公英更新检测
 
-两者默认关闭，仓库不包含任何 OpenIM 演示项目的 Firebase/Pgyer 凭据。
+两者默认关闭，仓库不包含任何上游演示项目的 Firebase/Pgyer 凭据。
 需要推送或应用内更新时，按 [docs/firebase-setup.md](docs/firebase-setup.md)
 放置 `google-services.json` / `GoogleService-Info.plist`，或通过
 `--dart-define` 注入 Firebase / Pgyer 配置。未配置时应用正常运行，FCM

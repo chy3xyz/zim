@@ -304,5 +304,6 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
 
 - 不做 GetX → Riverpod/Bloc 的整体迁移（收益不足以抵消风险）。
 - 不把 `package:openim` 改名（会破坏 import/路由/本地包路径），只改用户可见品牌。
+  > 后续更新（2026-12）：该决定已被推翻 —— 应用包名已从 `openim` 改为 `zimapp`，全部 `package:zimapp/...` 自引用同步重写；本条保留为历史记录。
 - 不为“纯架构”改 OpenIM 请求/响应契约；所有契约变更必须先跑 SDK 契约测试。
 - 大重构必须按域切片，每片可独立回滚；禁止一次提交同时改网络、模型和 UI。

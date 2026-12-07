@@ -8,7 +8,7 @@ import 'package:zim_sdk/zim_sdk.dart' as im;
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:openim/core/im_callback.dart';
+import 'package:zimapp/core/im_callback.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:sound_mode/sound_mode.dart';
 import 'package:sound_mode/utils/ringer_mode_statuses.dart';

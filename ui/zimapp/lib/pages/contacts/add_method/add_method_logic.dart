@@ -1,7 +1,7 @@
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/pages/contacts/add_by_search/add_by_search_logic.dart';
-import 'package:openim/routes/app_navigator.dart';
+import 'package:zimapp/pages/contacts/add_by_search/add_by_search_logic.dart';
+import 'package:zimapp/routes/app_navigator.dart';
 
 class AddContactsMethodLogic extends GetxController {
   dynamic scan() => AppNavigator.startScan();

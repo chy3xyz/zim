@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/pages/chat/chat_setup/search_chat_history/multimedia/multimedia_logic.dart';
+import 'package:zimapp/pages/chat/chat_setup/search_chat_history/multimedia/multimedia_logic.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:sprintf/sprintf.dart';
 

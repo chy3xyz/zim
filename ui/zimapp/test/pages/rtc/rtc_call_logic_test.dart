@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openim/pages/rtc/rtc_api.dart';
-import 'package:openim/pages/rtc/rtc_call_args.dart';
-import 'package:openim/pages/rtc/rtc_call_logic.dart';
-import 'package:openim/pages/rtc/rtc_media_service.dart';
+import 'package:zimapp/pages/rtc/rtc_api.dart';
+import 'package:zimapp/pages/rtc/rtc_call_args.dart';
+import 'package:zimapp/pages/rtc/rtc_call_logic.dart';
+import 'package:zimapp/pages/rtc/rtc_media_service.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:zim_sdk/zim_sdk.dart' show RtcSignal, RtcSignalType;
 

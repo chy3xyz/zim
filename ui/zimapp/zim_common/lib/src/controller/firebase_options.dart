@@ -1,6 +1,6 @@
 // Firebase configuration stub — contains NO project credentials.
 //
-// The original file shipped the OpenIM demo project's keys. They have been
+// The original file shipped the upstream demo project's keys. They have been
 // removed; this stub is safe to commit. FCM stays disabled until real values
 // are provided.
 //

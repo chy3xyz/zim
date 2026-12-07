@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/pages/conversation/conversation_logic.dart';
+import 'package:zimapp/pages/conversation/conversation_logic.dart';
 import 'package:zim_common/zim_common.dart';
 
 import '../../core/controller/im_controller.dart';

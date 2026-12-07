@@ -107,8 +107,9 @@ android {
         profile { signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug }
         release {
             signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
-            // R8 removes unused Java/Kotlin code and resources. Rules for the
-            // OpenIM SDK, JPush and Bugly already live in proguard-rules.pro.
+            // R8 removes unused Java/Kotlin code and resources. Keep rules
+            // for JPush, Bugly and the ZIM namespace live in
+            // proguard-rules.pro.
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

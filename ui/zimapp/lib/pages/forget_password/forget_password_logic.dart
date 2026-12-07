@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:openim/routes/app_navigator.dart';
+import 'package:zimapp/routes/app_navigator.dart';
 import 'package:zim_common/zim_common.dart';
 
 import '../login/login_logic.dart';

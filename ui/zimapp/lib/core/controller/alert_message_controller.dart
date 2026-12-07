@@ -2,8 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:zim_sdk/zim_sdk.dart';
-import 'package:openim/pages/chat/chat_logic.dart';
-import 'package:openim/routes/app_navigator.dart';
+import 'package:zimapp/pages/chat/chat_logic.dart';
+import 'package:zimapp/routes/app_navigator.dart';
 import 'package:zim_common/zim_common.dart';
 
 class AlertMessageController extends GetxController {

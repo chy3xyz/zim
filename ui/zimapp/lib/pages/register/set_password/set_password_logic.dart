@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/pages/login/login_logic.dart';
+import 'package:zimapp/pages/login/login_logic.dart';
 import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';

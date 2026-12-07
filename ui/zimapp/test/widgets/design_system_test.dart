@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openim/theme/app_motion.dart';
-import 'package:openim/theme/app_theme.dart';
-import 'package:openim/theme/app_tokens.dart';
-import 'package:openim/widgets/design_system.dart';
+import 'package:zimapp/theme/app_motion.dart';
+import 'package:zimapp/theme/app_theme.dart';
+import 'package:zimapp/theme/app_tokens.dart';
+import 'package:zimapp/widgets/design_system.dart';
 
 Finder _semanticsWith(String text) => find.byWidgetPredicate(
       (widget) =>

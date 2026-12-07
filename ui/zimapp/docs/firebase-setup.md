@@ -2,9 +2,9 @@
 
 The Flutter client (`ui/zimapp`) runs **without** Firebase/FCM and without
 Pgyer. Both integrations are opt-in and are configured per deployment; no
-OpenIM demo credentials are committed to this repository.
+demo credentials are committed to this repository.
 
-> The previously committed OpenIM demo Pgyer/Firebase credentials were public:
+> The previously committed demo Pgyer/Firebase credentials were public:
 > treat them as compromised and rotate/disable them in the Pgyer and Firebase
 > consoles even if you do not use these integrations.
 

@@ -1,5 +1,5 @@
 import 'package:get/get.dart';
-import 'package:openim/core/controller/app_controller.dart';
+import 'package:zimapp/core/controller/app_controller.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 

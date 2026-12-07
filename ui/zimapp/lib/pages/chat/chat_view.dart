@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:openim/pages/chat/widget/pinned_message_widget.dart';
+import 'package:zimapp/pages/chat/widget/pinned_message_widget.dart';
 import 'package:zim_common/zim_common.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 

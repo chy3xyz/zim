@@ -3,8 +3,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openim/utils/auth/services/oauth_service_factory.dart';
-import 'package:openim/utils/auth/third_party_login_widget.dart';
+import 'package:zimapp/utils/auth/services/oauth_service_factory.dart';
+import 'package:zimapp/utils/auth/third_party_login_widget.dart';
 import 'package:zim_common/zim_common.dart';
 
 ThirdPartyLoginConfig _emptyConfig() => ThirdPartyLoginConfig.conditional(
@@ -25,7 +25,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('client credentials', () {
-    test('no OpenIM demo OAuth or map keys are compiled in', () {
+    test('no legacy demo OAuth or map keys are compiled in', () {
       expect(Config.googleAndroidClientId, isEmpty);
       expect(Config.googleIosClientId, isEmpty);
       expect(Config.githubClientId, isEmpty);

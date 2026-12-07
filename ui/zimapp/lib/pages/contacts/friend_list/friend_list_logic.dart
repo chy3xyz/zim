@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:azlistview/azlistview.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/routes/app_navigator.dart';
+import 'package:zimapp/routes/app_navigator.dart';
 import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';

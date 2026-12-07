@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim/routes/app_navigator.dart';
+import 'package:zimapp/routes/app_navigator.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 
 import '../../../core/controller/im_controller.dart';

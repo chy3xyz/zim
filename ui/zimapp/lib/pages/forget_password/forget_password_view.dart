@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:openim/pages/login/login_logic.dart';
-import 'package:openim/widgets/register_page_bg.dart';
+import 'package:zimapp/pages/login/login_logic.dart';
+import 'package:zimapp/widgets/register_page_bg.dart';
 import 'package:zim_common/zim_common.dart';
 
 import 'forget_password_logic.dart';

@@ -416,7 +416,7 @@ class Apis {
 
   /// Pgyer update-check credentials, injected at build time.
   ///
-  /// The OpenIM demo keys are intentionally not committed. Provide both via
+  /// The upstream demo keys are intentionally not committed. Provide both via
   /// `--dart-define=PGYER_API_KEY=...` / `--dart-define=PGYER_APP_KEY=...`
   /// when building a distribution that should check for Pgyer updates.
   static const String pgyerApiKey = String.fromEnvironment('PGYER_API_KEY');

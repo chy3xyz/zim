@@ -1,8 +1,9 @@
 # Product identity (ZIM)
 
 Canonical naming for the bundled Flutter client (`ui/zimapp`). Native product
-identity is **ZIM**; the Dart package names follow the same scheme
-(`zim_sdk`, `zim_common`, `zim_working_circle`, `zim_organization`).
+identity is **ZIM**; the Dart package names follow the same scheme (`zimapp`
+for the application, `zim_sdk`, `zim_common`, `zim_working_circle`,
+`zim_organization`).
 
 ## Identifier map
 
@@ -24,6 +25,7 @@ identity is **ZIM**; the Dart package names follow the same scheme
 | Release script ids | `io.openim.flutter.enterprise`, `IM-FE` | `com.zim.im`, `ZIM` | `shell/gen_release.sh` |
 | Firebase examples / docs | `io.openim.flutter.enterprise` | `com.zim.im` | `android/app/google-services.json.example`, `ios/Runner/GoogleService-Info.plist.example`, `docs/firebase-setup.md` |
 | Dart package prefix | `openim_common`, `openim_working_circle`, `openim_organization` | `zim_common`, `zim_working_circle`, `zim_organization` | `melos.yaml`, every `pubspec.yaml`, all imports |
+| Dart application package | `openim` | `zimapp` | `ui/zimapp/pubspec.yaml`, every `package:zimapp/...` self-import |
 | SDK facade | `OpenIM` / `OpenIM.iMManager` | `Zim` / `Zim.iMManager` | `zim_sdk/lib/src/zim.dart`, all call sites |
 
 ## Migration note
@@ -45,7 +47,6 @@ The application id / bundle identifier changed, so the ZIM build is a
 
 | Where | Why it stays |
 |-------|--------------|
-| `name: openim` in `ui/zimapp/pubspec.yaml` (and `package:openim/...` imports of the app itself) | Name of the **application** package. Renaming it would rewrite every intra-app import for no product-visible gain; the app identity is carried by the bundle id, display name and bundle-level namespaces above. |
 | `NOTICE.md` (root + `ui/zimapp`) | Apache-2.0 attribution for the upstream OpenIM demo. Must not be removed. |
 | `zim_sdk/pubspec.yaml` description, comments in `zim_sdk` (`OpenIM \`content\` envelope`, `OpenIM incremental sync`, …) and README compatibility tables | Describe the wire/protocol contracts the server intentionally implements ("OpenIM-compatible"). |
 | `docs/flutter-optimization-plan.md`, `docs/dependency-upgrade.md` and the `AGENTS.md` phase log | Historical records written against the old package names; they document what the code looked like at the time. |

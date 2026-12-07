@@ -1,8 +1,8 @@
 import 'package:get/get.dart';
-import 'package:openim/core/controller/alert_message_controller.dart';
-import 'package:openim/core/controller/im_controller.dart';
-import 'package:openim/pages/home/home_binding.dart';
-import 'package:openim/pages/rtc/incoming/rtc_incoming_service.dart';
+import 'package:zimapp/core/controller/alert_message_controller.dart';
+import 'package:zimapp/core/controller/im_controller.dart';
+import 'package:zimapp/pages/home/home_binding.dart';
+import 'package:zimapp/pages/rtc/incoming/rtc_incoming_service.dart';
 import 'package:zim_common/zim_common.dart';
 
 /// Global dependency initialization binding
