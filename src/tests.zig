@@ -1970,6 +1970,58 @@ test "push: offline recipient decision (online/offline/DND)" {
 }
 
 // ============================================================
+// push: queueOfflinePush returns the accepted count. The success log in
+// onMessageSent is gated on this result, so a failed PGMQ send must surface
+// as an error (never as "queued N recipients").
+// ============================================================
+test "push: queueOfflinePush reports accepted count only on PGMQ success" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const db_mod = @import("modules/db_postgres.zig");
+    const queue_mod = @import("modules/queue.zig");
+    const push_service = @import("modules/push/service.zig");
+
+    const probe = db_mod.getClient().queryParams("SELECT count(*) FROM pg_extension WHERE extname = 'pgmq'", &.{}) catch return;
+    const pgmq_available = probe.row_count > 0 and std.mem.eql(u8, probe.rows[0][0], "1");
+
+    var svc = push_service.PushService.init(allocator);
+    defer svc.deinit();
+
+    const recipients = [_][]const u8{"a2_queue_probe"};
+    // Plain-text payload marker: it survives JSON string encoding verbatim, so
+    // the drain loop below can identify exactly the item this test inserted.
+    const marker = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "queue_probe_{d}", .{ctx.suffix});
+
+    if (!pgmq_available) {
+        // Without the extension the queue call fails; callers must take the
+        // error branch and must not count the batch as queued.
+        try std.testing.expectError(error.QueryFailed, svc.queueOfflinePush(&recipients, "t", "b", marker));
+        return;
+    }
+
+    try queue_mod.createQueue("offline_push");
+    const queued = try svc.queueOfflinePush(&recipients, "t", "b", marker);
+    try std.testing.expectEqual(recipients.len, queued);
+
+    // Drain only our own item. vt=0 keeps other queued items visible, and the
+    // body allocation belongs to the queue module allocator (the test's global
+    // allocator in IntegrationCtx).
+    var found = false;
+    for (0..50) |_| {
+        const qmsg = (queue_mod.readFromQueue("offline_push", 0) catch break) orelse break;
+        defer allocator.free(qmsg.body);
+        if (std.mem.indexOf(u8, qmsg.body, marker) != null) {
+            _ = try queue_mod.deleteFromQueue("offline_push", qmsg.msg_id);
+            found = true;
+            break;
+        }
+    }
+    try std.testing.expect(found);
+}
+
+// ============================================================
 // P0-a: queue PGMQ lifecycle — runs only when the pgmq extension
 // is available; otherwise asserts the graceful degradation path.
 // ============================================================

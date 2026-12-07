@@ -188,9 +188,23 @@ curl -fsS http://127.0.0.1:10000/metrics | grep zim_queue_depth
   `deploy/postgres/pgmq/init-pgmq.sql`（systemd 部署同理）。
 - 镜像的 PostgreSQL 主版本必须与基础栈 / 现有 `pgdata` 一致（默认 16；升级
   PostgreSQL 大版本时同步改 `PGMQ_IMAGE`）。
-- PITR 覆盖层（§6，`docker-compose.pitr.yaml`）也替换 postgres 镜像，两个覆盖层
-  不能直接叠加；需要 PITR + PGMQ 时请在 `deploy/postgres/pitr` 的镜像里额外安装
-  pgmq，或只对数据库单独启用 PGMQ。
+- **与 PITR 覆盖层叠加（§6）**：`docker-compose.pitr.yaml` 现在直接以 PGMQ 官方镜像
+  为基底安装 WAL-G，并挂载同一份 `init-pgmq.sql`，两者不再互斥。叠加时把 PGMQ
+  文件放在前面、PITR 文件放在最后（PITR 决定最终 postgres `image`/`build`）：
+
+  ```bash
+  docker compose -f docker-compose.yaml \
+    -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml up -d --build
+  ```
+
+  验证同时生效：
+
+  ```bash
+  docker compose -f docker-compose.yaml \
+    -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml \
+    exec -T postgres sh -c \
+    'wal-g --version && psql -U zim -d zim -c "SELECT queue_name FROM pgmq.list_queues();"'
+  ```
 
 ## 6. 备份与恢复
 
@@ -249,6 +263,10 @@ docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml config
 
 # PGMQ 覆盖层（离线推送队列，可选），与基础文件组合使用；详见 §5.4
 docker compose -f docker-compose.yaml -f docker-compose.pgmq.yaml config
+
+# PITR + PGMQ 叠加（PGMQ 在前，PITR 最后；两者已可同时使用）
+docker compose -f docker-compose.yaml \
+  -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml config
 ```
 
 默认包含：`restart: unless-stopped`、postgres/zim/admin 健康检查、json-file

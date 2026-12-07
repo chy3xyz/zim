@@ -73,7 +73,12 @@ pub const PushService = struct {
         _ = try self.pers.sendToQueue("push_notification", json);
     }
 
-    pub fn queueOfflinePush(self: *PushService, user_ids: []const []const u8, title: []const u8, body: []const u8, payload: []const u8) !void {
+    /// Queue one offline-push item per recipient. Returns the number of items
+    /// the queue actually accepted; the first send failure aborts with an
+    /// error, so a caller must not report success for a failed batch (the log
+    /// contract in `onMessageSent` depends on this).
+    pub fn queueOfflinePush(self: *PushService, user_ids: []const []const u8, title: []const u8, body: []const u8, payload: []const u8) !usize {
+        var queued: usize = 0;
         for (user_ids) |uid| {
             const json = try std.json.Stringify.valueAlloc(self.allocator, .{
                 .user_id = uid,
@@ -84,8 +89,13 @@ pub const PushService = struct {
                 .sound = "default",
                 .provider = "fcm",
             }, .{});
+            // Runs at the end of this loop iteration (also on the send error),
+            // so a failed queue call cannot leak the serialized payload.
+            defer self.allocator.free(json);
             _ = try self.pers.sendToQueue("offline_push", json);
+            queued += 1;
         }
+        return queued;
     }
 
     /// Deliver one queued notification to the configured external push
@@ -352,11 +362,26 @@ pub fn onMessageSent(event: event_bus_mod.Event) void {
     const content = if (root_obj.get("content")) |v| v.string else "New message";
 
     const svc = @import("root.zig").getService();
-    svc.queueOfflinePush(recipients, "New Message", content, event.payload) catch |e| {
-        core.logJson(.{ .event = "push_queue_failed", .module = "push", .level = "warn", .err = @errorName(e) });
+    const queued = svc.queueOfflinePush(recipients, "New Message", content, event.payload) catch |e| {
+        // The queue rejected the batch: do NOT log a success line with a
+        // recipient count (the worker was never handed the message).
+        core.logJson(.{
+            .event = "push_queue_failed",
+            .module = "push",
+            .level = "warn",
+            .err = @errorName(e),
+            .recipients = recipients.len,
+            .sender_id = sender_id,
+        });
+        return;
     };
 
-    std.log.info("[Push] Queued offline push to {d} recipients from sender {s}", .{ recipients.len, sender_id });
+    core.logJson(.{
+        .event = "push_offline_queued",
+        .module = "push",
+        .recipients = queued,
+        .sender_id = sender_id,
+    });
 }
 
 // Event handler for message_recalled - push recall notification

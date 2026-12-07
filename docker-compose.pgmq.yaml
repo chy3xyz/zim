@@ -24,6 +24,13 @@
 #
 # The pinned tag is the official PGMQ release; override with PGMQ_IMAGE /
 # PGMQ_IMAGE_TAG (see .env.example). See docs/deployment.md §5.4.
+#
+# Combining with PITR (docker-compose.pitr.yaml): list THIS file first, then
+# the PITR overlay. The PITR overlay builds on the same PGMQ image and owns the
+# final postgres `image`/`build` keys, so the stacked stack keeps WAL-G:
+#
+#   docker compose -f docker-compose.yaml \
+#     -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml up -d --build
 
 services:
   postgres:

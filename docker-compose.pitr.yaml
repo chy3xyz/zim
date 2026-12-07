@@ -3,8 +3,19 @@
 # Usage (development / single-host demo):
 #   docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml up -d --build
 #
-# The archive goes to the `walarchive` volume via WAL-G's file:// backend, so
-# the overlay works offline. For production, use an S3-compatible bucket:
+# The image is built on the official PGMQ PostgreSQL 16 image and also mounts
+# the PGMQ init script, so PITR and the offline-push queue are no longer
+# mutually exclusive. Stack both overlays with PITR LAST (it owns the postgres
+# `image`/`build` keys):
+#
+#   docker compose -f docker-compose.yaml \
+#     -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml up -d --build
+#
+# `docker-compose.pgmq.yaml` alone stays valid for deployments without PITR.
+#
+# The archive goes to the `walarchive` volume via WAL-G's filesystem backend,
+# so the overlay works offline. The FS prefix is a plain path (WAL-G v3 does
+# not accept a `file://` scheme). For production, use an S3-compatible bucket:
 #
 #   WALG_FILE_PREFIX= \
 #   WALG_S3_PREFIX=s3://zim-pitr/postgres \
@@ -19,12 +30,17 @@ services:
     build:
       context: ./deploy/postgres/pitr
       args:
+        PGMQ_IMAGE: ${PGMQ_IMAGE:-ghcr.io/pgmq/pg16-pgmq}
+        PGMQ_IMAGE_TAG: ${PGMQ_IMAGE_TAG:-v1.13.2}
         WALG_VERSION: ${WALG_VERSION:-v3.0.5}
     image: zim-postgres-pitr:16
+
     environment:
       # Default: local archive volume. Override with WALG_S3_PREFIX for S3 and
       # explicitly set WALG_FILE_PREFIX= (empty) so WAL-G sees one prefix.
-      WALG_FILE_PREFIX: ${WALG_FILE_PREFIX-file:///var/lib/postgresql/wal-archive}
+      # WAL-G v3's file backend takes a plain filesystem path (a `file://`
+      # scheme is treated as a literal directory name).
+      WALG_FILE_PREFIX: ${WALG_FILE_PREFIX-/var/lib/postgresql/wal-archive}
       WALG_S3_PREFIX: ${WALG_S3_PREFIX:-}
       AWS_REGION: ${AWS_REGION:-}
       AWS_ENDPOINT: ${AWS_ENDPOINT:-}
@@ -44,9 +60,23 @@ services:
       - archive_timeout=60
       - -c
       - wal_keep_size=1GB
+    healthcheck:
+      # Includes `wal-g --version`: if a later compose file overrides `image`
+      # with a postgres build that has no WAL-G, the container is reported
+      # unhealthy instead of silently archiving nothing.
+      test: ["CMD-SHELL", "wal-g --version >/dev/null && pg_isready -U zim -d zim"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
     volumes:
       - pgdata:/var/lib/postgresql/data
       - walarchive:/var/lib/postgresql/wal-archive
+      # PGMQ lives in the base image; this init script creates the extension and
+      # the zim queues on a fresh data directory. Identical to the mount in
+      # docker-compose.pgmq.yaml, so stacking both overlays is idempotent
+      # (compose merges service volumes by target path).
+      - ./deploy/postgres/pgmq/init-pgmq.sql:/docker-entrypoint-initdb.d/10-pgmq.sql:ro
 
 volumes:
   walarchive:

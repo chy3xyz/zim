@@ -29,8 +29,8 @@ deploy/postgres/pitr/
 ├── basebackup.sh            # backup-push + pg_switch_wal + verify
 ├── restore.sh               # backup-fetch + recovery config (host)
 ├── retention.sh             # wal-g delete retain FULL N
-├── Dockerfile               # postgres:16 + pinned wal-g (v3.0.5)
-└── entrypoint.sh            # prepares a file:// archive volume
+├── Dockerfile               # PGMQ pg16 image + pinned wal-g (v3.0.5)
+└── entrypoint.sh            # prepares the local archive volume (plain FS path)
 docker-compose.pitr.yaml     # compose overlay wiring the archive volume/bucket
 ```
 
@@ -160,23 +160,42 @@ Example cron (UTC):
 
 ## 5. Docker Compose overlay
 
-The overlay builds `postgres:16` with WAL-G and archives to the `walarchive`
-volume by default, which is useful for a self-contained demo. The image runs as
-the `postgres` user (`USER postgres`); the local archive directory is
-pre-created and chowned in the image so a fresh named volume inherits the right
-ownership. If you replace the named volume with a host **bind mount**, chown it
-on the host first (`chown -R postgres:postgres <dir>`, mode `0700`) — the
-entrypoint exits with an explicit message otherwise. Running the container as
-root (`--user root`) still works: the entrypoint performs the chown itself and
-then hands off to the official postgres entrypoint.
+The overlay builds the official PGMQ PostgreSQL 16 image
+(`ghcr.io/pgmq/pg16-pgmq:v1.13.2`, Debian bookworm) with WAL-G and archives to
+the `walarchive` volume by default, which is useful for a self-contained demo.
+Using the PGMQ base keeps the `pgmq` extension available, so PITR and the
+offline-push queue can run on the same database. The overlay also mounts
+`deploy/postgres/pgmq/init-pgmq.sql`; on a fresh data directory it creates the
+extension and the zim queues (existing data directories skip init scripts, so
+run the idempotent script once — see `docker-compose.pgmq.yaml`).
+
+The image runs as the `postgres` user (`USER postgres`); the local archive
+directory is pre-created and chowned in the image so a fresh named volume
+inherits the right ownership. If you replace the named volume with a host
+**bind mount**, chown it on the host first (`chown -R postgres:postgres <dir>`,
+mode `0700`) — the entrypoint exits with an explicit message otherwise. Running
+the container as root (`--user root`) still works: the entrypoint performs the
+chown itself and then hands off to the official postgres entrypoint.
+
+Stack PITR with PGMQ by listing the PGMQ overlay first and the PITR overlay last
+(the PITR file owns the final postgres `image`/`build` keys):
 
 ```bash
-docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml up -d --build
-docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml \
+docker compose -f docker-compose.yaml \
+  -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml up -d --build
+docker compose -f docker-compose.yaml \
+  -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml \
   exec postgres psql -U zim -d zim -c "SELECT pg_switch_wal();"
-docker compose -f docker-compose.yaml -f docker-compose.pitr.yaml \
+docker compose -f docker-compose.yaml \
+  -f docker-compose.pgmq.yaml -f docker-compose.pitr.yaml \
   exec postgres wal-g backup-list
 ```
+
+Order matters: compose lets the last file win for scalar keys such as `image`.
+Listing PITR before PGMQ would run the plain PGMQ image (no WAL-G). The PITR
+overlay's healthcheck includes `wal-g --version`, so that mistake surfaces as an
+unhealthy postgres container instead of silently failing archiving. Without
+PITR, `docker-compose.pgmq.yaml` on its own is unchanged.
 
 For S3, supply the WAL-G environment and explicitly clear the file prefix so
 WAL-G sees exactly one storage:
@@ -351,6 +370,14 @@ Prometheus example using `postgres_exporter`:
 - **2026-12-04 已用本地文件归档完成一次真实 PITR 演练**（base backup +
   `archive_command` + `recovery_target_time`，见 §11）。WAL-G / S3 与 1 TB
   数据量仍未演练。
+- **2026-12-07：PITR 与 PGMQ 已可叠加**。PITR 镜像改为基于
+  `ghcr.io/pgmq/pg16-pgmq:v1.13.2`（PostgreSQL 16 + pgmq）构建 WAL-G，并挂载
+  `deploy/postgres/pgmq/init-pgmq.sql`。本机验证：镜像构建成功、
+  `wal-g --version` 正常、`pgmq=1.13.2` 与 `push_notification`/`offline_push`
+  队列存在、`archive_mode=on`，`pg_switch_wal()` 后
+  `pg_stat_archiver.archived_count` 增长且最后归档 WAL 非空。验证时发现并修正
+  默认 `WALG_FILE_PREFIX`：WAL-G v3 的 FS 后端只接受纯路径，`file:///...` 会被
+  当作字面目录名（此前默认值会导致归档全部失败）。
 
 ## 11. 本地演练记录（2026-12-04，文件归档）
 
