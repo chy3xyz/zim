@@ -1,7 +1,8 @@
 # Product identity (ZIM)
 
 Canonical naming for the bundled Flutter client (`ui/zimapp`). Native product
-identity is **ZIM**; the Dart package names are **not** part of this scheme.
+identity is **ZIM**; the Dart package names follow the same scheme
+(`zim_sdk`, `zim_common`, `zim_working_circle`, `zim_organization`).
 
 ## Identifier map
 
@@ -17,11 +18,13 @@ identity is **ZIM**; the Dart package names are **not** part of this scheme.
 | iOS app group | `group.cn.rentsoft.openim.flutter.rtc` | `group.com.zim.im` | `ios/Runner/Runner.entitlements`, `ios/NotificationService/NotificationService.entitlements` |
 | macOS bundle id | `io.openim.flutter.openim` | `com.zim.im` | `macos/Runner/Configs/AppInfo.xcconfig`, `macos/Runner.xcodeproj/project.pbxproj` |
 | macOS test host | `openim.app` | `ZIM.app` | `macos/Runner.xcodeproj/*` |
-| Deep-link / QR scheme | `io.openim.app/addFriend/…`, `io.openim.app/joinGroup/…` | `zim://addFriend/…`, `zim://joinGroup/…` | `openim_common/lib/src/config.dart`, `AndroidManifest.xml`, `ios/Runner/Info.plist` |
-| GitHub OAuth callback | `io.github.login://oauth/callback` | `zim.github://oauth/callback` | `openim_common/lib/src/config.dart`, manifests, `lib/utils/auth/services/github_oauth_client.dart` |
+| Deep-link / QR scheme | `io.openim.app/addFriend/…`, `io.openim.app/joinGroup/…` | `zim://addFriend/…`, `zim://joinGroup/…` | `zim_common/lib/src/config.dart`, `AndroidManifest.xml`, `ios/Runner/Info.plist` |
+| GitHub OAuth callback | `io.github.login://oauth/callback` | `io.github.login://oauth/callback` | `zim_common/lib/src/config.dart`, manifests, `lib/utils/auth/services/github_oauth_client.dart` |
 | Google OAuth fallback | `com.example.zim.oauth` | `zim.oauth` (real builds inject `com.googleusercontent.apps.<id>`) | `android/app/build.gradle`, `ios/Runner/Info.plist` |
 | Release script ids | `io.openim.flutter.enterprise`, `IM-FE` | `com.zim.im`, `ZIM` | `shell/gen_release.sh` |
 | Firebase examples / docs | `io.openim.flutter.enterprise` | `com.zim.im` | `android/app/google-services.json.example`, `ios/Runner/GoogleService-Info.plist.example`, `docs/firebase-setup.md` |
+| Dart package prefix | `openim_common`, `openim_working_circle`, `openim_organization` | `zim_common`, `zim_working_circle`, `zim_organization` | `melos.yaml`, every `pubspec.yaml`, all imports |
+| SDK facade | `OpenIM` / `OpenIM.iMManager` | `Zim` / `Zim.iMManager` | `zim_sdk/lib/src/zim.dart`, all call sites |
 
 ## Migration note
 
@@ -42,10 +45,7 @@ The application id / bundle identifier changed, so the ZIM build is a
 
 | Where | Why it stays |
 |-------|--------------|
-| `ui/zimapp/flutter_openim_sdk/` | Vendored upstream OpenIM native-binding package (Apache-2.0). Replaced by `zim_sdk` in the dependency graph but kept for reference; renaming it would break its own plugin registration and podspec. |
-| `package:openim_common`, `openim_organization`, `openim_working_circle`, `melos.yaml` | Dart/pub package and workspace names. Renaming means rewriting every import across four packages (explicitly out of scope). |
-| `class OpenIM` / `OpenIM.iMManager` (`zim_sdk`, all call sites) | Public SDK facade that mirrors the OpenIM Flutter API so existing client code keeps working. Renaming is an API break, not a rebrand. |
-| `docs.openim.io` (`Config.discoverPageUrl` default) | Upstream OpenIM wire-protocol documentation — the closest public doc for this OpenIM-compatible server; overridable with `--dart-define=DISCOVER_PAGE_URL`. |
-| `NOTICE.md` | Apache-2.0 attribution for the upstream demo. Must not be removed. |
-| Comments in `zim_sdk` (`OpenIM \`content\` envelope`, `OpenIM incremental sync`, …) and README compatibility tables | Describe the wire/protocol contracts the server intentionally implements. |
-| `-keep class io.openim.**` in `proguard-rules.pro` | Keep rules for the optional vendored native SDK, inert in the current `zim_sdk` build. |
+| `name: openim` in `ui/zimapp/pubspec.yaml` (and `package:openim/...` imports of the app itself) | Name of the **application** package. Renaming it would rewrite every intra-app import for no product-visible gain; the app identity is carried by the bundle id, display name and bundle-level namespaces above. |
+| `NOTICE.md` (root + `ui/zimapp`) | Apache-2.0 attribution for the upstream OpenIM demo. Must not be removed. |
+| `zim_sdk/pubspec.yaml` description, comments in `zim_sdk` (`OpenIM \`content\` envelope`, `OpenIM incremental sync`, …) and README compatibility tables | Describe the wire/protocol contracts the server intentionally implements ("OpenIM-compatible"). |
+| `docs/flutter-optimization-plan.md`, `docs/dependency-upgrade.md` and the `AGENTS.md` phase log | Historical records written against the old package names; they document what the code looked like at the time. |

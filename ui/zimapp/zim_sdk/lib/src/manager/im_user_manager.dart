@@ -1,6 +1,4 @@
-
 import 'package:zim_sdk/zim_sdk.dart';
-
 
 class UserManager {
   final dynamic _channel;
@@ -27,7 +25,8 @@ class UserManager {
                 'userIDList': userIDList,
                 'operationID': Utils.checkOperationID(operationID),
               }))
-          .then((value) => Utils.toList(value, (v) => PublicUserInfo.fromJson(v)));
+          .then((value) =>
+              Utils.toList(value, (v) => PublicUserInfo.fromJson(v)));
 
   /// Get information of the currently logged-in user
   Future<UserInfo> getSelfUserInfo({
@@ -80,7 +79,8 @@ class UserManager {
               'userIDs': userIDs,
               'operationID': Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toList(value, (map) => UserStatusInfo.fromJson(map)));
+        .then((value) =>
+            Utils.toList(value, (map) => UserStatusInfo.fromJson(map)));
   }
 
   Future unsubscribeUsersStatus(
@@ -104,7 +104,8 @@ class UserManager {
             _buildParam({
               'operationID': Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toList(value, (map) => UserStatusInfo.fromJson(map)));
+        .then((value) =>
+            Utils.toList(value, (map) => UserStatusInfo.fromJson(map)));
   }
 
   Future<List<UserStatusInfo>> getUserStatus(
@@ -118,7 +119,8 @@ class UserManager {
               'userIDs': userIDs,
               'operationID': Utils.checkOperationID(operationID),
             }))
-        .then((value) => Utils.toList(value, (map) => UserStatusInfo.fromJson(map)));
+        .then((value) =>
+            Utils.toList(value, (map) => UserStatusInfo.fromJson(map)));
   }
 
   @Deprecated('Use [getUsersInfo] instead')

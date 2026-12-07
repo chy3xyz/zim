@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../routes/app_navigator.dart';
 
@@ -49,7 +49,7 @@ class ChangePwdLogic extends GetxController {
 
     final result = await LoadingView.singleton.wrap(
       asyncFunction: () => Apis.changePassword(
-        userID: OpenIM.iMManager.userID,
+        userID: Zim.iMManager.userID,
         newPassword: newPwdCtrl.text,
         currentPassword: oldPwdCtrl.text,
       ),

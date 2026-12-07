@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 
 import '../../../../routes/app_navigator.dart';
@@ -53,7 +53,7 @@ class SearchChatHistoryLogic extends GetxController {
   void search() async {
     try {
       // searchKey.value = searchCtrl.text.trim();
-      var result = await OpenIM.iMManager.messageManager.searchLocalMessages(
+      var result = await Zim.iMManager.messageManager.searchLocalMessages(
         conversationID: conversationInfo.conversationID,
         keywordList: [searchKey.value],
         pageIndex: pageIndex = 1,
@@ -77,7 +77,7 @@ class SearchChatHistoryLogic extends GetxController {
 
   Future<void> load() async {
     try {
-      var result = await OpenIM.iMManager.messageManager.searchLocalMessages(
+      var result = await Zim.iMManager.messageManager.searchLocalMessages(
         conversationID: conversationInfo.conversationID,
         keywordList: [searchKey.value],
         pageIndex: ++pageIndex,

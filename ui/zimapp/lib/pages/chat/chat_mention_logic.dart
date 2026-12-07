@@ -18,8 +18,8 @@ mixin ChatMentionLogic on ChatLogicBase {
     });
     // 更新群成员信息
     messageList.refresh();
-    atUserNameMappingMap[OpenIM.iMManager.userID] = StrRes.you;
-    atUserInfoMappingMap[OpenIM.iMManager.userID] = OpenIM.iMManager.userInfo;
+    atUserNameMappingMap[Zim.iMManager.userID] = StrRes.you;
+    atUserInfoMappingMap[Zim.iMManager.userID] = Zim.iMManager.userInfo;
 
     // DataSp.putAtUserMap(groupID!, atUserNameMappingMap);
   }

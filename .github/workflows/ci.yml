@@ -207,7 +207,7 @@ jobs:
       - name: Pub get (root + sub packages)
         run: |
           dart pub get
-          for p in openim_common openim_working_circle openim_organization zim_sdk; do
+          for p in zim_common zim_working_circle zim_organization zim_sdk; do
             (cd $p && dart pub get)
           done
 
@@ -231,9 +231,9 @@ jobs:
         working-directory: ui/zimapp/zim_sdk
         run: flutter test test/message_model_test.dart test/push_codec_test.dart test/http_client_test.dart
 
-      - name: Test (openim_common security)
-        working-directory: ui/zimapp/openim_common
-        run: flutter test test/openim_common_test.dart
+      - name: Test (zim_common security)
+        working-directory: ui/zimapp/zim_common
+        run: flutter test test/zim_common_test.dart
 
       - name: Test (zimapp optional integrations / OAuth disabled path)
         working-directory: ui/zimapp

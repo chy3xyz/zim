@@ -3,8 +3,8 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
-import 'package:openim_organization/openim_organization.dart';
+import 'package:zim_common/zim_common.dart';
+import 'package:zim_organization/zim_organization.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 
 import '../conversation/conversation_logic.dart';
@@ -219,7 +219,7 @@ abstract class CommonSearchLogic extends GetxController {
                 showNumber: 100000, showErrorToast: false)
             .then((list) =>
                 list.map((e) => FriendInfo.fromJson(e.toJson())).toList()),
-        OpenIM.iMManager.friendshipManager.searchFriends(
+        Zim.iMManager.friendshipManager.searchFriends(
           keywordList: [searchCtrl.text.trim()],
           isSearchNickname: true,
           isSearchRemark: true,
@@ -247,7 +247,7 @@ abstract class CommonSearchLogic extends GetxController {
 
       return allFriends.values.toList();
     } catch (e) {
-      final imFriends = await OpenIM.iMManager.friendshipManager.searchFriends(
+      final imFriends = await Zim.iMManager.friendshipManager.searchFriends(
         keywordList: [searchCtrl.text.trim()],
         isSearchNickname: true,
         isSearchRemark: true,
@@ -263,7 +263,7 @@ abstract class CommonSearchLogic extends GetxController {
           .then((value) => value.members ?? []);
 
   Future<List<GroupInfo>> searchGroup() =>
-      OpenIM.iMManager.groupManager.searchGroups(
+      Zim.iMManager.groupManager.searchGroups(
           keywordList: [searchCtrl.text.trim()],
           isSearchGroupName: true,
           isSearchGroupID: true);
@@ -272,7 +272,7 @@ abstract class CommonSearchLogic extends GetxController {
     int pageIndex = 1,
     int count = 20,
   }) =>
-      OpenIM.iMManager.messageManager.searchLocalMessages(
+      Zim.iMManager.messageManager.searchLocalMessages(
         keywordList: [searchKey],
         messageTypeList: [MessageType.text, MessageType.atText],
         pageIndex: pageIndex,
@@ -283,7 +283,7 @@ abstract class CommonSearchLogic extends GetxController {
     int pageIndex = 1,
     int count = 20,
   }) =>
-      OpenIM.iMManager.messageManager.searchLocalMessages(
+      Zim.iMManager.messageManager.searchLocalMessages(
         keywordList: [searchKey],
         messageTypeList: [MessageType.file],
         pageIndex: pageIndex,

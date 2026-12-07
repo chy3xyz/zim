@@ -3,7 +3,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 
 import 'friend_requests_logic.dart';
@@ -50,7 +50,7 @@ class FriendRequestsPage extends StatelessWidget {
   }
 
   Widget _buildItemView(FriendApplicationInfo info) {
-    final isISendRequest = info.fromUserID == OpenIM.iMManager.userID;
+    final isISendRequest = info.fromUserID == Zim.iMManager.userID;
     String? name = isISendRequest ? info.toNickname : info.fromNickname;
     String? faceURL = isISendRequest ? info.toFaceURL : info.fromFaceURL;
     String? reason = info.reqMsg;

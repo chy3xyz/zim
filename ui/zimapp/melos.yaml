@@ -1,9 +1,9 @@
-name: openim
+name: zim
 packages:
   - .
-  - openim_common
-  - openim_organization
-  - openim_working_circle
+  - zim_common
+  - zim_organization
+  - zim_working_circle
 
 command:
   bootstrap:

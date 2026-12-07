@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:uuid/uuid.dart';
@@ -199,7 +199,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
           item; // Later items override earlier ones
     }
     final uniqueList = uniqueMap.values.toList();
-    OpenIM.iMManager.conversationManager.simpleSort(uniqueList);
+    Zim.iMManager.conversationManager.simpleSort(uniqueList);
 
     // Single assignment to trigger only one UI refresh
     list.assignAll(uniqueList);
@@ -225,7 +225,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
   /// 置顶会话
   void pinConversation(ConversationInfo info) async {
-    OpenIM.iMManager.conversationManager.pinConversation(
+    Zim.iMManager.conversationManager.pinConversation(
       conversationID: info.conversationID,
       isPinned: !info.isPinned!,
     );
@@ -233,8 +233,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
   /// 删除会话
   void deleteConversation(ConversationInfo info) async {
-    await OpenIM.iMManager.conversationManager
-        .deleteConversationAndDeleteAllMsg(
+    await Zim.iMManager.conversationManager.deleteConversationAndDeleteAllMsg(
       conversationID: info.conversationID,
     );
     list.remove(info);
@@ -248,7 +247,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
   /// 设置草稿
   void setConversationDraft({required String cid, required String draftText}) {
-    OpenIM.iMManager.conversationManager.setConversationDraft(
+    Zim.iMManager.conversationManager.setConversationDraft(
       conversationID: cid,
       draftText: draftText,
     );
@@ -305,8 +304,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
       final text = IMUtils.parseNtf(info.latestMsg!, isConversation: true);
       if (text != null) return text;
-      if (info.isSingleChat ||
-          info.latestMsg!.sendID == OpenIM.iMManager.userID) {
+      if (info.isSingleChat || info.latestMsg!.sendID == Zim.iMManager.userID) {
         return IMUtils.parseMsg(info.latestMsg!, isConversation: true);
       }
 
@@ -406,7 +404,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
   void _markMessageHasRead({
     String? conversationID,
   }) {
-    OpenIM.iMManager.conversationManager.markConversationMessageAsRead(
+    Zim.iMManager.conversationManager.markConversationMessageAsRead(
       conversationID: conversationID!,
     );
   }
@@ -423,7 +421,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
     /// 保存草稿
     Logger.print('draftText:$newDraftText');
-    OpenIM.iMManager.conversationManager.setConversationDraft(
+    Zim.iMManager.conversationManager.setConversationDraft(
       conversationID: conversationID,
       draftText: newDraftText,
     );
@@ -475,12 +473,12 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
 
   Future<List<ConversationInfo>> _getConversations(
       {int offset = 0, int count = 100}) {
-    return OpenIM.iMManager.conversationManager
+    return Zim.iMManager.conversationManager
         .getConversationListSplit(offset: offset, count: count);
   }
 
   static Future<List<ConversationInfo>> getConversationFirstPage() async {
-    return OpenIM.iMManager.conversationManager
+    return Zim.iMManager.conversationManager
         .getConversationListSplit(offset: 0, count: 50);
   }
 
@@ -541,7 +539,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
   }) =>
       LoadingView.singleton.wrap(
           asyncFunction: () =>
-              OpenIM.iMManager.conversationManager.getOneConversation(
+              Zim.iMManager.conversationManager.getOneConversation(
                 sourceID: sourceID,
                 sessionType: sessionType,
               ));
@@ -618,7 +616,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
     // 删除所有@标识/公告标识
     var groupAtType = list.firstWhereOrNull(equal)?.groupAtType;
     if (groupAtType != GroupAtType.atNormal) {
-      OpenIM.iMManager.conversationManager.resetConversationGroupAtType(
+      Zim.iMManager.conversationManager.resetConversationGroupAtType(
         conversationID: conversationInfo.conversationID,
       );
     }
@@ -630,7 +628,7 @@ class ConversationLogic extends GetxController with WidgetsBindingObserver {
       AppNavigator.startAddContactsBySearch(searchType: SearchType.user);
 
   dynamic createGroup() => AppNavigator.startCreateGroup(
-      defaultCheckedList: [OpenIM.iMManager.userInfo]);
+      defaultCheckedList: [Zim.iMManager.userInfo]);
 
   dynamic addGroup() =>
       AppNavigator.startAddContactsBySearch(searchType: SearchType.group);

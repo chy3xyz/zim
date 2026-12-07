@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/conversation/conversation_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../core/controller/im_controller.dart';
 import '../../routes/app_navigator.dart';
@@ -61,7 +61,7 @@ class SplashLogic extends GetxController {
       pushLogic.login(
         userID!,
         onTokenRefresh: (token) {
-          OpenIM.iMManager.updateFcmToken(
+          Zim.iMManager.updateFcmToken(
               fcmToken: token,
               expireTime: DateTime.now()
                   .add(Duration(days: 90))

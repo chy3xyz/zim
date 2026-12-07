@@ -51,11 +51,10 @@ android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
 /firebase.json
 
-# FlutterFire-generated options. The committed stub in openim_common is used by
+# FlutterFire-generated options. The committed stub in zim_common is used by
 # default; local per-deployment overrides should be marked skip-worktree:
-#   git update-index --skip-worktree openim_common/lib/src/controller/firebase_options.dart
-openim_common/lib/src/controller/firebase_options.dart
-flutter_openim_sdk/example/android/.gradle
+#   git update-index --skip-worktree zim_common/lib/src/controller/firebase_options.dart
+zim_common/lib/src/controller/firebase_options.dart
 *.bak
 local_plugin/*/example/
 local_plugin/**/.gradle/

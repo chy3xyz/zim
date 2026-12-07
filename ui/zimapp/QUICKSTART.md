@@ -52,7 +52,7 @@ cd ui/zimapp
 flutter pub get
 ```
 
-The workspace contains local packages (`openim_common`, `zim_sdk`, ...). Use the
+The workspace contains local packages (`zim_common`, `zim_sdk`, ...). Use the
 Flutter version pinned by CI (3.35.x, Dart 3.6+).
 
 The native identity is **ZIM**: Android/iOS/macOS id `com.zim.im`, display name
@@ -88,7 +88,7 @@ Host to use:
 - **Physical device**: the host machine's LAN IP, reachable from the phone
 
 The compiled-in defaults live in
-[`openim_common/lib/src/config.dart`](openim_common/lib/src/config.dart)
+[`zim_common/lib/src/config.dart`](zim_common/lib/src/config.dart)
 (`_defaultHost`, `imApiUrl`, `imWsUrl`). Values saved from the Server Config page
 (`DataSp.getServerConfig()`) take precedence. Change the defaults if you ship an
 app that should connect to a fixed deployment, otherwise leave them and use the

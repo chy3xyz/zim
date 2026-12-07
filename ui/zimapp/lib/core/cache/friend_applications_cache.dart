@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 /// Cache service for friend applications
 class FriendApplicationsCache extends GetxService {
@@ -39,11 +39,11 @@ class FriendApplicationsCache extends GetxService {
     applicantOffset = 0;
 
     final list = await Future.wait([
-      OpenIM.iMManager.friendshipManager.getFriendApplicationListAsRecipient(
+      Zim.iMManager.friendshipManager.getFriendApplicationListAsRecipient(
         req: GetFriendApplicationListAsRecipientReq(
             offset: recipientOffset, count: count),
       ),
-      OpenIM.iMManager.friendshipManager.getFriendApplicationListAsApplicant(
+      Zim.iMManager.friendshipManager.getFriendApplicationListAsApplicant(
         req: GetFriendApplicationListAsApplicantReq(
             offset: applicantOffset, count: count),
       ),
@@ -97,7 +97,7 @@ class FriendApplicationsCache extends GetxService {
 
   /// Load blacklist
   Future<void> _loadBlacklist() async {
-    final list = await OpenIM.iMManager.friendshipManager.getBlacklist();
+    final list = await Zim.iMManager.friendshipManager.getBlacklist();
     blacklist.assignAll(list);
   }
 

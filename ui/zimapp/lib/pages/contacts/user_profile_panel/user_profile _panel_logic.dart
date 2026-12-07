@@ -5,8 +5,8 @@ import 'package:common_utils/common_utils.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
-import 'package:openim_working_circle/openim_working_circle.dart';
+import 'package:zim_common/zim_common.dart';
+import 'package:zim_working_circle/zim_working_circle.dart';
 import 'package:sprintf/sprintf.dart';
 
 import '../../../core/controller/app_controller.dart';
@@ -126,7 +126,7 @@ class UserProfilePanelLogic extends GetxController {
   }
 
   /// 是当前登录用户的资料页
-  bool get isMyself => userInfo.value.userID == OpenIM.iMManager.userID;
+  bool get isMyself => userInfo.value.userID == Zim.iMManager.userID;
 
   /// 当前是群成员资料页面
   bool get isGroupMemberPage => null != groupID && groupID!.isNotEmpty;
@@ -161,8 +161,8 @@ class UserProfilePanelLogic extends GetxController {
       });
     }
 
-    if (userID == OpenIM.iMManager.userID) {
-      final user = await OpenIM.iMManager.userManager.getSelfUserInfo();
+    if (userID == Zim.iMManager.userID) {
+      final user = await Zim.iMManager.userManager.getSelfUserInfo();
 
       userInfo.update((val) {
         val?.nickname = user.nickname;
@@ -174,12 +174,12 @@ class UserProfilePanelLogic extends GetxController {
       return;
     }
 
-    final friendInfo = (await OpenIM.iMManager.friendshipManager.getFriendsInfo(
+    final friendInfo = (await Zim.iMManager.friendshipManager.getFriendsInfo(
       userIDList: [userID],
     ))
         .firstOrNull;
 
-    final blackList = await OpenIM.iMManager.friendshipManager.getBlacklist();
+    final blackList = await Zim.iMManager.friendshipManager.getBlacklist();
 
     final isFriendship = friendInfo != null;
     final isBlack = blackList.firstWhereOrNull(
@@ -187,7 +187,7 @@ class UserProfilePanelLogic extends GetxController {
         null;
 
     if (friendInfo == null) {
-      final user = (await OpenIM.iMManager.userManager.getUsersInfoWithCache(
+      final user = (await Zim.iMManager.userManager.getUsersInfoWithCache(
         [userID],
       ))
           .firstOrNull;
@@ -238,7 +238,7 @@ class UserProfilePanelLogic extends GetxController {
 
   Future<void> _queryGroupInfo() async {
     if (isGroupMemberPage) {
-      var list = await OpenIM.iMManager.groupManager.getGroupsInfo(
+      var list = await Zim.iMManager.groupManager.getGroupsInfo(
         groupIDList: [groupID!],
       );
       groupInfo = list.firstOrNull;
@@ -252,11 +252,11 @@ class UserProfilePanelLogic extends GetxController {
   /// 查询我与当前页面用户的群成员信息
   Future<void> _queryGroupMemberInfo() async {
     if (isGroupMemberPage) {
-      final list = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+      final list = await Zim.iMManager.groupManager.getGroupMembersInfo(
         groupID: groupID!,
         userIDList: [
           userInfo.value.userID!,
-          if (!isMyself) OpenIM.iMManager.userID
+          if (!isMyself) Zim.iMManager.userID
         ],
       );
       final other =
@@ -271,8 +271,7 @@ class UserProfilePanelLogic extends GetxController {
 
       // 是我查看其他人的资料
       if (!isMyself) {
-        var me =
-            list.firstWhereOrNull((e) => e.userID == OpenIM.iMManager.userID);
+        var me = list.firstWhereOrNull((e) => e.userID == Zim.iMManager.userID);
         // 只有群主可以设置管理员
         iAmOwner.value = me?.roleLevel == GroupRoleLevel.owner;
         // 群主禁言（取消禁言）管理员和普通成员，管理员只能禁言（取消禁言）普通成员
@@ -297,7 +296,7 @@ class UserProfilePanelLogic extends GetxController {
     // 入群方式 2：邀请加入 3：搜索加入 4：通过二维码加入
     if (other?.joinSource == 2) {
       if (other!.inviterUserID != null && other.inviterUserID != other.userID) {
-        final list = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+        final list = await Zim.iMManager.groupManager.getGroupMembersInfo(
           groupID: groupID!,
           userIDList: [other.inviterUserID!],
         );
@@ -358,8 +357,7 @@ class UserProfilePanelLogic extends GetxController {
     final roleLevel =
         hasPermission ? GroupRoleLevel.admin : GroupRoleLevel.member;
     await LoadingView.singleton.wrap(
-        asyncFunction: () =>
-            OpenIM.iMManager.groupManager.setGroupMemberRoleLevel(
+        asyncFunction: () => Zim.iMManager.groupManager.setGroupMemberRoleLevel(
               groupID: groupID!,
               userID: userInfo.value.userID!,
               roleLevel: roleLevel,

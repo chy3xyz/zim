@@ -3,7 +3,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/mine/mine_logic.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';
 import '../../../core/controller/theme_controller.dart';
@@ -52,8 +52,8 @@ class AccountSetupLogic extends GetxController {
   void toggleNotDisturbMode() async {
     var status = isGlobalNotDisturb ? 0 : 2;
     await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.userManager
-            .setGlobalRecvMessageOpt(status: status));
+        asyncFunction: () =>
+            Zim.iMManager.userManager.setGlobalRecvMessageOpt(status: status));
     imLogic.userInfo.update((val) {
       val?.globalRecvMsgOpt = status;
     });
@@ -72,7 +72,7 @@ class AccountSetupLogic extends GetxController {
   Future<void> _updateBeep(int allowBeep) async {
     await Apis.updateUserInfo(
       allowBeep: allowBeep,
-      userID: OpenIM.iMManager.userID,
+      userID: Zim.iMManager.userID,
     );
     imLogic.userInfo.update((val) {
       val?.allowBeep = allowBeep;
@@ -92,7 +92,7 @@ class AccountSetupLogic extends GetxController {
   Future<void> _updateVibration(int allowVibration) async {
     await Apis.updateUserInfo(
       allowVibration: allowVibration,
-      userID: OpenIM.iMManager.userID,
+      userID: Zim.iMManager.userID,
     );
     imLogic.userInfo.update((val) {
       val?.allowVibration = allowVibration;
@@ -115,7 +115,7 @@ class AccountSetupLogic extends GetxController {
     final data = await LoadingView.singleton.wrap(
       asyncFunction: () => Apis.updateUserInfo(
         allowAddFriend: allowAddFriend,
-        userID: OpenIM.iMManager.userID,
+        userID: Zim.iMManager.userID,
       ),
     );
     imLogic.userInfo.update((val) {
@@ -131,7 +131,7 @@ class AccountSetupLogic extends GetxController {
     ));
     if (confirm == true) {
       LoadingView.singleton.wrap(asyncFunction: () async {
-        await OpenIM.iMManager.messageManager.deleteAllMsgFromLocalAndSvr();
+        await Zim.iMManager.messageManager.deleteAllMsgFromLocalAndSvr();
       });
     }
   }
@@ -145,7 +145,7 @@ class AccountSetupLogic extends GetxController {
     if (confirm == true) {
       try {
         await LoadingView.singleton.wrap(
-            asyncFunction: () => Apis.deleteAccount([OpenIM.iMManager.userID]));
+            asyncFunction: () => Apis.deleteAccount([Zim.iMManager.userID]));
         Get.find<MineLogic>().logoutHelper();
       } catch (e) {
         Logger.print('Failed to delete account: $e');

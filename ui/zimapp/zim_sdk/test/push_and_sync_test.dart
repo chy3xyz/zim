@@ -967,8 +967,7 @@ void main() {
         'listener': advanced,
       });
 
-      expect(await ZimLocalDB().getMessageBySeq('si_user-a_user-b', 9),
-          isNull);
+      expect(await ZimLocalDB().getMessageBySeq('si_user-a_user-b', 9), isNull);
 
       await channel.handlePush({
         'reqIdentifier': 2001,
@@ -980,8 +979,8 @@ void main() {
       });
 
       // The pull request uses the OpenIM begin/end/num/order shape.
-      final pull = http.requests
-          .lastWhere((r) => r.path == '/msg/pull_msg_by_seq');
+      final pull =
+          http.requests.lastWhere((r) => r.path == '/msg/pull_msg_by_seq');
       expect(pull.body['userID'], 'user-a');
       expect(pull.body['conversationID'], 'si_user-a_user-b');
       expect(pull.body['begin'], 9);
@@ -1021,12 +1020,11 @@ void main() {
       });
 
       expect(revoked, isEmpty);
-      expect(http.requests.any((r) => r.path == '/msg/pull_msg_by_seq'),
-          isTrue);
+      expect(
+          http.requests.any((r) => r.path == '/msg/pull_msg_by_seq'), isTrue);
     });
 
-    test('uncached dedupe with the official 2101 path (both orders)',
-        () async {
+    test('uncached dedupe with the official 2101 path (both orders)', () async {
       await login();
       http.handlers['/msg/pull_msg_by_seq'] = (body) => {
             'messages': [
@@ -1110,7 +1108,8 @@ void main() {
         }),
       });
 
-      expect(revoked.map((e) => e.clientMsgID), ['c-fetched-11', 'c-fetched-12']);
+      expect(
+          revoked.map((e) => e.clientMsgID), ['c-fetched-11', 'c-fetched-12']);
     });
   });
 

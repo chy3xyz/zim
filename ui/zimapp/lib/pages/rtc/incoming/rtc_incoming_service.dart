@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:get/get.dart';
 import 'package:openim/routes/app_pages.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 
 import '../rtc_api.dart';
@@ -84,7 +84,7 @@ class RtcIncomingCallService extends GetxService {
 
   Future<void> _registerListener() async {
     try {
-      await OpenIM.iMManager.setRtcSignalListener(
+      await Zim.iMManager.setRtcSignalListener(
         OnRtcSignalListener(
           onRtcSignal: (signal) => unawaited(handleSignal(signal)),
         ),
@@ -108,7 +108,7 @@ class RtcIncomingCallService extends GetxService {
       await _ringer.stop();
     } catch (_) {}
     try {
-      await OpenIM.iMManager.removeRtcSignalListener();
+      await Zim.iMManager.removeRtcSignalListener();
     } catch (_) {}
   }
 
@@ -392,7 +392,7 @@ class RtcIncomingCallService extends GetxService {
 
   static String _defaultSelfUserID() {
     try {
-      return OpenIM.iMManager.userID;
+      return Zim.iMManager.userID;
     } catch (_) {
       return '';
     }
@@ -400,7 +400,7 @@ class RtcIncomingCallService extends GetxService {
 
   static String _defaultSelfName() {
     try {
-      return OpenIM.iMManager.userInfo.nickname ?? '';
+      return Zim.iMManager.userInfo.nickname ?? '';
     } catch (_) {
       return '';
     }
@@ -411,7 +411,7 @@ class RtcIncomingCallService extends GetxService {
   ) async {
     try {
       final users =
-          await OpenIM.iMManager.userManager.getUsersInfo(userIDList: [userID]);
+          await Zim.iMManager.userManager.getUsersInfo(userIDList: [userID]);
       if (users.isNotEmpty) {
         final user = users.first;
         final nickname = user.nickname?.trim() ?? '';

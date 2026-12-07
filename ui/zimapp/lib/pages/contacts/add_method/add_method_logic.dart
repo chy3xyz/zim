@@ -10,7 +10,7 @@ class AddContactsMethodLogic extends GetxController {
       AppNavigator.startAddContactsBySearch(searchType: SearchType.user);
 
   dynamic createGroup() => AppNavigator.startCreateGroup(
-      defaultCheckedList: [OpenIM.iMManager.userInfo]);
+      defaultCheckedList: [Zim.iMManager.userInfo]);
 
   dynamic addGroup() =>
       AppNavigator.startAddContactsBySearch(searchType: SearchType.group);

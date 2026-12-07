@@ -2,8 +2,6 @@
 set -e  # Exit on error
 
 # ========== Configuration ==========
-# Core SDK Path
-CORE_PATH="/Volumes/T7/Dev/Framework/open-im-sdk-core-enterprise"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FLUTTER_PROJECT_PATH="$(cd "$SCRIPT_DIR/.." && pwd)"
 echo "FLUTTER_PROJECT_PATH: $FLUTTER_PROJECT_PATH"
@@ -177,179 +175,34 @@ fi
 
 echo "Processing version..."
 
-# Change to Core directory
-cd "$CORE_PATH" || { echo "Core directory not found: $CORE_PATH"; exit 1; }
-
-INPUT_REF="$VERSION"
-
-# Get latest tag if version/branch not specified
-if [ -z "$INPUT_REF" ]; then
-    echo "No version specified, using latest tag (including alpha/beta/rc)..."
-    INPUT_REF=$(git tag --sort=-v:refname | head -n 1)
-    if [ -z "$INPUT_REF" ]; then
-        echo "Error: No version tags found and no version specified"
+# The Flutter app version lives in ui/zimapp/pubspec.yaml. Pass a version
+# override as the first argument (e.g. ./gen_release.sh 3.8.3) or let the script
+# reuse whatever is already checked in.
+APP_PUBSPEC="$FLUTTER_PROJECT_PATH/pubspec.yaml"
+if [ -z "$VERSION" ]; then
+    VERSION=$(grep '^version:' "$APP_PUBSPEC" | cut -d ' ' -f 2 | cut -d '+' -f 1)
+    if [ -z "$VERSION" ]; then
+        echo "Error: no version found in $APP_PUBSPEC and none provided"
         exit 1
     fi
-    echo "Using latest version (including pre-releases): $INPUT_REF"
+    echo "No version specified, reusing app pubspec version: $VERSION"
 fi
 
-git fetch --all --tags -f
-
-# Detect if the input is a branch
-IS_BRANCH=false
-if git show-ref --verify --quiet "refs/heads/$INPUT_REF" || git ls-remote --heads origin "$INPUT_REF" | grep -q "$INPUT_REF"; then
-    IS_BRANCH=true
+# Validate version format (including alpha/beta/rc and other pre-release versions)
+if ! echo "$VERSION" | grep -qE '^[v]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)*$|^alpha|^beta|^rc'; then
+    echo "Error: Invalid version format '$VERSION'. Examples: 1.2.3, 1.2.3-patch, alpha1.2.3"
+    exit 1
 fi
 
-if [ "$IS_BRANCH" = true ]; then
-    echo "Detected branch input. Checking out latest branch: $INPUT_REF"
-    git checkout "$INPUT_REF" 2>/dev/null || git checkout -b "$INPUT_REF" "origin/$INPUT_REF"
-    git pull origin "$INPUT_REF"
-else
-    # Validate version format (including alpha/beta/rc and other pre-release versions)
-    if ! echo "$INPUT_REF" | grep -qE '^[v]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)*$|^alpha|^beta|^rc'; then
-        echo "Error: Invalid version format '$INPUT_REF'. Examples: v1.2.3, 1.2.3-patch, 1.2.3-alpha.1, alpha1.2.3"
-        exit 1
-    fi
-    echo "Checking out version tag: $INPUT_REF"
-    git checkout "$INPUT_REF" -f
-fi
-
-git submodule update --init --recursive
-
-# Extract version number (remove 'v' prefix if present). For branch builds, reuse the current SDK version.
-if [ "$IS_BRANCH" = true ]; then
-    echo "Branch build detected. Reusing existing SDK version from flutter_openim_sdk."
-    VERSION_NUMBER=$(grep '^version:' "$FLUTTER_PROJECT_PATH/flutter_openim_sdk/pubspec.yaml" | cut -d ' ' -f 2)
-    if [ -z "$VERSION_NUMBER" ]; then
-        VERSION_NUMBER="1.0.0"
-    fi
-else
-    VERSION_NUMBER=$(echo "$INPUT_REF" | sed 's/^v//')
-fi
-
+VERSION_NUMBER=$(echo "$VERSION" | sed 's/^v//')
 echo "Version number: $VERSION_NUMBER"
-
-# ========== Update SDK Version ==========
-
-echo "Updating SDK version..."
-
-# ========== Check if SDK needs to be built ==========
-
-# Get current flutter_openim_sdk version
-FLUTTER_SDK_PUBSPEC="$FLUTTER_PROJECT_PATH/flutter_openim_sdk/pubspec.yaml"
-if [ "$IS_BRANCH" = true ]; then
-    echo "Branch build detected, forcing SDK build even if versions match."
-    BUILD_SDK=true
-elif [ -f "$FLUTTER_SDK_PUBSPEC" ]; then
-    CURRENT_SDK_VERSION=$(grep '^version:' "$FLUTTER_SDK_PUBSPEC" | cut -d ' ' -f 2)
-    echo "Current flutter_openim_sdk version: $CURRENT_SDK_VERSION"
-    echo "Requested version: $VERSION_NUMBER"
-    
-    if [ "$CURRENT_SDK_VERSION" = "$VERSION_NUMBER" ]; then
-        echo "flutter_openim_sdk version matches the requested version. Skipping SDK build."
-        BUILD_SDK=false
-    else
-        echo "flutter_openim_sdk version does not match. Proceeding with SDK build."
-        BUILD_SDK=true
-    fi
-else
-    echo "flutter_openim_sdk pubspec.yaml not found. Proceeding with SDK build."
-    BUILD_SDK=true
-fi
-
-# ========== Build SDK ==========
-
-if [ "$BUILD_SDK" = true ] && ([ "$BUILD_ANDROID" = true ] || [ "$BUILD_IOS" = true ]); then
-    echo "Building SDK..."
-    # Ensure we're in the core directory
-    cd "$CORE_PATH" || { echo "Core directory not found: $CORE_PATH"; exit 1; }
-
-    # Remove existing protocol directory if it exists
-    if [ -d "pkg/protocol" ]; then
-        echo "Removing existing protocol directory..."
-        rm -rf pkg/protocol
-    fi
-
-    # Add and initialize protocol submodule
-    echo "Adding protocol submodule..."
-    git submodule add --force https://github.com/openimsdk/protocol-enterprise.git pkg/protocol 2>/dev/null || true
-    git submodule update --init --recursive
-
-    # Reset and clean
-    echo "Resetting repository and updating dependencies..."
-    git reset --hard
-    go mod tidy
-
-    # Build both iOS and Android SDKs
-    echo "Building iOS and Android SDKs..."
-    
-    # Build iOS framework
-    echo "Building iOS framework..."
-    make ios || { echo "iOS build failed"; exit 1; }
-    
-    # Build Android library
-    echo "Building Android library..."
-    make android || { echo "Android build failed"; exit 1; }
-
-    # Copy generated files
-    echo "Copying generated files..."
-    
-    # Copy iOS framework
-    if [ "$BUILD_IOS" = true ]; then
-        echo "Copying iOS framework..."
-        mkdir -p "$FLUTTER_PROJECT_PATH/flutter_openim_sdk/ios/Framework/"
-        cp -f -R ./build/*.xcframework "$FLUTTER_PROJECT_PATH/flutter_openim_sdk/ios/Framework/" || { 
-            echo "Failed to copy xcframework"; 
-            exit 1; 
-        }
-    fi
-    
-    # Copy Android AAR
-    if [ "$BUILD_ANDROID" = true ]; then
-        echo "Copying Android AAR..."
-        # Create target directory with fixed version 0.0.1
-        TARGET_AAR_DIR="$FLUTTER_PROJECT_PATH/flutter_openim_sdk/android/libs/io/openim/core-sdk/0.0.1"
-        mkdir -p "$TARGET_AAR_DIR"
-        
-        # Find and copy the first aar file to the target directory with new name
-        AAR_FILE=$(find . -name "*.aar" | head -1)
-        if [ -n "$AAR_FILE" ]; then
-            cp -f "$AAR_FILE" "$TARGET_AAR_DIR/core-sdk-0.0.1.aar" || {
-                echo "Failed to copy aar to $TARGET_AAR_DIR";
-                exit 1;
-            }
-            echo "Successfully copied AAR to $TARGET_AAR_DIR/core-sdk-0.0.1.aar"
-        else
-            echo "Error: No AAR file found in $CORE_PATH"
-            exit 1
-        fi
-    fi
-fi
-
-# Update SDK version in openim.dart & pubspec.yaml (skip when building from branch)
-if [ "$IS_BRANCH" != true ]; then
-    SDK_DART_FILE="$FLUTTER_PROJECT_PATH/flutter_openim_sdk/lib/src/openim.dart"
-    if [ -f "$SDK_DART_FILE" ]; then
-        sed -i.bak "s/static const version = '[^']*';/static const version = '$VERSION_NUMBER';/" "$SDK_DART_FILE"
-        rm -f "${SDK_DART_FILE}.bak"
-    fi
-
-    SDK_PUBSPEC="$FLUTTER_PROJECT_PATH/flutter_openim_sdk/pubspec.yaml"
-    if [ -f "$SDK_PUBSPEC" ]; then
-        sed -i.bak "s/^version: .*/version: $VERSION_NUMBER/" "$SDK_PUBSPEC"
-        rm -f "${SDK_PUBSPEC}.bak"
-    fi
-else
-    echo "Branch build detected, skipping flutter_openim_sdk version file updates."
-fi
 
 # ========== Update Flutter Project ==========
 
 cd "$FLUTTER_PROJECT_PATH" || { echo "Flutter project directory not found"; exit 1; }
 
 # Update push controller
-PUSH_CONTROLLER_FILE="./openim_common/lib/src/controller/push_controller.dart"
+PUSH_CONTROLLER_FILE="./zim_common/lib/src/controller/push_controller.dart"
 if [ -f "$PUSH_CONTROLLER_FILE" ]; then
     echo "Updating push controller configuration..."
     sed -i.bak "s/const appID = '[^']*';/const appID = '$GETUI_APPID';/" "$PUSH_CONTROLLER_FILE"

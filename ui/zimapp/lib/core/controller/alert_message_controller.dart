@@ -4,7 +4,7 @@ import 'package:get/get.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:openim/pages/chat/chat_logic.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 class AlertMessageController extends GetxController {
   // Anti-disturbance mechanism
@@ -23,7 +23,7 @@ class AlertMessageController extends GetxController {
   void showAlertMessage(Message message) {
     if (_isCurrentlyInChat(message) ||
         !message.isNormalMessage ||
-        message.sendID == OpenIM.iMManager.userID) {
+        message.sendID == Zim.iMManager.userID) {
       return;
     }
 
@@ -216,7 +216,7 @@ class AlertMessageController extends GetxController {
         ? ConversationType.superGroup
         : ConversationType.single;
     final sourceID = message.isGroupChat ? message.groupID : message.sendID;
-    final conversationInfo = await OpenIM.iMManager.conversationManager
+    final conversationInfo = await Zim.iMManager.conversationManager
         .getOneConversation(sourceID: sourceID!, sessionType: sessionType);
     AppNavigator.startChat(
         conversationInfo: conversationInfo, isPreviewChat: true);

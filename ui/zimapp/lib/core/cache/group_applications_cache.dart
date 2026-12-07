@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 /// Cache service for group applications
 class GroupApplicationsCache extends GetxService {
@@ -41,11 +41,11 @@ class GroupApplicationsCache extends GetxService {
     applicantOffset = 0;
 
     final apiList = await Future.wait([
-      OpenIM.iMManager.groupManager.getGroupApplicationListAsRecipient(
+      Zim.iMManager.groupManager.getGroupApplicationListAsRecipient(
         req: GetGroupApplicationListAsRecipientReq(
             offset: recipientOffset, count: count),
       ),
-      OpenIM.iMManager.groupManager.getGroupApplicationListAsApplicant(
+      Zim.iMManager.groupManager.getGroupApplicationListAsApplicant(
         req: GetGroupApplicationListAsApplicantReq(
             offset: applicantOffset, count: count),
       ),
@@ -107,7 +107,7 @@ class GroupApplicationsCache extends GetxService {
     if (map.isNotEmpty) {
       final memberLists = await Future.wait(
         map.entries.map(
-          (e) => OpenIM.iMManager.groupManager
+          (e) => Zim.iMManager.groupManager
               .getGroupMembersInfo(groupID: e.key, userIDList: e.value),
         ),
       );
@@ -119,8 +119,8 @@ class GroupApplicationsCache extends GetxService {
 
     // Query inviter's user info
     if (inviterList.isNotEmpty) {
-      final users = await OpenIM.iMManager.userManager
-          .getUsersInfo(userIDList: inviterList);
+      final users =
+          await Zim.iMManager.userManager.getUsersInfo(userIDList: inviterList);
       userInfoList.assignAll(users.map((e) => e.simpleUserInfo).toList());
     }
 
@@ -129,7 +129,7 @@ class GroupApplicationsCache extends GetxService {
 
   /// Load joined groups
   Future<void> _loadJoinedGroups() async {
-    final groups = await OpenIM.iMManager.groupManager.getJoinedGroupList();
+    final groups = await Zim.iMManager.groupManager.getJoinedGroupList();
     var map = <String, GroupInfo>{};
 
     for (var e in groups) {

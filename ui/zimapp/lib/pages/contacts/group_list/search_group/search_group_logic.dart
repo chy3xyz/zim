@@ -38,7 +38,7 @@ class SearchGroupLogic extends GetxController {
   Future<void> search() async {
     var key = searchCtrl.text.trim();
 
-    final result = await OpenIM.iMManager.groupManager
+    final result = await Zim.iMManager.groupManager
         .searchGroups(keywordList: [key], isSearchGroupName: true);
     resultList.clear();
     resultList.addAll(result);

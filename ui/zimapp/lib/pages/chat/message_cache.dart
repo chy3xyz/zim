@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' show min;
 
 import 'package:zim_sdk/zim_sdk.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 class MessageCache {
   final List<Message> _cache = [];
@@ -223,7 +223,7 @@ class MessageCache {
       late AdvancedMessage result;
 
       if (reverse) {
-        result = await OpenIM.iMManager.messageManager
+        result = await Zim.iMManager.messageManager
             .getAdvancedHistoryMessageListReverse(
           conversationID: conversationID,
           count: count,
@@ -232,7 +232,7 @@ class MessageCache {
         _hasMoreReverse = result.isEnd != true;
       } else {
         result =
-            await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageList(
+            await Zim.iMManager.messageManager.getAdvancedHistoryMessageList(
           conversationID: conversationID,
           count: count,
           startMsg: _oldestMessage,

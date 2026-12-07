@@ -79,7 +79,7 @@ the sender avatar.
 caption 12 · overline 11 · button 16`
 
 The `TextTheme` in both themes maps onto these scales; existing
-`openim_common` `Styles.ts_*` getters still work. No font is bundled (system
+`zim_common` `Styles.ts_*` getters still work. No font is bundled (system
 font). Sizes are logical pixels and scale with the OS text scale.
 
 ### Motion
@@ -255,7 +255,7 @@ confirm dialog result, skeleton rendering and brand backdrop.
   validated with throwaway golden probes and widget tests. Visual QA on a
   device/emulator is still recommended for the auth screens (assets + gradient
   glows) and working-circle photo grids.
-- `openim_common` and `openim_working_circle` are separate packages; their
+- `zim_common` and `zim_working_circle` are separate packages; their
   changes are limited to the visual layer (buttons, inputs, chat bubble, voice
   waveform, toolbox, moments card/like menu) with no API/behaviour changes.
 - Flutter's stock dialogs/sheets elsewhere gradually inherit the M3 theme, but

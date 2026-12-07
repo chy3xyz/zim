@@ -1,6 +1,6 @@
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 
 enum MultimediaType { picture, video }
@@ -70,7 +70,7 @@ class ChatHistoryMultimediaLogic extends GetxController {
   }
 
   Future<SearchResult> _search(int pageIndex) {
-    return OpenIM.iMManager.messageManager.searchLocalMessages(
+    return Zim.iMManager.messageManager.searchLocalMessages(
       conversationID: conversationInfo.conversationID,
       keywordList: [],
       messageTypeList: [isPicture ? MessageType.picture : MessageType.video],

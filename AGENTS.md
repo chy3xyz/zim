@@ -596,7 +596,7 @@ cd src && zig build run
 
 # 3. Configure Flutter SDK
 # In your Flutter app's initialization:
-#   OpenIM.iMManager.initSDK(
+#   Zim.iMManager.initSDK(
 #     apiAddr: 'http://localhost:10000',
 #     wsAddr: 'ws://localhost:10001',
 #     ...

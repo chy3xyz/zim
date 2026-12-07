@@ -1,7 +1,7 @@
 // Optional integrations must fail open: no credentials -> feature disabled,
 // no network / plugin calls, app keeps running.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -77,8 +77,7 @@ class GroupReadListLogic extends GetxController {
     // The backend caps a page at 200 rows; walk pages so large groups still
     // render the complete read list (bounded to avoid unbounded requests).
     while (page <= 10) {
-      final GroupMessageReadMembers result = await OpenIM.iMManager
-          .messageManager
+      final GroupMessageReadMembers result = await Zim.iMManager.messageManager
           .getGroupMessageReadMembers(groupID, clientMsgID,
               page: page, size: 200);
       total = result.total;
@@ -106,9 +105,9 @@ class GroupReadListLogic extends GetxController {
   }
 
   void queryUnreadMemberList() async {
-    final list = await OpenIM.iMManager.messageManager
-        .getGroupMessageReaderList(conversationID, clientMsgID,
-            filter: 1, count: count);
+    final list = await Zim.iMManager.messageManager.getGroupMessageReaderList(
+        conversationID, clientMsgID,
+        filter: 1, count: count);
 
     unreadMemberList.assignAll(list);
     if (list.length <= count) {

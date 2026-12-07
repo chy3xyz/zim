@@ -5,14 +5,14 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openim/utils/auth/services/oauth_service_factory.dart';
 import 'package:openim/utils/auth/third_party_login_widget.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 ThirdPartyLoginConfig _emptyConfig() => ThirdPartyLoginConfig.conditional(
       googleClientId: '',
       googleRedirectUri: '',
       githubClientId: '',
       githubRedirectUri: '',
-      githubCustomScheme: 'zim.github',
+      githubCustomScheme: 'io.github.login',
     );
 
 Widget _wrap(Widget child) => ScreenUtilInit(
@@ -53,7 +53,7 @@ void main() {
         googleRedirectUri: 'com.googleusercontent.apps.x:/oauth2redirect',
         githubClientId: '',
         githubRedirectUri: '',
-        githubCustomScheme: 'zim.github',
+        githubCustomScheme: 'io.github.login',
       );
       expect(config.hasProviders, isTrue);
       expect(config.googleConfig?.isValid(), isTrue);
@@ -82,7 +82,7 @@ void main() {
         googleRedirectUri: 'com.googleusercontent.apps.x:/oauth2redirect',
         githubClientId: '',
         githubRedirectUri: '',
-        githubCustomScheme: 'zim.github',
+        githubCustomScheme: 'io.github.login',
       );
       expect(
         thirdPartyLoginUnavailableReason(OAuthProvider.google, config),
@@ -134,8 +134,8 @@ void main() {
             googleClientId: '',
             googleRedirectUri: '',
             githubClientId: 'github-client',
-            githubRedirectUri: 'zim.github://oauth/callback',
-            githubCustomScheme: 'zim.github',
+            githubRedirectUri: 'io.github.login://oauth/callback',
+            githubCustomScheme: 'io.github.login',
           ),
           enabledProviders: const [
             OAuthProvider.google,

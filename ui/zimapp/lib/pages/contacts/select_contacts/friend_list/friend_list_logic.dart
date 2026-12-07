@@ -1,7 +1,7 @@
 import 'package:get/get.dart';
 import 'package:openim/pages/contacts/friend_list/friend_list_logic.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../select_contacts_logic.dart';
 

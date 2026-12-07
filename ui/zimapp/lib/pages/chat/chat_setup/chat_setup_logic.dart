@@ -4,7 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/chat/chat_setup/search_chat_history/multimedia/multimedia_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:sprintf/sprintf.dart';
 
 import '../../../core/controller/app_controller.dart';
@@ -78,7 +78,7 @@ class ChatSetupLogic extends GetxController {
         conversationInfo.value.conversationType == ConversationType.single
             ? conversationInfo.value.userID
             : conversationInfo.value.groupID;
-    OpenIM.iMManager.conversationManager
+    Zim.iMManager.conversationManager
         .getOneConversation(
             sourceID: sourceID!,
             sessionType: conversationInfo.value.conversationType!)
@@ -117,7 +117,7 @@ class ChatSetupLogic extends GetxController {
 
   void toggleTopContacts() async {
     await LoadingView.singleton.wrap(
-      asyncFunction: () => OpenIM.iMManager.conversationManager.pinConversation(
+      asyncFunction: () => Zim.iMManager.conversationManager.pinConversation(
         conversationID: conversationID,
         isPinned: !isPinned,
       ),
@@ -128,7 +128,7 @@ class ChatSetupLogic extends GetxController {
   void toggleNotDisturb() {
     LoadingView.singleton.wrap(
         asyncFunction: () =>
-            OpenIM.iMManager.conversationManager.setConversationRecvMessageOpt(
+            Zim.iMManager.conversationManager.setConversationRecvMessageOpt(
               conversationID: conversationID,
               status: !isNotDisturb ? 2 : 0,
             ));
@@ -137,7 +137,7 @@ class ChatSetupLogic extends GetxController {
   /// 阅后即焚
   void toggleBurnAfterReading() {
     LoadingView.singleton.wrap(asyncFunction: () async {
-      await OpenIM.iMManager.conversationManager.setConversationPrivateChat(
+      await Zim.iMManager.conversationManager.setConversationPrivateChat(
         conversationID: conversationID,
         isPrivate: !isBurnAfterReading,
       );
@@ -191,7 +191,7 @@ class ChatSetupLogic extends GetxController {
     // );
     // if (result is int) {
     //   LoadingView.singleton.wrap(
-    //       asyncFunction: () => OpenIM.iMManager.conversationManager
+    //       asyncFunction: () => Zim.iMManager.conversationManager
     //           .setConversationBurnDuration(
     //               conversationID: conversationID, burnDuration: result));
     // }
@@ -199,14 +199,14 @@ class ChatSetupLogic extends GetxController {
 
   void setConversationBurnDuration(int duration) {
     LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.conversationManager
+        asyncFunction: () => Zim.iMManager.conversationManager
             .setConversationBurnDuration(
                 conversationID: conversationID, burnDuration: duration));
   }
 
   void toggleDestructMessage() {
     LoadingView.singleton.wrap(asyncFunction: () async {
-      await OpenIM.iMManager.conversationManager.setConversationIsMsgDestruct(
+      await Zim.iMManager.conversationManager.setConversationIsMsgDestruct(
         conversationID: conversationID,
         isMsgDestruct: !isMsgDestruct,
       );
@@ -246,7 +246,7 @@ class ChatSetupLogic extends GetxController {
 
   void setConversationMsgDestructTime(int duration) {
     LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.conversationManager
+        asyncFunction: () => Zim.iMManager.conversationManager
             .setConversationMsgDestructTime(
                 conversationID: conversationID, duration: duration));
   }
@@ -258,8 +258,8 @@ class ChatSetupLogic extends GetxController {
     ));
     if (confirm == true) {
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.conversationManager
-            .clearConversationAndDeleteAllMsg(
+        asyncFunction: () =>
+            Zim.iMManager.conversationManager.clearConversationAndDeleteAllMsg(
           conversationID: conversationID,
         ),
       );
@@ -274,7 +274,7 @@ class ChatSetupLogic extends GetxController {
           faceURL: conversationInfo.value.faceURL,
           nickname: conversationInfo.value.showName,
         ),
-        OpenIM.iMManager.userInfo,
+        Zim.iMManager.userInfo,
       ]);
 
   void setFontSize() => AppNavigator.startSetFontSize();

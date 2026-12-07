@@ -1,6 +1,6 @@
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../../routes/app_navigator.dart';
 import '../../../chat/chat_logic.dart';
@@ -34,7 +34,7 @@ class FriendSetupLogic extends GetxController {
         await Get.dialog(CustomDialog(title: StrRes.areYouSureAddBlacklist));
     if (confirm == true) {
       try {
-        await OpenIM.iMManager.friendshipManager.addBlacklist(
+        await Zim.iMManager.friendshipManager.addBlacklist(
           userID: userProfilesLogic.userInfo.value.userID!,
         );
         userProfilesLogic.userInfo.update((val) {
@@ -49,7 +49,7 @@ class FriendSetupLogic extends GetxController {
   /// 从黑名单移除
   void removeBlacklist() async {
     try {
-      await OpenIM.iMManager.friendshipManager.removeBlacklist(
+      await Zim.iMManager.friendshipManager.removeBlacklist(
         userID: userProfilesLogic.userInfo.value.userID!,
       );
       userProfilesLogic.userInfo.update((val) {
@@ -66,25 +66,25 @@ class FriendSetupLogic extends GetxController {
     ));
     if (confirm) {
       await LoadingView.singleton.wrap(asyncFunction: () async {
-        await OpenIM.iMManager.friendshipManager.deleteFriend(
+        await Zim.iMManager.friendshipManager.deleteFriend(
           userID: userProfilesLogic.userInfo.value.userID!,
         );
         userProfilesLogic.userInfo.update((val) {
           val?.isFriendship = false;
         });
-        // final conversationID = await OpenIM.iMManager.conversationManager
+        // final conversationID = await Zim.iMManager.conversationManager
         //     .getConversationIDBySessionType(
         //   sourceID: userInfo.value.userID!,
         //   sessionType: ConversationType.single,
         // );
         final userIDList = [
           userProfilesLogic.userInfo.value.userID,
-          OpenIM.iMManager.userID,
+          Zim.iMManager.userID,
         ];
         userIDList.sort();
         final conversationID = 'si_${userIDList.join('_')}';
         // 删除会话
-        await OpenIM.iMManager.conversationManager
+        await Zim.iMManager.conversationManager
             .deleteConversationAndDeleteAllMsg(conversationID: conversationID);
         // 删除会话列表数据
         conversationLogic.list
@@ -119,8 +119,8 @@ class FriendSetupLogic extends GetxController {
         final groupID = IMUtils.convertCheckedToGroupID(info);
         if (customEx is String && customEx.isNotEmpty) {
           // 推荐备注消息
-          OpenIM.iMManager.messageManager.sendMessage(
-            message: await OpenIM.iMManager.messageManager.createTextMessage(
+          Zim.iMManager.messageManager.sendMessage(
+            message: await Zim.iMManager.messageManager.createTextMessage(
               text: customEx,
             ),
             userID: userID,
@@ -129,8 +129,8 @@ class FriendSetupLogic extends GetxController {
           );
         }
         // 名片消息
-        OpenIM.iMManager.messageManager.sendMessage(
-          message: await OpenIM.iMManager.messageManager.createCardMessage(
+        Zim.iMManager.messageManager.sendMessage(
+          message: await Zim.iMManager.messageManager.createCardMessage(
             userID: userProfilesLogic.userInfo.value.userID!,
             nickname: userProfilesLogic.userInfo.value.showName,
             faceURL: userProfilesLogic.userInfo.value.faceURL,

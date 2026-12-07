@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 /// A simple confirmation dialog that uses Overlay instead of Navigator
 /// This avoids all the Navigator-related issues in complex scenarios

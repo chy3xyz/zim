@@ -3,7 +3,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/chat/widget/pinned_message_widget.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 
 import '../../routes/app_navigator.dart';
@@ -98,7 +98,7 @@ class ChatPage extends StatelessWidget {
         leftNickname: logic.getNewestNickname(message),
         leftFaceUrl: logic.getNewestFaceURL(message),
         rightNickname: logic.senderName,
-        rightFaceUrl: OpenIM.iMManager.userInfo.faceURL,
+        rightFaceUrl: Zim.iMManager.userInfo.faceURL,
         showLeftNickname: !logic.isSingleChat,
         showRightNickname: !logic.isSingleChat,
         enabledCopyMenu: logic.showCopyMenu(message),
@@ -250,7 +250,7 @@ class ChatPage extends StatelessWidget {
   }
 
   Widget _buildMediaContent(Message message) {
-    final isOutgoing = message.sendID == OpenIM.iMManager.userID;
+    final isOutgoing = message.sendID == Zim.iMManager.userID;
 
     if (message.isVideoType) {
       return ChatVideoView(
@@ -322,7 +322,7 @@ class ChatPage extends StatelessWidget {
           false,
         );
       } else if (viewType == CustomMessageType.tag) {
-        final isISend = message.sendID == OpenIM.iMManager.userID;
+        final isISend = message.sendID == Zim.iMManager.userID;
         if (null != data['textElem']) {
           final textElem = TextElem.fromJson(data['textElem']);
           return CustomTypeInfo(

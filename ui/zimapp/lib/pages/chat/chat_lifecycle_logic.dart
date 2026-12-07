@@ -157,7 +157,7 @@ mixin ChatLifecycleLogic on ChatLogicBase {
     });
 
     memberDelSub = imLogic.memberDeletedSubject.listen((info) {
-      if (info.groupID == groupID && info.userID == OpenIM.iMManager.userID) {
+      if (info.groupID == groupID && info.userID == Zim.iMManager.userID) {
         isInGroup.value = false;
         inputCtrl.clear();
       }
@@ -166,7 +166,7 @@ mixin ChatLifecycleLogic on ChatLogicBase {
     // 成员信息改变
     memberInfoChangedSub = imLogic.memberInfoChangedSubject.listen((info) {
       if (info.groupID == groupID) {
-        if (info.userID == OpenIM.iMManager.userID) {
+        if (info.userID == Zim.iMManager.userID) {
           muteEndTime.value = info.muteEndTime ?? 0;
           groupMemberRoleLevel.value = info.roleLevel ?? GroupRoleLevel.member;
           groupMembersInfo = info;
@@ -327,7 +327,7 @@ mixin ChatLifecycleLogic on ChatLogicBase {
 
   void _setupTotalUnreadMsgCount() async {
     totalUnreadMsgCount.value =
-        await OpenIM.iMManager.conversationManager.getTotalUnreadMsgCount();
+        await Zim.iMManager.conversationManager.getTotalUnreadMsgCount();
 
     unreadMsgCountEventSubscription =
         imLogic.unreadMsgCountEventSubject.listen((count) {

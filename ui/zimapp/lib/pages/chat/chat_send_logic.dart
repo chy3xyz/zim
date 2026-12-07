@@ -16,7 +16,7 @@ mixin ChatSendLogic on ChatLogicBase {
           );
 
       // 发送 @ 消息
-      message = await OpenIM.iMManager.messageManager.createTextAtMessage(
+      message = await Zim.iMManager.messageManager.createTextAtMessage(
         text: content,
         atUserIDList: curMsgAtUser,
         atUserInfoList: curMsgAtUser.map(createAtInfoByID).toList(),
@@ -24,13 +24,13 @@ mixin ChatSendLogic on ChatLogicBase {
       );
     } else if (quoteMsg != null) {
       // 发送引用消息
-      message = await OpenIM.iMManager.messageManager.createQuoteMessage(
+      message = await Zim.iMManager.messageManager.createQuoteMessage(
         text: content,
         quoteMsg: quoteMsg!,
       );
     } else {
       // 发送普通消息
-      message = await OpenIM.iMManager.messageManager.createTextMessage(
+      message = await Zim.iMManager.messageManager.createTextMessage(
         text: content,
       );
     }
@@ -64,8 +64,8 @@ mixin ChatSendLogic on ChatLogicBase {
         Logger.print('Compressed file does not exist, using original file');
         // 如果压缩文件不存在，尝试使用原始文件
         if (await originalFile.exists()) {
-          final message = await OpenIM.iMManager.messageManager
-              .createImageMessageFromFullPath(
+          final message =
+              await Zim.iMManager.messageManager.createImageMessageFromFullPath(
             imagePath: originalFile.path,
           );
 
@@ -79,8 +79,8 @@ mixin ChatSendLogic on ChatLogicBase {
           return;
         }
       } else {
-        var message = await OpenIM.iMManager.messageManager
-            .createImageMessageFromFullPath(
+        var message =
+            await Zim.iMManager.messageManager.createImageMessageFromFullPath(
           imagePath: file.path,
         );
 
@@ -103,7 +103,7 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void sendVoice(int duration, String path) async {
     var message =
-        await OpenIM.iMManager.messageManager.createSoundMessageFromFullPath(
+        await Zim.iMManager.messageManager.createSoundMessageFromFullPath(
       soundPath: path,
       duration: duration,
     );
@@ -119,7 +119,7 @@ mixin ChatSendLogic on ChatLogicBase {
     // 插件有bug，有些视频长度*1000
     var d = duration > 1000.0 ? duration / 1000.0 : duration;
     var message =
-        await OpenIM.iMManager.messageManager.createVideoMessageFromFullPath(
+        await Zim.iMManager.messageManager.createVideoMessageFromFullPath(
       videoPath: videoPath,
       videoType: mimeType,
       duration: d.toInt(),
@@ -135,7 +135,7 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void sendFile({required String filePath, required String fileName}) async {
     var message =
-        await OpenIM.iMManager.messageManager.createFileMessageFromFullPath(
+        await Zim.iMManager.messageManager.createFileMessageFromFullPath(
       filePath: filePath,
       fileName: fileName,
     );
@@ -145,7 +145,7 @@ mixin ChatSendLogic on ChatLogicBase {
   void sendLocation({
     required dynamic location,
   }) async {
-    var message = await OpenIM.iMManager.messageManager.createLocationMessage(
+    var message = await Zim.iMManager.messageManager.createLocationMessage(
       latitude: location['latitude'],
       longitude: location['longitude'],
       description: location['description'],
@@ -158,7 +158,7 @@ mixin ChatSendLogic on ChatLogicBase {
     String? userId,
     String? groupId,
   }) async {
-    final message = await OpenIM.iMManager.messageManager.createTextMessage(
+    final message = await Zim.iMManager.messageManager.createTextMessage(
       text: content,
     );
     _sendMessage(message, userId: userId, groupId: groupId);
@@ -169,7 +169,7 @@ mixin ChatSendLogic on ChatLogicBase {
     String? userId,
     String? groupId,
   }) async {
-    var message = await OpenIM.iMManager.messageManager.createForwardMessage(
+    var message = await Zim.iMManager.messageManager.createForwardMessage(
       message: originalMessage,
     );
     _sendMessage(message, userId: userId, groupId: groupId);
@@ -184,13 +184,13 @@ mixin ChatSendLogic on ChatLogicBase {
     if (isGroupChat) {
       title = sprintf(StrRes.xChatRecord, [StrRes.groupChat]);
     } else {
-      var partner1 = OpenIM.iMManager.userInfo.getShowName();
+      var partner1 = Zim.iMManager.userInfo.getShowName();
       var partner2 = await _querySenderNickname();
       title = sprintf(StrRes.xChatRecord, [
         sprintf(StrRes.aAndB, [partner1, partner2])
       ]);
     }
-    var message = await OpenIM.iMManager.messageManager.createMergerMessage(
+    var message = await Zim.iMManager.messageManager.createMergerMessage(
       messageList: result.messages,
       title: title,
       summaryList: result.summarys,
@@ -204,7 +204,7 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void sendTypingMsg({bool focus = false}) async {
     if (isSingleChat) {
-      OpenIM.iMManager.conversationManager.changeInputStates(
+      Zim.iMManager.conversationManager.changeInputStates(
           conversationID: conversationInfo.conversationID, focus: focus);
     }
   }
@@ -214,7 +214,7 @@ mixin ChatSendLogic on ChatLogicBase {
     String? nickname,
     String? faceURL,
   }) async {
-    var message = await OpenIM.iMManager.messageManager.createCardMessage(
+    var message = await Zim.iMManager.messageManager.createCardMessage(
       userID: userID,
       nickname: nickname ?? '',
       faceURL: faceURL,
@@ -227,7 +227,7 @@ mixin ChatSendLogic on ChatLogicBase {
     required String extension,
     required String description,
   }) async {
-    var message = await OpenIM.iMManager.messageManager.createCustomMessage(
+    var message = await Zim.iMManager.messageManager.createCustomMessage(
       data: data,
       extension: extension,
       description: description,
@@ -272,7 +272,7 @@ mixin ChatSendLogic on ChatLogicBase {
     message.groupID = recvGroupID;
 
     if (notOSS) {
-      return OpenIM.iMManager.messageManager
+      return Zim.iMManager.messageManager
           .sendMessageNotOss(
             message: message,
             userID: recvUserID,
@@ -284,7 +284,7 @@ mixin ChatSendLogic on ChatLogicBase {
               (error, _) => _senFailed(message, groupId, userId, error, _))
           .whenComplete(() => _completed());
     } else {
-      return OpenIM.iMManager.messageManager
+      return Zim.iMManager.messageManager
           .sendMessage(
             message: message,
             userID: recvUserID,
@@ -327,7 +327,7 @@ mixin ChatSendLogic on ChatLogicBase {
           customType = CustomMessageType.deletedByFriend;
         }
         if (null != customType) {
-          final hintMessage = (await OpenIM.iMManager.messageManager
+          final hintMessage = (await Zim.iMManager.messageManager
               .createFailedHintMessage(type: customType))
             ..status = 2
             ..isRead = true;
@@ -338,10 +338,10 @@ mixin ChatSendLogic on ChatLogicBase {
           } else {
             _addMessage(hintMessage);
           }
-          OpenIM.iMManager.messageManager.insertSingleMessageToLocalStorage(
+          Zim.iMManager.messageManager.insertSingleMessageToLocalStorage(
             message: hintMessage,
             receiverID: userId ?? userID,
-            senderID: OpenIM.iMManager.userID,
+            senderID: Zim.iMManager.userID,
           );
         }
       } else {
@@ -349,7 +349,7 @@ mixin ChatSendLogic on ChatLogicBase {
                 code == SDKErrorCode.groupDisbanded) &&
             null == groupId) {
           final status = groupInfo?.status;
-          final hintMessage = (await OpenIM.iMManager.messageManager
+          final hintMessage = (await Zim.iMManager.messageManager
               .createFailedHintMessage(
                   type: status == 2
                       ? CustomMessageType.groupDisbanded
@@ -357,10 +357,10 @@ mixin ChatSendLogic on ChatLogicBase {
             ..status = 2
             ..isRead = true;
           _addMessage(hintMessage);
-          OpenIM.iMManager.messageManager.insertGroupMessageToLocalStorage(
+          Zim.iMManager.messageManager.insertGroupMessageToLocalStorage(
             message: hintMessage,
             groupID: groupID,
-            senderID: OpenIM.iMManager.userID,
+            senderID: Zim.iMManager.userID,
           );
         }
       }
@@ -428,7 +428,7 @@ mixin ChatSendLogic on ChatLogicBase {
     for (final clientMsgID in clientMsgIDs) {
       Logger.print('Deleting message with clientMsgID: $clientMsgID');
 
-      await OpenIM.iMManager.messageManager
+      await Zim.iMManager.messageManager
           .deleteMessageFromLocalAndSvr(
             conversationID: conversationInfo.conversationID,
             clientMsgID: clientMsgID,
@@ -479,7 +479,7 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void _getInputState() async {
     if (conversationInfo.isSingleChat) {
-      final result = await OpenIM.iMManager.conversationManager
+      final result = await Zim.iMManager.conversationManager
           .getInputStates(conversationInfo.conversationID, userID!);
       typing.value = result?.isNotEmpty == true;
     }
@@ -487,7 +487,7 @@ mixin ChatSendLogic on ChatLogicBase {
 
   void _changeInputStatus(bool focus) async {
     if (conversationInfo.isSingleChat) {
-      await OpenIM.iMManager.conversationManager.changeInputStates(
+      await Zim.iMManager.conversationManager.changeInputStates(
           conversationID: conversationInfo.conversationID, focus: focus);
     }
   }

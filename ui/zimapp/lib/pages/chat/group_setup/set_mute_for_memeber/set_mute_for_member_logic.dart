@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 class SetMuteForGroupMemberLogic extends GetxController {
   final controller = TextEditingController(text: '0');
@@ -63,7 +63,7 @@ class SetMuteForGroupMemberLogic extends GetxController {
       seconds = (day * 24 * 60 * 60).toInt();
     }
     await LoadingView.singleton.wrap(asyncFunction: () async {
-      await OpenIM.iMManager.groupManager.changeGroupMemberMute(
+      await Zim.iMManager.groupManager.changeGroupMemberMute(
         groupID: groupID,
         userID: userID,
         seconds: seconds,

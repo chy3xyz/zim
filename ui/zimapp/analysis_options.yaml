@@ -9,13 +9,10 @@
 # packages, and plugins designed to encourage good coding practices.
 include: package:flutter_lints/flutter.yaml
 
-# flutter_openim_sdk is a legacy native-SDK shell (replaced by zim_sdk, which
-# the app actually depends on). Exclude it (and its example) from analysis so
-# its 700+ stale errors do not drown real issues. Same for the legacy
-# local_plugin scaffold.
+# local_plugin/flutter_download_manager is vendored plugin scaffolding whose
+# generated Android/iOS shells are not part of the Dart analysis surface.
 analyzer:
   exclude:
-    - flutter_openim_sdk/**
     - local_plugin/**
   errors:
     # get 4.7.3 marks Rx.value as @protected; the whole codebase accesses it

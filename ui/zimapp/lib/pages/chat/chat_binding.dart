@@ -1,5 +1,5 @@
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import 'chat_logic.dart';
 import 'preview_chat_logic.dart';

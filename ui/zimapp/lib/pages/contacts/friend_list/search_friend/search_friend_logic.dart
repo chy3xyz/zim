@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../../routes/app_navigator.dart';
 import '../friend_list_logic.dart';
@@ -40,7 +40,7 @@ class SearchFriendLogic extends GetxController {
     var key = searchCtrl.text.trim();
     resultList.clear();
     if (key.isNotEmpty) {
-      final result = await OpenIM.iMManager.friendshipManager.searchFriends(
+      final result = await Zim.iMManager.friendshipManager.searchFriends(
           keywordList: [key],
           isSearchNickname: true,
           isSearchRemark: true,

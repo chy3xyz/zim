@@ -4,8 +4,8 @@ import 'package:get/get.dart';
 import 'package:openim/core/cache/friend_applications_cache.dart';
 import 'package:openim/pages/conversation/conversation_logic.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
-import 'package:openim_organization/openim_organization.dart';
+import 'package:zim_common/zim_common.dart';
+import 'package:zim_organization/zim_organization.dart';
 
 import 'select_contacts_view.dart';
 
@@ -132,7 +132,7 @@ class SelectContactsLogic extends GetxController
 
       final futures = cons.map((con) async {
         if (con.isGroupChat) {
-          final result = await OpenIM.iMManager.groupManager
+          final result = await Zim.iMManager.groupManager
               .isJoinedGroup(groupID: con.groupID!);
           return result ? con : null;
         }
@@ -244,7 +244,7 @@ class SelectContactsLogic extends GetxController
   @override
   updateDefaultCheckedList(List<String> userIDList) async {
     if (groupID != null) {
-      var list = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+      var list = await Zim.iMManager.groupManager.getGroupMembersInfo(
         groupID: groupID!,
         userIDList: userIDList,
       );

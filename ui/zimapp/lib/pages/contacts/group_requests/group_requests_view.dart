@@ -3,7 +3,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:sprintf/sprintf.dart';
 
@@ -49,7 +49,7 @@ class GroupRequestsPage extends StatelessWidget {
   }
 
   Widget _buildItemView(GroupApplicationInfo info) {
-    final isISendRequest = info.userID == OpenIM.iMManager.userID;
+    final isISendRequest = info.userID == Zim.iMManager.userID;
     return Container(
       // height: 68.h,
       padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),

@@ -4,7 +4,7 @@ import 'package:get/get.dart';
 import 'package:openim/pages/login/login_logic.dart';
 import 'package:openim/pages/mine/edit_my_info/edit_my_info_logic.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';
 
@@ -35,7 +35,7 @@ class MyInfoLogic extends GetxController {
           if (url != null) {
             LoadingView.singleton.wrap(
               asyncFunction: () => Apis.updateUserInfo(
-                      userID: OpenIM.iMManager.userID, faceURL: url)
+                      userID: Zim.iMManager.userID, faceURL: url)
                   .then((value) => imLogic.userInfo.update((val) {
                         val?.faceURL = url;
                       })),
@@ -85,7 +85,7 @@ class MyInfoLogic extends GetxController {
   void _updateGender(int gender) {
     LoadingView.singleton.wrap(
       asyncFunction: () =>
-          Apis.updateUserInfo(userID: OpenIM.iMManager.userID, gender: gender)
+          Apis.updateUserInfo(userID: Zim.iMManager.userID, gender: gender)
               .then((value) => imLogic.userInfo.update((val) {
                     val?.gender = gender;
                   })),
@@ -95,7 +95,7 @@ class MyInfoLogic extends GetxController {
   void _updateBirthday(int birthday) {
     LoadingView.singleton.wrap(
       asyncFunction: () => Apis.updateUserInfo(
-        userID: OpenIM.iMManager.userID,
+        userID: Zim.iMManager.userID,
         birth: birthday * 1000,
       ).then((value) => imLogic.userInfo.update((val) {
             val?.birth = birthday * 1000;

@@ -5,7 +5,7 @@ import 'package:openim/pages/rtc/rtc_api.dart';
 import 'package:openim/pages/rtc/rtc_call_args.dart';
 import 'package:openim/pages/rtc/rtc_call_logic.dart';
 import 'package:openim/pages/rtc/rtc_media_service.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:zim_sdk/zim_sdk.dart' show RtcSignal, RtcSignalType;
 
 import 'fake_rtc_services.dart';

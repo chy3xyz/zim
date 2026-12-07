@@ -1,6 +1,6 @@
 import 'package:get/get.dart';
-import 'package:openim_organization/openim_organization.dart';
-import 'package:openim_working_circle/openim_working_circle.dart';
+import 'package:zim_organization/zim_organization.dart';
+import 'package:zim_working_circle/zim_working_circle.dart';
 
 import '../pages/chat/chat_binding.dart';
 import '../pages/chat/chat_setup/chat_setup_binding.dart';

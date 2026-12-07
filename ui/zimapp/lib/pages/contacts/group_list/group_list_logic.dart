@@ -97,20 +97,18 @@ class GroupListLogic extends GetxController
   }
 
   Future<int> initial({bool iCreate = true, int offset = 0}) async {
-    final list = await OpenIM.iMManager.groupManager
+    final list = await Zim.iMManager.groupManager
         .getJoinedGroupListPage(offset: offset, count: count);
 
     int iCreatedCount = 0;
     int iJoinedCount = 0;
 
     if (iCreate) {
-      final result =
-          list.where((e) => e.ownerUserID == OpenIM.iMManager.userID);
+      final result = list.where((e) => e.ownerUserID == Zim.iMManager.userID);
       iCreatedList.addAll(result);
       iCreatedCount = result.length;
     } else {
-      final result =
-          list.where((e) => e.ownerUserID != OpenIM.iMManager.userID);
+      final result = list.where((e) => e.ownerUserID != Zim.iMManager.userID);
       iJoinedList.addAll(result);
       iJoinedCount = result.length;
     }
@@ -119,20 +117,18 @@ class GroupListLogic extends GetxController
   }
 
   Future<int> loadMore({bool iCreate = true, int offset = 0}) async {
-    final list = await OpenIM.iMManager.groupManager
+    final list = await Zim.iMManager.groupManager
         .getJoinedGroupListPage(offset: offset, count: count);
 
     int iCreatedCount = 0;
     int iJoinedCount = 0;
 
     if (iCreate) {
-      final result =
-          list.where((e) => e.ownerUserID == OpenIM.iMManager.userID);
+      final result = list.where((e) => e.ownerUserID == Zim.iMManager.userID);
       iCreatedList.addAll(result);
       iCreatedCount = result.length;
     } else {
-      final result =
-          list.where((e) => e.ownerUserID != OpenIM.iMManager.userID);
+      final result = list.where((e) => e.ownerUserID != Zim.iMManager.userID);
       iJoinedList.addAll(result);
       iJoinedCount = result.length;
     }

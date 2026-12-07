@@ -120,11 +120,16 @@ class GroupInfo {
   }
 
   /// Corresponding Conversation Type for Group Type
-  int get sessionType => groupType == GroupType.general ? ConversationType.group : ConversationType.superGroup;
+  int get sessionType => groupType == GroupType.general
+      ? ConversationType.group
+      : ConversationType.superGroup;
 
   @override
   bool operator ==(Object other) =>
-      identical(this, other) || other is GroupInfo && runtimeType == other.runtimeType && groupID == other.groupID;
+      identical(this, other) ||
+      other is GroupInfo &&
+          runtimeType == other.runtimeType &&
+          groupID == other.groupID;
 
   @override
   int get hashCode => groupID.hashCode;
@@ -458,7 +463,7 @@ class GetGroupApplicationListAsRecipientReq {
   final int offset;
   final int count;
 
-  GetGroupApplicationListAsRecipientReq({ 
+  GetGroupApplicationListAsRecipientReq({
     this.groupIDs = const [],
     this.handleResults = const [],
     required this.offset,
@@ -466,8 +471,12 @@ class GetGroupApplicationListAsRecipientReq {
   });
 
   GetGroupApplicationListAsRecipientReq.fromJson(Map<String, dynamic> json)
-      : groupIDs = json['groupIDs'] == null ? [] : List<String>.from(json['groupIDs'].map((x) => x)),
-        handleResults = json['handleResults'] == null ? [] : List<int>.from(json['handleResults'].map((x) => x)),
+      : groupIDs = json['groupIDs'] == null
+            ? []
+            : List<String>.from(json['groupIDs'].map((x) => x)),
+        handleResults = json['handleResults'] == null
+            ? []
+            : List<int>.from(json['handleResults'].map((x) => x)),
         offset = json['offset'],
         count = json['count'];
 
@@ -500,8 +509,12 @@ class GetGroupApplicationListAsApplicantReq {
   });
 
   GetGroupApplicationListAsApplicantReq.fromJson(Map<String, dynamic> json)
-      : groupIDs = json['groupIDs'] == null ? [] : List<String>.from(json['groupIDs'].map((x) => x)),
-        handleResults = json['handleResults'] == null ? [] : List<int>.from(json['handleResults'].map((x) => x)),
+      : groupIDs = json['groupIDs'] == null
+            ? []
+            : List<String>.from(json['groupIDs'].map((x) => x)),
+        handleResults = json['handleResults'] == null
+            ? []
+            : List<int>.from(json['handleResults'].map((x) => x)),
         offset = json['offset'],
         count = json['count'];
 
@@ -525,7 +538,8 @@ class GetGroupApplicationUnhandledCountReq {
 
   GetGroupApplicationUnhandledCountReq({this.time = 0});
 
-  GetGroupApplicationUnhandledCountReq.fromJson(Map<String, dynamic> json) : time = json['time'];
+  GetGroupApplicationUnhandledCountReq.fromJson(Map<String, dynamic> json)
+      : time = json['time'];
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};

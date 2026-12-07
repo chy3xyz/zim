@@ -1,6 +1,6 @@
 # ZIM Flutter 优化方案（2026-12）
 
-> 范围：`ui/zimapp` 主应用、`openim_common`、`zim_sdk`、`openim_organization`、`openim_working_circle`。
+> 范围：`ui/zimapp` 主应用、`zim_common`、`zim_sdk`、`zim_organization`、`zim_working_circle`。
 > 原则：先建立可度量基线，再做 **小步、可回滚、契约不变** 的重构；不进行 GetX/包的“大爆炸”重写，不改 OpenIM 线协议。
 
 ## 1. 当前基线
@@ -9,7 +9,7 @@
 |---|---|
 | Flutter / Dart | 3.35.7 / 3.9.2 |
 | Dart 代码量 | 约 **78,379 行**（lib + 本地包） |
-| 测试 | 仅 **5 个 test 声明**，集中在 `zim_sdk`；`test/widget_test.dart`、`openim_common/test` 为空 |
+| 测试 | 仅 **5 个 test 声明**，集中在 `zim_sdk`；`test/widget_test.dart`、`zim_common/test` 为空 |
 | 静态检查 | 应用代码 **0 error**、96 info；根目录 `flutter analyze` 另有 29 个“假 error”，来自 `zim_sdk/test` 子包依赖解析 |
 | Debug APK | **277 MB**（全 ABI + Debug 符号，不能代表 release，但说明原生依赖很重） |
 | 依赖 | 60+ 直接依赖，166 个可用新版本；3 套存储（SharedPreferences / Hive / sqflite）；保留未引用的 `flutter_openim_sdk` |
@@ -41,7 +41,7 @@
 
 ### 3.1 日志脱敏与错误上报
 
-- `openim_common/lib/src/utils/http_util.dart`
+- `zim_common/lib/src/utils/http_util.dart`
   - `TalkerDioLogger` 只在 `kDebugMode` 启用；
   - 对 `authorization`、`token`、`password`、`currentPassword`、`newPassword`、`verifyCode`、`content` 做 `<redacted>`；
   - release 关闭 request/response body，仅保留 method/path/status/duration；
@@ -76,7 +76,7 @@
 - 修复 `zim_sdk` 子包依赖：在 `zim_sdk` 目录执行 `flutter pub get`，CI 按包分别 `analyze`，避免根目录的 29 个假 error。
 - CI 增加：
   - `dart analyze` 每包 0 error；
-  - `flutter test` 根包 + `zim_sdk` + `openim_common`；
+  - `flutter test` 根包 + `zim_sdk` + `zim_common`；
   - `scripts/smoke` 跑登录/会话/消息；
   - `flutter build apk --release --split-per-abi` 产物大小报告。
 - 引入 `dependency_validator`，先清掉未使用依赖。
@@ -104,7 +104,7 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
   - `filePicker`、`camera`、`notification`、`badge`、`audio`、`websocket`、`storage`、`deviceInfo`；
   - UI 不再出现 `Platform.isAndroid`/`kIsWeb`；
   - Web 明确返回“不支持/降级”，而不是运行时抛 `UnsupportedError`。
-- 清理 `openim_common`/`lib` 中的 `dart:io` 直接 import；文件/路径/网络分别封装。
+- 清理 `zim_common`/`lib` 中的 `dart:io` 直接 import；文件/路径/网络分别封装。
 - 本地开发地址统一为可配置 `AppEnvironment`，不要在 `Config` 内散落 `localhost`/`127.0.0.1`。
 
 ### 4.3 存储治理
@@ -124,11 +124,11 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
 
 按优先级拆：
 
-1. `openim_common/lib/src/utils/utils.dart`（2166）→ `time_utils` / `file_utils` / `image_utils` / `string_utils` / `platform_utils`。
+1. `zim_common/lib/src/utils/utils.dart`（2166）→ `time_utils` / `file_utils` / `image_utils` / `string_utils` / `platform_utils`。
 2. `lib/pages/chat/chat_logic.dart`（1946）→ 继续拆 `ChatReceiptLogic`、`ChatLocalActionLogic`，保留 `ChatLogicBase` 组合。
 3. `zim_sdk/lib/src/client/method_channel.dart`（1248）→ 改名 `zim_client.dart` + 按 manager 拆 handler。
 4. `zim_sdk/lib/src/models/message.dart`（1605）→ 按消息类型拆 model，再用 `json_serializable`/`freezed` 生成。
-5. `openim_common/lib/src/res/strings.dart`（1234）+ 两个 lang map → ARB 标准 l10n。
+5. `zim_common/lib/src/res/strings.dart`（1234）+ 两个 lang map → ARB 标准 l10n。
 
 **拆分规则**：只搬移、不改行为；每步 `analyze` + 对应测试；禁止顺手重命名公共 API。
 
@@ -169,7 +169,7 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
 - SDK 契约测试：Message、Conversation、Friend、Group、登录响应、错误码。
 - Widget/golden：登录、会话列表、聊天气泡、消息状态、空态。
 - 集成：登录→好友→单聊→群聊→拉取→已读→撤回（已有 `backend_integration_test.dart`，补失败/离线分支）。
-- 覆盖率门禁：`zim_sdk` ≥ 50%，`openim_common` 纯函数 ≥ 60%，主应用核心 controller ≥ 40%。
+- 覆盖率门禁：`zim_sdk` ≥ 50%，`zim_common` 纯函数 ≥ 60%，主应用核心 controller ≥ 40%。
 
 ### 6.2 国际化与可访问性
 
@@ -205,7 +205,7 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
 ## 8. 验收清单
 
 - [ ] `flutter analyze` 应用/核心包 0 error，info ≤ 30
-- [ ] `flutter test` 根包 + `zim_sdk` + `openim_common` 全绿，测试 ≥ 40
+- [ ] `flutter test` 根包 + `zim_sdk` + `zim_common` 全绿，测试 ≥ 40
 - [ ] 日志/SharedPreferences 中无明文 token/密码
 - [ ] UI 层不再直接调用 `Apis`；`OpenIM.iMManager` 调用集中到 SDK 门面
 - [ ] Web/iOS/Android/macOS 平台能力均有明确实现或降级
@@ -217,8 +217,8 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
 ## 9. 已落地（简易版 P0）
 
 - 请求日志关闭 body/header 输出，删除登录/FCM token 日志；`LoginCertificate.toString` 不再输出 token。
-- 新增 `openim_common/lib/src/utils/token_store.dart`：native 使用 Keychain/Keystore，旧 SharedPreferences 凭证一次性迁移；Web 保持原存储兼容。
-- 新增 `openim_common/test/openim_common_test.dart`，CI 增加 openim_common 安全测试。
+- 新增 `zim_common/lib/src/utils/token_store.dart`：native 使用 Keychain/Keystore，旧 SharedPreferences 凭证一次性迁移；Web 保持原存储兼容。
+- 新增 `zim_common/test/zim_common_test.dart`，CI 增加 zim_common 安全测试。
 - 修复 `zim_sdk` Web SQLite 依赖声明，保证子包测试/构建可解析。
 - 当前应用代码静态检查：0 error、53 条 warning/info（均为存量问题，无新增 error）。
 
@@ -233,15 +233,15 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
 
 ### 10.2 平台能力收口
 
-- 新增 `openim_common/lib/src/utils/platform_caps.dart`：`PlatformCaps` 统一提供 `isWeb/isAndroid/isIOS/isMacOS/isLinux/isWindows/isMobile/isDesktop`。
-- 应用与 `openim_common` 中 41 处 `Platform.isX` 全部改为 `PlatformCaps.isX`；`dart:io` 仅保留在真正操作文件/路径的模块。
+- 新增 `zim_common/lib/src/utils/platform_caps.dart`：`PlatformCaps` 统一提供 `isWeb/isAndroid/isIOS/isMacOS/isLinux/isWindows/isMobile/isDesktop`。
+- 应用与 `zim_common` 中 41 处 `Platform.isX` 全部改为 `PlatformCaps.isX`；`dart:io` 仅保留在真正操作文件/路径的模块。
 
 ### 10.3 大文件拆分（只搬移、不改行为）
 
 | 文件 | 拆分前 | 拆分后 |
 |---|---|---|
 | `zim_sdk/lib/src/models/message.dart` | 1605 | 393 + `message_elements.dart` 650 + `message_advanced.dart` 395 + `message_kv.dart` 298 + `message_content.dart` 186 |
-| `openim_common/lib/src/utils/utils.dart` | 2167 | 921 + `utils_media.dart` 245 + `utils_message_parse.dart` 448 + `utils_preview.dart` 720 |
+| `zim_common/lib/src/utils/utils.dart` | 2167 | 921 + `utils_media.dart` 245 + `utils_message_parse.dart` 448 + `utils_preview.dart` 720 |
 | `lib/pages/chat/chat_logic.dart` | 1946 | 1589 + `chat_lifecycle_logic.dart` 362 |
 
 - `message.dart` 与 `utils.dart` 使用 `part` 共享库作用域，`IMUtils` 公共 API 通过薄委托保持不变，外部调用点零改动。
@@ -272,8 +272,8 @@ UI / Controller  ->  zim_sdk（唯一领域入口）  ->  ZimHttpClient / WebSoc
 ### 10.6 本轮验证
 
 - 主应用 `dart analyze lib`：**0 error**，53 条存量 warning/info（16 warning + 37 info）。
-- `openim_common`：**0 error**，48 条 info；`zim_sdk`：**0 error**，32 条存量 warning/info。
-- `openim_common` 4 个测试、`zim_sdk` 11 个测试（协议契约 + content 编解码 + push codec + 共享 HTTP client）全部通过。
+- `zim_common`：**0 error**，48 条 info；`zim_sdk`：**0 error**，32 条存量 warning/info。
+- `zim_common` 4 个测试、`zim_sdk` 11 个测试（协议契约 + content 编解码 + push codec + 共享 HTTP client）全部通过。
 - 真实后端 E2E（注册/登录/好友/发消息/编辑消息/会话）通过，并断言服务端 `content` 与 `is_edit`。
 - arm64/v7a/x86_64 release 拆分包构建成功；x86_64 包在模拟器冷启动、自动登录、会话列表验证通过。
 - CI `frontend` job 增加 `http_client_test.dart`。

@@ -4,7 +4,7 @@ import 'package:azlistview/azlistview.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';
 
@@ -45,7 +45,7 @@ class FriendListLogic extends GetxController {
   Future<void> _getFriendList() async {
     List<FriendInfo> list = [];
     for (int i = 0;; i++) {
-      final temp = await OpenIM.iMManager.friendshipManager.getFriendListPage(
+      final temp = await Zim.iMManager.friendshipManager.getFriendListPage(
         offset: list.length,
         count: _count,
         filterBlack: true,

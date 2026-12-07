@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 
 class PreviewChatHistoryLogic extends GetxController {
@@ -22,7 +22,7 @@ class PreviewChatHistoryLogic extends GetxController {
   void onReady() {
     const pageSize = 30;
 
-    OpenIM.iMManager.messageManager
+    Zim.iMManager.messageManager
         .fetchSurroundingMessages(FetchSurroundingMessagesReq(
       startMessage: searchMessage,
       before: pageSize,
@@ -65,7 +65,7 @@ class PreviewChatHistoryLogic extends GetxController {
 
   Future<bool> scrollToTopLoad() async {
     var result =
-        await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageList(
+        await Zim.iMManager.messageManager.getAdvancedHistoryMessageList(
       startMsg: messageList.first,
       conversationID: conversationInfo.conversationID,
       count: 20,
@@ -82,8 +82,8 @@ class PreviewChatHistoryLogic extends GetxController {
   }
 
   Future<bool> scrollToBottomLoad() async {
-    var result = await OpenIM.iMManager.messageManager
-        .getAdvancedHistoryMessageListReverse(
+    var result =
+        await Zim.iMManager.messageManager.getAdvancedHistoryMessageListReverse(
       startMsg: messageList.last,
       conversationID: conversationInfo.conversationID,
       count: 20,
@@ -176,7 +176,7 @@ class PreviewChatHistoryLogic extends GetxController {
   }
 
   void onTapRightAvatar() {
-    viewUserInfo(OpenIM.iMManager.userInfo);
+    viewUserInfo(Zim.iMManager.userInfo);
   }
 
   void viewUserInfo(UserInfo userInfo, {bool isCard = false}) {

@@ -3,7 +3,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/contacts/group_profile_panel/group_profile_panel_logic.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:sprintf/sprintf.dart';
 
@@ -93,7 +93,7 @@ class AddContactsBySearchLogic extends GetxController {
   }
 
   void searchGroup() async {
-    var list = await OpenIM.iMManager.groupManager.getGroupsInfo(
+    var list = await Zim.iMManager.groupManager.getGroupsInfo(
       groupIDList: [searchKey],
     );
     groupInfoList.assignAll(list);

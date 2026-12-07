@@ -151,15 +151,15 @@ plus a tracked Android demo keystore that was not reported because it is binary:
 
 | File | Finding | Status |
 |------|---------|--------|
-| `ui/zimapp/openim_common/lib/src/config.dart` | `defaultWebKey`, `defaultWebServerKey` | fixed: `String.fromEnvironment('AMAP_WEB_KEY'/'AMAP_WEB_SERVER_KEY')`, empty defaults; runtime `DataSp` override retained |
-| `ui/zimapp/openim_common/lib/src/config_volo.dart` | stale Volo variant with the same keys | deleted (obsolete port-10002 setup) |
-| `ui/zimapp/openim_common/lib/src/config.dart.backup` | stale copy with the keys | deleted |
-| `ui/zimapp/openim_common/lib/src/config.dart` | Google/GitHub demo OAuth client IDs | fixed: `String.fromEnvironment('GOOGLE_ANDROID_CLIENT_ID'/'GOOGLE_IOS_CLIENT_ID'/'GITHUB_CLIENT_ID')`, empty defaults |
+| `ui/zimapp/zim_common/lib/src/config.dart` | `defaultWebKey`, `defaultWebServerKey` | fixed: `String.fromEnvironment('AMAP_WEB_KEY'/'AMAP_WEB_SERVER_KEY')`, empty defaults; runtime `DataSp` override retained |
+| `ui/zimapp/zim_common/lib/src/config_volo.dart` | stale Volo variant with the same keys | deleted (obsolete port-10002 setup) |
+| `ui/zimapp/zim_common/lib/src/config.dart.backup` | stale copy with the keys | deleted |
+| `ui/zimapp/zim_common/lib/src/config.dart` | Google/GitHub demo OAuth client IDs | fixed: `String.fromEnvironment('GOOGLE_ANDROID_CLIENT_ID'/'GOOGLE_IOS_CLIENT_ID'/'GITHUB_CLIENT_ID')`, empty defaults |
 | `ui/zimapp/android/app/build.gradle` | demo Google `appAuthRedirectScheme` + tracked demo release keystore/passwords | fixed: scheme comes from `GOOGLE_ANDROID_CLIENT_ID`/`local.properties` (placeholder `zim.oauth`); signing reads `android/key.properties` (ignored), demo keystore removed |
 | `ui/zimapp/ios/Runner/Info.plist` | demo Google reverse-client URL scheme | fixed: non-functional placeholder `zim.oauth`, documented replacement |
 | `ui/zimapp/shell/gen_release.sh` | `PGYER_API_KEY` / `PGYER_APP_KEY` | fixed: env vars, no defaults |
-| `ui/zimapp/openim_common/lib/src/apis.dart` | Pgyer `_api_key` | fixed: `--dart-define` |
-| `ui/zimapp/openim_common/lib/src/controller/firebase_options.dart` | Firebase API key | fixed: credential-free stub |
+| `ui/zimapp/zim_common/lib/src/apis.dart` | Pgyer `_api_key` | fixed: `--dart-define` |
+| `ui/zimapp/zim_common/lib/src/controller/firebase_options.dart` | Firebase API key | fixed: credential-free stub |
 | `ui/zimapp/android/app/google-services.json` | Firebase API key | fixed: untracked + gitignored; demo copy removed |
 | `ui/zimapp/ios/Runner/GoogleService-Info.plist` | Firebase API key | fixed: untracked + gitignored; demo copy removed |
 | `ui/zimapp/firebase.json` | Firebase project ids | fixed: untracked + gitignored; demo copy removed |

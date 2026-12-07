@@ -1749,27 +1749,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "5.0.0"
-  openim_common:
-    dependency: "direct main"
-    description:
-      path: openim_common
-      relative: true
-    source: path
-    version: "0.0.1"
-  openim_organization:
-    dependency: "direct main"
-    description:
-      path: openim_organization
-      relative: true
-    source: path
-    version: "0.0.1"
-  openim_working_circle:
-    dependency: "direct main"
-    description:
-      path: openim_working_circle
-      relative: true
-    source: path
-    version: "0.0.1"
   package_config:
     dependency: transitive
     description:
@@ -3024,6 +3003,20 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.4"
+  zim_common:
+    dependency: "direct main"
+    description:
+      path: zim_common
+      relative: true
+    source: path
+    version: "0.0.1"
+  zim_organization:
+    dependency: "direct main"
+    description:
+      path: zim_organization
+      relative: true
+    source: path
+    version: "0.0.1"
   zim_sdk:
     dependency: "direct main"
     description:
@@ -3031,6 +3024,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  zim_working_circle:
+    dependency: "direct main"
+    description:
+      path: zim_working_circle
+      relative: true
+    source: path
+    version: "0.0.1"
 sdks:
   dart: ">=3.9.2 <4.0.0"
   flutter: ">=3.35.6"

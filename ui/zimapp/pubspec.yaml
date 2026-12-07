@@ -108,12 +108,12 @@ dependencies:
   scrollview_observer: ^1.26.1
   flutter_bugly: ^1.1.0
 
-  openim_common:
-    path: openim_common
-  openim_working_circle:
-    path: openim_working_circle
-  openim_organization:
-    path: openim_organization
+  zim_common:
+    path: zim_common
+  zim_working_circle:
+    path: zim_working_circle
+  zim_organization:
+    path: zim_organization
   zim_sdk:
     path: zim_sdk
   sqflite_common_ffi_web: ^1.0.2

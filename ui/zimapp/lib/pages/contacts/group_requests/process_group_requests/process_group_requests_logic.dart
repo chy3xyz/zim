@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../../core/cache/group_applications_cache.dart';
 import '../group_requests_logic.dart';
@@ -46,7 +46,7 @@ class ProcessGroupRequestsLogic extends GetxController {
     LoadingView.singleton
         .wrap(
             asyncFunction: () =>
-                OpenIM.iMManager.groupManager.acceptGroupApplication(
+                Zim.iMManager.groupManager.acceptGroupApplication(
                   groupID: applicationInfo.groupID!,
                   userID: applicationInfo.userID!,
                   handleMsg: "reason",
@@ -67,7 +67,7 @@ class ProcessGroupRequestsLogic extends GetxController {
     LoadingView.singleton
         .wrap(
             asyncFunction: () =>
-                OpenIM.iMManager.groupManager.refuseGroupApplication(
+                Zim.iMManager.groupManager.refuseGroupApplication(
                   groupID: applicationInfo.groupID!,
                   userID: applicationInfo.userID!,
                   handleMsg: "reason",

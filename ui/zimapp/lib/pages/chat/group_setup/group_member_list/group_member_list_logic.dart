@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:sprintf/sprintf.dart';
 
@@ -151,7 +151,7 @@ class GroupMemberListLogic extends GetxController {
     }
 
     // Update my permission level if it's my info
-    if (updatedMember.userID == OpenIM.iMManager.userID) {
+    if (updatedMember.userID == Zim.iMManager.userID) {
       myGroupMemberLevel.value =
           updatedMember.roleLevel ?? _GroupMemberConstants.defaultMemberLevel;
     }
@@ -182,9 +182,9 @@ class GroupMemberListLogic extends GetxController {
       try {
         // Process my member info
         final memberInfoList =
-            await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+            await Zim.iMManager.groupManager.getGroupMembersInfo(
           groupID: groupInfo.groupID,
-          userIDList: [OpenIM.iMManager.userID],
+          userIDList: [Zim.iMManager.userID],
         );
         final myInfo = memberInfoList.firstOrNull;
         if (myInfo != null) {
@@ -224,7 +224,7 @@ class GroupMemberListLogic extends GetxController {
 
   /// Fetch group members with pagination
   Future<List<GroupMembersInfo>> _fetchGroupMembers() async {
-    final members = await OpenIM.iMManager.groupManager.getGroupMemberList(
+    final members = await Zim.iMManager.groupManager.getGroupMemberList(
       groupID: groupInfo.groupID,
       count: _pageSize,
       offset: memberList.length,
@@ -390,7 +390,7 @@ class GroupMemberListLogic extends GetxController {
 
   /// Create special member info for @everyone
   static GroupMembersInfo _createEveryoneMemberInfo() => GroupMembersInfo(
-        userID: OpenIM.iMManager.conversationManager.atAllTag,
+        userID: Zim.iMManager.conversationManager.atAllTag,
         nickname: StrRes.everyone,
       );
 
@@ -406,5 +406,5 @@ class GroupMemberListLogic extends GetxController {
 
   /// Check if member should be hidden from list
   bool shouldHideMember(GroupMembersInfo member) =>
-      shouldExcludeSelf && member.userID == OpenIM.iMManager.userID;
+      shouldExcludeSelf && member.userID == Zim.iMManager.userID;
 }

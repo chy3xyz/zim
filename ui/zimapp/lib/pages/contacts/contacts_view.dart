@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
-import 'package:openim_organization/openim_organization.dart';
+import 'package:zim_common/zim_common.dart';
+import 'package:zim_organization/zim_organization.dart';
 
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_card.dart';
@@ -110,7 +110,7 @@ class ContactsPage extends StatelessWidget {
       ),
       child: Image.asset(
         asset,
-        package: 'openim_common',
+        package: 'zim_common',
         fit: BoxFit.contain,
       ),
     );

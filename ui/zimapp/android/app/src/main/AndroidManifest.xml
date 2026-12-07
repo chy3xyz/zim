@@ -166,7 +166,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data
-                android:scheme="zim.github"/>
+                android:scheme="io.github.login"/>
             </intent-filter>
         </activity>
 

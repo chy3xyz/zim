@@ -1,7 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../user_profile _panel_logic.dart';
 
@@ -13,7 +13,7 @@ class SetFriendRemarkLogic extends GetxController {
   void save() async {
     try {
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.friendshipManager.setFriendRemark(
+        asyncFunction: () => Zim.iMManager.friendshipManager.setFriendRemark(
           userID: userProfilesLogic.userInfo.value.userID!,
           remark: inputCtrl.text.trim(),
         ),

@@ -12,7 +12,7 @@ mixin ChatMsgDisplayLogic on ChatLogicBase {
         isSingleChat &&
         (senderId == userID ||
             // 其他端当前登录用户向uid发送的消息
-            senderId == OpenIM.iMManager.userID && receiverId == userID);
+            senderId == Zim.iMManager.userID && receiverId == userID);
     var isCurGroupChat =
         message.isGroupChat && isGroupChat && groupID == groupId;
     return isCurSingleChat || isCurGroupChat;
@@ -96,7 +96,7 @@ mixin ChatMsgDisplayLogic on ChatLogicBase {
       );
     } else {
       // 如果原消息不在messageList中，则使用fetchSurroundingMessages获取原消息位置,然后使用fetchHistoryMessageList获取历史记录进行翻页
-      OpenIM.iMManager.messageManager
+      Zim.iMManager.messageManager
           .fetchSurroundingMessages(
         FetchSurroundingMessagesReq(
           startMessage: message,
@@ -170,11 +170,11 @@ mixin ChatMsgDisplayLogic on ChatLogicBase {
   }
 
   void onTapRightAvatar() {
-    viewUserInfo(OpenIM.iMManager.userInfo);
+    viewUserInfo(Zim.iMManager.userInfo);
   }
 
   void clickAtText(id) async {
-    var tag = await OpenIM.iMManager.conversationManager.getAtAllTag();
+    var tag = await Zim.iMManager.conversationManager.getAtAllTag();
     if (id == tag) return;
     if (null != atUserInfoMappingMap[id]) {
       viewUserInfo(atUserInfoMappingMap[id]!);

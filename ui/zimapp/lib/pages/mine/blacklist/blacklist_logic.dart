@@ -5,12 +5,12 @@ class BlacklistLogic extends GetxController {
   final blacklist = <BlacklistInfo>[].obs;
 
   void _getBlacklist() async {
-    var list = await OpenIM.iMManager.friendshipManager.getBlacklist();
+    var list = await Zim.iMManager.friendshipManager.getBlacklist();
     blacklist.addAll(list);
   }
 
   Future<void> remove(BlacklistInfo info) async {
-    await OpenIM.iMManager.friendshipManager.removeBlacklist(
+    await Zim.iMManager.friendshipManager.removeBlacklist(
       userID: info.userID!,
     );
     blacklist.remove(info);

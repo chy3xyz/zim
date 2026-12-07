@@ -1,0 +1,4 @@
+# melos_managed_dependency_overrides: zim_common
+dependency_overrides:
+  zim_common:
+    path: ../zim_common

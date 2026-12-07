@@ -44,7 +44,7 @@ class OANotificationLogic extends GetxController {
   /// 0
   void loadNotification() async {
     final result =
-        await OpenIM.iMManager.messageManager.getAdvancedHistoryMessageList(
+        await Zim.iMManager.messageManager.getAdvancedHistoryMessageList(
       conversationID: info.conversationID,
       count: 200,
       startMsg: _isFirstLoad ? null : messageList.firstOrNull,

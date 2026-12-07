@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:rxdart/rxdart.dart';
 
 import 'controller/app_controller.dart';

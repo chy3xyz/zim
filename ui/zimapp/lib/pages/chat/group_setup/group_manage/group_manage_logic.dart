@@ -1,7 +1,7 @@
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/chat/group_setup/group_setup_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../../routes/app_navigator.dart';
 import '../group_member_list/group_member_list_logic.dart';
@@ -15,11 +15,11 @@ class GroupManageLogic extends GetxController {
 
   bool get allowAddFriend => groupInfo.value.applyMemberFriend == 1;
 
-  bool get isOwner => groupInfo.value.ownerUserID == OpenIM.iMManager.userID;
+  bool get isOwner => groupInfo.value.ownerUserID == Zim.iMManager.userID;
 
   void toggleGroupMute() {
     LoadingView.singleton.wrap(asyncFunction: () async {
-      await OpenIM.iMManager.groupManager.changeGroupMute(
+      await Zim.iMManager.groupManager.changeGroupMute(
         groupID: groupInfo.value.groupID,
         mute: !(groupInfo.value.status == 3),
       );
@@ -29,7 +29,7 @@ class GroupManageLogic extends GetxController {
   /// 不允许通过群获取成员资料 0：关闭，1：打开
   void toggleMemberProfiles() async {
     await LoadingView.singleton.wrap(
-      asyncFunction: () => OpenIM.iMManager.groupManager.setGroupLookMemberInfo(
+      asyncFunction: () => Zim.iMManager.groupManager.setGroupLookMemberInfo(
         groupID: groupInfo.value.groupID,
         status: !allowLookProfiles ? 1 : 0,
       ),
@@ -39,8 +39,7 @@ class GroupManageLogic extends GetxController {
   /// 0：关闭，1：打开
   void toggleAddMemberToFriend() async {
     await LoadingView.singleton.wrap(
-      asyncFunction: () =>
-          OpenIM.iMManager.groupManager.setGroupApplyMemberFriend(
+      asyncFunction: () => Zim.iMManager.groupManager.setGroupApplyMemberFriend(
         groupID: groupInfo.value.groupID,
         status: !allowAddFriend ? 1 : 0,
       ),
@@ -73,7 +72,7 @@ class GroupManageLogic extends GetxController {
               ? GroupVerification.applyNeedVerificationInviteDirectly
               : GroupVerification.allNeedVerification);
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.groupManager.setGroupVerification(
+        asyncFunction: () => Zim.iMManager.groupManager.setGroupVerification(
           groupID: groupInfo.value.groupID,
           needVerification: value,
         ),
@@ -101,7 +100,7 @@ class GroupManageLogic extends GetxController {
     );
     if (result is GroupMembersInfo) {
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.groupManager.transferGroupOwner(
+        asyncFunction: () => Zim.iMManager.groupManager.transferGroupOwner(
           groupID: groupInfo.value.groupID,
           userID: result.userID!,
         ),

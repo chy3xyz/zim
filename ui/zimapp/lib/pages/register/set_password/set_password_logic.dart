@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/login/login_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';
 import '../../../routes/app_navigator.dart';
@@ -115,7 +115,7 @@ class SetPasswordLogic extends GetxController {
       pushController.login(
         data.userID,
         onTokenRefresh: (token) {
-          OpenIM.iMManager.updateFcmToken(
+          Zim.iMManager.updateFcmToken(
               fcmToken: token,
               expireTime: DateTime.now()
                   .add(Duration(days: 90))

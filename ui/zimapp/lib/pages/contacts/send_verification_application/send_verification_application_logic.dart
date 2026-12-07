@@ -2,7 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../group_profile_panel/group_profile_panel_logic.dart';
 
@@ -35,7 +35,7 @@ class SendVerificationApplicationLogic extends GetxController {
   Future<void> _applyAddFriend() async {
     try {
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.friendshipManager.addFriend(
+        asyncFunction: () => Zim.iMManager.friendshipManager.addFriend(
           userID: userID!,
           reason: inputCtrl.text.trim(),
         ),
@@ -57,7 +57,7 @@ class SendVerificationApplicationLogic extends GetxController {
   void _applyEnterGroup() {
     LoadingView.singleton
         .wrap(
-          asyncFunction: () => OpenIM.iMManager.groupManager.joinGroup(
+          asyncFunction: () => Zim.iMManager.groupManager.joinGroup(
             groupID: groupID!,
             reason: inputCtrl.text.trim(),
             joinSource: joinGroupMethod == JoinGroupMethod.qrcode ? 4 : 3,

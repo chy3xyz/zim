@@ -4,7 +4,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/conversation/conversation_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 
 import '../../../routes/app_navigator.dart';
@@ -59,7 +59,7 @@ class ExpandChatHistoryLogic extends GetxController {
       );
 
   Future<SearchResult> _request(int pageIndex) =>
-      OpenIM.iMManager.messageManager.searchLocalMessages(
+      Zim.iMManager.messageManager.searchLocalMessages(
         conversationID: searchResultItems.value.conversationID,
         keywordList: [searchKey],
         messageTypeList: [MessageType.text, MessageType.atText],
@@ -113,7 +113,7 @@ class ExpandChatHistoryLogic extends GetxController {
   void toChat() async {
     final list = await LoadingView.singleton.wrap(
       asyncFunction: () =>
-          OpenIM.iMManager.conversationManager.getMultipleConversation(
+          Zim.iMManager.conversationManager.getMultipleConversation(
         conversationIDList: [searchResultItems.value.conversationID!],
       ),
     );

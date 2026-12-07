@@ -4,9 +4,9 @@ import 'dart:io';
 
 const List<String> packages = <String>[
   '.', // root project
-  'openim_common',
-  'openim_organization',
-  'openim_working_circle',
+  'zim_common',
+  'zim_organization',
+  'zim_working_circle',
 ];
 
 void main() {
@@ -17,7 +17,8 @@ void main() {
     exit(1);
   }
 
-  final Map<String, String> versions = _parseSimpleYaml(versionsFile.readAsLinesSync());
+  final Map<String, String> versions =
+      _parseSimpleYaml(versionsFile.readAsLinesSync());
   if (versions.isEmpty) {
     stderr.writeln('versions.yaml is empty or invalid.');
     exit(1);
@@ -137,7 +138,8 @@ bool _syncFile(List<String> lines, Map<String, String> versions) {
           continue;
         }
         final int relativeIndent = _leadingSpaces(line) - baseIndent;
-        final String childIndent = '$indent  ${' ' * (relativeIndent < 0 ? 0 : relativeIndent)}';
+        final String childIndent =
+            '$indent  ${' ' * (relativeIndent < 0 ? 0 : relativeIndent)}';
         adjusted.write('\n$childIndent${line.trimLeft()}');
       }
       replacement = '$indent$name:${adjusted.toString()}';
@@ -161,7 +163,8 @@ bool _syncFile(List<String> lines, Map<String, String> versions) {
           continue;
         }
         int nextIndent = 0;
-        while (nextIndent < nextLine.length && (nextLine[nextIndent] == ' ' || nextLine[nextIndent] == '\t')) {
+        while (nextIndent < nextLine.length &&
+            (nextLine[nextIndent] == ' ' || nextLine[nextIndent] == '\t')) {
           nextIndent++;
         }
         final String trimmedNext = nextLine.trimLeft();

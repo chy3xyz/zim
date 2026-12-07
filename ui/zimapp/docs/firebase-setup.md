@@ -12,7 +12,7 @@ OpenIM demo credentials are committed to this repository.
 |---|---|---|
 | Firebase / FCM | Disabled. No `Firebase.initializeApp`, no permission prompt, no FCM token registration. App, login and WebSocket messaging work normally. | FCM token is fetched on login, refreshed on rotation and deleted on logout. |
 | Pgyer update check | Disabled. `Apis.checkUpgradeV2()` returns `null` immediately (no network call); callers treat it as "no update". | `GET /apiv2/app/check` is called with the injected keys and the upgrade dialog can appear. |
-| Google login | Works independently of Firebase (uses OAuth client IDs in `openim_common/lib/src/config.dart` + `flutter_appauth`). | – |
+| Google login | Works independently of Firebase (uses OAuth client IDs in `zim_common/lib/src/config.dart` + `flutter_appauth`). | – |
 
 `DefaultFirebaseOptions.isConfigured` / `Apis.pgyerConfigured` are the single
 source of truth for the two switches.
@@ -26,7 +26,7 @@ source of truth for the two switches.
 | `android/app/google-services.json` | `android/app/google-services.json.example` |
 | `ios/Runner/GoogleService-Info.plist` | `ios/Runner/GoogleService-Info.plist.example` |
 | `firebase.json` (FlutterFire CLI config) | `firebase.json.example` |
-| `openim_common/lib/src/controller/firebase_options.dart` local edits | committed stub, see below |
+| `zim_common/lib/src/controller/firebase_options.dart` local edits | committed stub, see below |
 
 If a real file was previously tracked in your clone, remove it from the index
 once (the local file is kept):
@@ -117,7 +117,7 @@ app ID, sender ID and project ID are all non-empty):
 | `FIREBASE_STORAGE_BUCKET` | Optional. |
 | `FIREBASE_IOS_BUNDLE_ID` | Optional; defaults to the app's bundle ID. |
 
-> **Do not overwrite `openim_common/lib/src/controller/firebase_options.dart`
+> **Do not overwrite `zim_common/lib/src/controller/firebase_options.dart`
 > with FlutterFire CLI output** unless you also keep the `isConfigured` /
 > `currentPlatform` API. The committed stub is the stable integration point;
 > prefer `--dart-define`, or copy the generated values into the constants in
@@ -126,7 +126,7 @@ app ID, sender ID and project ID are all non-empty):
 
 With values present, `FCMPushService` initializes Firebase, requests
 notification permission, registers/refreshes the FCM token through
-`/third/fcm_update_token` (via `OpenIM.iMManager.updateFcmToken`) and deletes
+`/third/fcm_update_token` (via `Zim.iMManager.updateFcmToken`) and deletes
 the token on logout — unchanged from the previously hardcoded setup.
 
 Without values, `FCMPushService.initialize()` logs once and returns; login,

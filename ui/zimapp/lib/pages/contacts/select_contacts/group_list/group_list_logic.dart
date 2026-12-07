@@ -15,7 +15,7 @@ class SelectContactsFromGroupLogic extends GetxController {
   }
 
   void _getGroupRelatedToMe() async {
-    final list = await OpenIM.iMManager.groupManager.getJoinedGroupList();
+    final list = await Zim.iMManager.groupManager.getJoinedGroupList();
     allList.addAll(list);
   }
 

@@ -40,7 +40,7 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
 
 /// Material 3 theme factory shared by light and dark modes.
 ///
-/// The legacy `Styles.*` getters (openim_common) remain the source of truth
+/// The legacy `Styles.*` getters (zim_common) remain the source of truth
 /// for existing screens; these definitions give every stock Material widget
 /// (dialogs, sheets, inputs, snackbars, nav bars) the same brand language.
 class AppTheme {

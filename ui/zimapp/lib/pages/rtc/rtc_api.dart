@@ -1,4 +1,4 @@
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 /// Meeting projection returned by `/rtc-meeting/info` and `/list`.
 class RtcMeeting {

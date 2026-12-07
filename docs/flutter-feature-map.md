@@ -10,12 +10,12 @@
 |---|---|---|
 | `ui/zimapp` | 主 App：页面、GetX Controller、路由、主题、启动 | `lib/main.dart`、`lib/app.dart`、`lib/routes/` |
 | `zim_sdk` | 领域 SDK：登录、会话、消息、好友、群、用户、HTTP、WebSocket、本地 SQLite | `lib/src/manager/`、`lib/src/client/`、`lib/src/models/` |
-| `openim_common` | 共享模型、API、组件、工具、配置、主题、资源 | `lib/openim_common.dart` |
-| `openim_working_circle` | 工作圈：动态、发布、详情、可见范围 | `openim_working_circle.dart` |
-| `openim_organization` | 组织架构：部门树、搜索、成员选择 | `openim_organization.dart` |
+| `zim_common` | 共享模型、API、组件、工具、配置、主题、资源 | `lib/zim_common.dart` |
+| `zim_working_circle` | 工作圈：动态、发布、详情、可见范围 | `zim_working_circle.dart` |
+| `zim_organization` | 组织架构：部门树、搜索、成员选择 | `zim_organization.dart` |
 | `ui/admin` | Umi/React 管理后台（非 Flutter） | `ui/admin` |
 
-主 App 采用 **GetX**（Controller + Binding + Route）与本地 package 分层；`OpenIM.iMManager` 保留为兼容门面，内部委托 `zim_sdk`。
+主 App 采用 **GetX**（Controller + Binding + Route）与本地 package 分层；`Zim.iMManager` 保留为兼容门面，内部委托 `zim_sdk`。
 
 ## 2. 启动、登录与账号
 
@@ -110,7 +110,7 @@
 
 ## 6. 工作圈（企业功能）
 
-包：`openim_working_circle`，路由已注册。
+包：`zim_working_circle`，路由已注册。
 
 | 功能 | 状态 | 说明 |
 |---|---|---|
@@ -204,7 +204,7 @@
 ```
 Page/Controller (GetX)
    ├─ Apis（存量业务 API，约 50 处调用）
-   └─ OpenIM.iMManager（兼容门面，约 300 处调用）
+   └─ Zim.iMManager（兼容门面，约 300 处调用）
           ↓
    zim_sdk managers（user/message/conversation/friend/group）
           ↓
@@ -226,8 +226,8 @@ Page/Controller (GetX)
 
 | 项 | 结果 |
 |---|---|
-| 静态检查 | 主 App 0 error（53 warning/info）；`openim_common` 0 error；`zim_sdk` 0 error；根目录 0 error |
-| 测试 | `openim_common` 安全测试、`zim_sdk` 协议/content/push codec/HTTP client/媒体上传/RTC 信号测试全过；`backend_integration_test` 需真实后端（本机未启动时跳过） |
+| 静态检查 | 主 App 0 error（53 warning/info）；`zim_common` 0 error；`zim_sdk` 0 error；根目录 0 error |
+| 测试 | `zim_common` 安全测试、`zim_sdk` 协议/content/push codec/HTTP client/媒体上传/RTC 信号测试全过；`backend_integration_test` 需真实后端（本机未启动时跳过） |
 | 真实后端 E2E | 注册→登录→加好友→发消息（含内容校验）→编辑消息（is_edit/新内容）→**WS 2001 实时接收**→会话同步 全过 |
 | Android release | arm64 58.9 MB / v7a 55.8 MB / x86_64 62.1 MB；x86_64 包已在模拟器冷启动验证 |
 | Web release | 41 MB（CanvasKit 26 MB + JS 9.2 MB + assets 5 MB） |
@@ -268,7 +268,7 @@ Page/Controller (GetX)
 2. ~~消息独立编辑入口~~：已完成。
 3. **好友/群/会话/用户实时事件**：与 WS 管线一起接线。
 4. **发送进度 / 自定义业务 / KV 事件**：listener setter 实现。
-5. `Apis` 剩余调用迁入 `zim_sdk`；`OpenIM.iMManager` 300+ 调用收敛。
+5. `Apis` 剩余调用迁入 `zim_sdk`；`Zim.iMManager` 300+ 调用收敛。
 6. **iOS/macOS 构建验证**；Web 端 WS/推送/文件能力降级验证。
 7. 本地 DB `onUpgrade` + 迁移测试；widget/golden 测试。
 

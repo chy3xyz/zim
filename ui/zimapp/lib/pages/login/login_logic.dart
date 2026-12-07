@@ -3,7 +3,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/mine/server_config/server_config_binding.dart';
 import 'package:openim/pages/mine/server_config/server_config_view.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/controller/app_controller.dart';
@@ -206,7 +206,7 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
       pushController.login(
         data.userID,
         onTokenRefresh: (token) {
-          OpenIM.iMManager.updateFcmToken(
+          Zim.iMManager.updateFcmToken(
               fcmToken: token,
               expireTime: DateTime.now()
                   .add(Duration(days: 90))
@@ -278,7 +278,7 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
     final version = packageInfo.version;
     final buildNumber = packageInfo.buildNumber;
 
-    versionInfo.value = 'ZIM $version+$buildNumber SDK: ${OpenIM.version}';
+    versionInfo.value = 'ZIM $version+$buildNumber SDK: ${Zim.version}';
   }
 
   Future<void> handleThirdPartyLogin(AuthResult result) async {
@@ -298,7 +298,7 @@ class LoginLogic extends GetxController with GetTickerProviderStateMixin {
       pushController.login(
         loginResult.userID,
         onTokenRefresh: (token) {
-          OpenIM.iMManager.updateFcmToken(
+          Zim.iMManager.updateFcmToken(
               fcmToken: token,
               expireTime: DateTime.now()
                   .add(Duration(days: 90))

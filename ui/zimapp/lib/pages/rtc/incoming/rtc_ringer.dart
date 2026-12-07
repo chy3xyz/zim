@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:vibration/vibration.dart';
 
 /// Plays the incoming-call ringtone and drives the vibration pattern.
@@ -14,7 +14,7 @@ abstract class RtcCallRinger {
   Future<void> stop();
 }
 
-/// Loops `openim_common/assets/audio/live_ring.wav` and vibrates while the
+/// Loops `zim_common/assets/audio/live_ring.wav` and vibrates while the
 /// call is ringing. Failures are non-fatal: a silent device still shows the
 /// overlay and can accept/reject.
 class SystemRtcCallRinger implements RtcCallRinger {
@@ -40,7 +40,7 @@ class SystemRtcCallRinger implements RtcCallRinger {
 
     try {
       await _player.setAsset('assets/audio/live_ring.wav',
-          package: 'openim_common');
+          package: 'zim_common');
       await _player.setLoopMode(LoopMode.one);
       await _player.setVolume(1.0);
       unawaited(_player.play());

@@ -9,7 +9,7 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:openim/core/im_callback.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:sound_mode/sound_mode.dart';
 import 'package:sound_mode/utils/ringer_mode_statuses.dart';
 import 'package:vibration/vibration.dart';
@@ -118,7 +118,7 @@ class AppController extends GetxController with UpgradeManger {
     if (_isGlobalNotDisturb() ||
         message.attachedInfoElem?.notSenderNotificationPush == true ||
         message.contentType == im.MessageType.typing ||
-        message.sendID == OpenIM.iMManager.userID ||
+        message.sendID == Zim.iMManager.userID ||
         (message.contentType! >= 1000 && message.contentType != 1400)) {
       return;
     }
@@ -128,7 +128,7 @@ class AppController extends GetxController with UpgradeManger {
         ? message.sendID
         : message.groupID;
     if (sourceID != null && message.sessionType != null) {
-      var i = await OpenIM.iMManager.conversationManager.getOneConversation(
+      var i = await Zim.iMManager.conversationManager.getOneConversation(
         sourceID: sourceID,
         sessionType: message.sessionType!,
       );
@@ -176,7 +176,7 @@ class AppController extends GetxController with UpgradeManger {
   }
 
   void showBadge(count) {
-    OpenIM.iMManager.messageManager.setAppBadge(count);
+    Zim.iMManager.messageManager.setAppBadge(count);
 
     if (count == 0) {
       removeBadge();
@@ -251,7 +251,7 @@ class AppController extends GetxController with UpgradeManger {
     session = await AudioSession.instance;
     await session.configure(configuration);
 
-    _audioPlayer.setAsset(_ring, package: 'openim_common');
+    _audioPlayer.setAsset(_ring, package: 'zim_common');
     _audioPlayer.playerStateStream.listen((state) {
       switch (state.processingState) {
         case ProcessingState.idle:
@@ -329,7 +329,7 @@ class AppController extends GetxController with UpgradeManger {
         try {
           await _audioPlayer.stop();
           await _audioPlayer.setAsset(_ring,
-              package: 'openim_common'); // Preload immediately
+              package: 'zim_common'); // Preload immediately
         } catch (e) {
           // If stop or preload fails, continue
         }

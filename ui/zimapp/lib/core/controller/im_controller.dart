@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../cache/friend_applications_cache.dart';
 import '../cache/group_applications_cache.dart';
@@ -31,10 +31,10 @@ class IMController extends GetxController with IMCallback {
     groupApplicationsCache = Get.put(GroupApplicationsCache());
     friendApplicationsCache = Get.put(FriendApplicationsCache());
     // Initialize SDK
-    WidgetsBinding.instance.addPostFrameCallback((_) => initOpenIM());
+    WidgetsBinding.instance.addPostFrameCallback((_) => initZim());
   }
 
-  Future<void> initOpenIM({bool resetStatus = false}) async {
+  Future<void> initZim({bool resetStatus = false}) async {
     if (resetStatus) {
       _isInitializing = false;
       _isInitialized = false;
@@ -49,7 +49,7 @@ class IMController extends GetxController with IMCallback {
     _isInitializing = true;
 
     try {
-      final initialized = await OpenIM.iMManager.initSDK(
+      final initialized = await Zim.iMManager.initSDK(
         platformID: IMUtils.getPlatform(),
         apiAddr: Config.imApiUrl,
         wsAddr: Config.imWsUrl,
@@ -72,7 +72,7 @@ class IMController extends GetxController with IMCallback {
         ),
       );
       // Set listener
-      OpenIM.iMManager
+      Zim.iMManager
         ..setUploadLogsListener(
             OnUploadLogsListener(onUploadProgress: uploadLogsProgress))
         //
@@ -166,7 +166,7 @@ class IMController extends GetxController with IMCallback {
 
   Future login(String userID, String token) async {
     try {
-      var user = await OpenIM.iMManager.login(
+      var user = await Zim.iMManager.login(
         userID: userID,
         token: token,
         defaultValue: () async => UserInfo(userID: userID),
@@ -187,13 +187,13 @@ class IMController extends GetxController with IMCallback {
   Future logout() {
     // Reset initialization flag to allow re-initialization after logout
     _isInitialized = false;
-    return OpenIM.iMManager.logout();
+    return Zim.iMManager.logout();
   }
 
   /// @所有人ID
   void _queryAtAllTag() async {
-    atAllTag = OpenIM.iMManager.conversationManager.atAllTag;
-    // atAllTag = await OpenIM.iMManager.conversationManager.getAtAllTag();
+    atAllTag = Zim.iMManager.conversationManager.atAllTag;
+    // atAllTag = await Zim.iMManager.conversationManager.getAtAllTag();
   }
 
   void _queryMyFullInfo() async {

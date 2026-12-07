@@ -18,12 +18,12 @@ console lives in [`../admin`](../admin).
 | iOS / macOS bundle identifier | `com.zim.im` (push extension: `com.zim.im.NotificationService`) |
 | iOS app group | `group.com.zim.im` |
 | URL scheme | `zim://` (`zim://addFriend/<userID>`, `zim://joinGroup/<groupID>`) |
-| GitHub OAuth callback | `zim.github://oauth/callback` |
+| GitHub OAuth callback | `io.github.login://oauth/callback` |
 | Google OAuth fallback | `zim.oauth://oauth2redirect` (real builds inject the Google reverse client id via `GOOGLE_ANDROID_CLIENT_ID` / `GOOGLE_IOS_CLIENT_ID`) |
 
-Dart package names (`zim_sdk`, `openim_common`, `openim_organization`,
-`openim_working_circle`) stay as-is: they are library names, not product
-identity, and renaming them would churn every import. The canonical map is
+Dart packages follow the ZIM prefix (`zim_sdk`, `zim_common`,
+`zim_organization`, `zim_working_circle`) and the SDK entry point is
+`Zim` / `Zim.iMManager` (`zim_sdk/lib/src/zim.dart`). The canonical map is
 [`docs/branding.md`](../../docs/branding.md).
 
 > **Migration note.** The app used to ship as `io.openim.flutter.enterprise`
@@ -77,7 +77,7 @@ identity, and renaming them would churn every import. The canonical map is
 
 首次启动会进入 **Server Config** 页；之后在登录页双击 logo 可再次打开。填写
 服务器地址后，App/API 地址使用 `http://<host>:10000`，WebSocket 地址使用
-`ws://<host>:10001`。默认值见 `openim_common/lib/src/config.dart`，也支持直接修改
+`ws://<host>:10001`。默认值见 `zim_common/lib/src/config.dart`，也支持直接修改
 默认值后再出包。详见 [QUICKSTART.md](QUICKSTART.md)。
 
 ##### 3.1，可选：第三方登录（Google / GitHub）

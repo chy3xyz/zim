@@ -2,7 +2,7 @@ import 'package:common_utils/common_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';
 import '../../../routes/app_navigator.dart';
@@ -85,10 +85,10 @@ class ServerConfigLogic extends GetxController {
       'logLevel': logLevelCtrl.text,
     });
     Logger().sdkIsInitialized = false;
-    OpenIM.iMManager.unInitSDK();
+    Zim.iMManager.unInitSDK();
     HttpUtil.updateBaseURL(imApiCtrl.text);
     ApiService().setBaseUrl(imApiCtrl.text);
-    await Get.find<IMController>().initOpenIM(resetStatus: true);
+    await Get.find<IMController>().initZim(resetStatus: true);
     DataSp.removeLoginCertificate();
 
     IMViews.showToast(StrRes.serverSettingTips);

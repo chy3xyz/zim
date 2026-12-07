@@ -53,7 +53,7 @@
 			<string>GitHub OAuth Callback</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>zim.github</string>
+				<string>io.github.login</string>
 			</array>
 		</dict>
 	</array>

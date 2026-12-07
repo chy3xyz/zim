@@ -65,7 +65,7 @@ class _InviteSheetState extends State<InviteSheet> {
       final candidates = <_InviteCandidate>[];
       final groupID = widget.groupID;
       if (groupID != null && groupID.isNotEmpty) {
-        final members = await OpenIM.iMManager.groupManager
+        final members = await Zim.iMManager.groupManager
             .getGroupMemberList(groupID: groupID);
         for (final member in members) {
           final id = member.userID;
@@ -79,7 +79,7 @@ class _InviteSheetState extends State<InviteSheet> {
           );
         }
       } else {
-        final friends = await OpenIM.iMManager.friendshipManager
+        final friends = await Zim.iMManager.friendshipManager
             .getFriendList(filterBlack: true);
         for (final friend in friends) {
           final id = friend.userID;

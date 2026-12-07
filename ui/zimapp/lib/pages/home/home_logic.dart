@@ -3,8 +3,8 @@ import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screen_lock/flutter_screen_lock.dart';
 import 'package:get/get.dart';
 import 'package:local_auth/local_auth.dart';
-import 'package:openim_common/openim_common.dart';
-import 'package:openim_working_circle/openim_working_circle.dart';
+import 'package:zim_common/zim_common.dart';
+import 'package:zim_working_circle/zim_working_circle.dart';
 import 'package:rxdart/rxdart.dart';
 
 import '../../core/controller/app_controller.dart';
@@ -42,7 +42,7 @@ class HomeLogic extends SuperController {
 
   /// 获取消息未读数
   void _getUnreadMsgCount() {
-    OpenIM.iMManager.conversationManager.getTotalUnreadMsgCount().then((count) {
+    Zim.iMManager.conversationManager.getTotalUnreadMsgCount().then((count) {
       unreadMsgCount.value = count;
       initLogic.showBadge(unreadMsgCount.value);
     });
@@ -54,7 +54,7 @@ class HomeLogic extends SuperController {
     final lastReadTime = DataSp.getHaveReadUnHandleFriendApplicationTime();
     if (lastReadTime == null) {
       var i = 0;
-      var list = await OpenIM.iMManager.friendshipManager
+      var list = await Zim.iMManager.friendshipManager
           .getFriendApplicationListAsRecipient();
       var haveReadList = DataSp.getHaveReadUnHandleFriendApplication();
       haveReadList ??= <String>[];
@@ -71,7 +71,7 @@ class HomeLogic extends SuperController {
         time: lastReadTime,
       );
 
-      final count = await OpenIM.iMManager.friendshipManager
+      final count = await Zim.iMManager.friendshipManager
           .getFriendApplicationUnhandledCount(req);
 
       unhandledFriendApplicationCount.value = count;
@@ -85,8 +85,8 @@ class HomeLogic extends SuperController {
 
     if (lastReadTime == null) {
       var i = 0;
-      var list = await OpenIM.iMManager.groupManager
-          .getGroupApplicationListAsRecipient();
+      var list =
+          await Zim.iMManager.groupManager.getGroupApplicationListAsRecipient();
       var haveReadList = DataSp.getHaveReadUnHandleGroupApplication();
       haveReadList ??= <String>[];
       for (var info in list) {
@@ -102,7 +102,7 @@ class HomeLogic extends SuperController {
         time: lastReadTime,
       );
 
-      final count = await OpenIM.iMManager.groupManager
+      final count = await Zim.iMManager.groupManager
           .getGroupApplicationUnhandledCount(req);
 
       unhandledGroupApplicationCount.value = count;

@@ -1,4 +1,4 @@
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 // Third-party login widget with OAuth configuration support
 //

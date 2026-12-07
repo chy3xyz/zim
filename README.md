@@ -169,7 +169,7 @@ curl -fsS http://localhost:10000/ready
 Point an OpenIM client at `http://localhost:10000` and `ws://localhost:10001`:
 
 ```dart
-OpenIM.iMManager.initSDK(
+Zim.iMManager.initSDK(
   apiAddr: 'http://localhost:10000',
   wsAddr:  'ws://localhost:10001',
   platformID: 1, // iOS=1, Android=2, Web=5
@@ -192,13 +192,13 @@ The bundled [`ui/zimapp`](ui/zimapp) Flutter client includes
 | iOS / macOS bundle identifier | `com.zim.im` |
 | iOS app group | `group.com.zim.im` |
 | URL scheme (deep links, QR codes) | `zim://` |
-| GitHub OAuth callback scheme | `zim.github` |
+| GitHub OAuth callback scheme | `io.github.login` |
 | Google OAuth fallback scheme | `zim.oauth` (real builds inject the reverse client id) |
 
-Dart package names (`zim_sdk`, `openim_common`, `openim_organization`,
-`openim_working_circle`) are intentionally unchanged — they are library names,
-not product identity. The full before→after map and the list of intentional
-remaining upstream references live in [docs/branding.md](docs/branding.md).
+Dart packages share the ZIM prefix (`zim_sdk`, `zim_common`, `zim_organization`,
+`zim_working_circle`) and the SDK facade is `Zim` / `Zim.iMManager`. The full
+before→after map and the list of intentional remaining upstream references live
+in [docs/branding.md](docs/branding.md).
 
 > **Migration note:** the previous demo identity was `io.openim.flutter.enterprise`
 > (Android) / `io.openim.flutter.openim` (macOS). Because the application id and

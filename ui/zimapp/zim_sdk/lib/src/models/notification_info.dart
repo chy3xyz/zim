@@ -58,10 +58,17 @@ class OANotification {
     text = json['text'];
     externalUrl = json['externalUrl'];
     mixType = json['mixType'];
-    pictureElem = json['pictureElem'] != null ? PictureElem.fromJson(json['pictureElem']) : null;
-    soundElem = json['soundElem'] != null ? SoundElem.fromJson(json['soundElem']) : null;
-    videoElem = json['videoElem'] != null ? VideoElem.fromJson(json['videoElem']) : null;
-    fileElem = json['fileElem'] != null ? FileElem.fromJson(json['fileElem']) : null;
+    pictureElem = json['pictureElem'] != null
+        ? PictureElem.fromJson(json['pictureElem'])
+        : null;
+    soundElem = json['soundElem'] != null
+        ? SoundElem.fromJson(json['soundElem'])
+        : null;
+    videoElem = json['videoElem'] != null
+        ? VideoElem.fromJson(json['videoElem'])
+        : null;
+    fileElem =
+        json['fileElem'] != null ? FileElem.fromJson(json['fileElem']) : null;
     ex = json['ex'];
   }
 
@@ -113,8 +120,12 @@ class GroupNotification {
 
   GroupNotification.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    opUser = json['opUser'] != null ? GroupMembersInfo.fromJson(json['opUser']) : null;
-    groupOwnerUser = json['groupOwnerUser'] != null ? GroupMembersInfo.fromJson(json['groupOwnerUser']) : null;
+    opUser = json['opUser'] != null
+        ? GroupMembersInfo.fromJson(json['opUser'])
+        : null;
+    groupOwnerUser = json['groupOwnerUser'] != null
+        ? GroupMembersInfo.fromJson(json['groupOwnerUser'])
+        : null;
     if (json['memberList'] != null) {
       memberList = <GroupMembersInfo>[];
       json['memberList'].forEach((v) {
@@ -158,8 +169,12 @@ class InvitedJoinGroupNotification {
 
   InvitedJoinGroupNotification.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    opUser = json['opUser'] != null ? GroupMembersInfo.fromJson(json['opUser']) : null;
-    inviterUser = json['inviterUser'] != null ? GroupMembersInfo.fromJson(json['inviterUser']) : null;
+    opUser = json['opUser'] != null
+        ? GroupMembersInfo.fromJson(json['opUser'])
+        : null;
+    inviterUser = json['inviterUser'] != null
+        ? GroupMembersInfo.fromJson(json['inviterUser'])
+        : null;
     if (json['invitedUserList'] != null) {
       invitedUserList = <GroupMembersInfo>[];
       json['invitedUserList'].forEach((v) {
@@ -180,7 +195,8 @@ class InvitedJoinGroupNotification {
       data['inviterUser'] = inviterUser!.toJson();
     }
     if (invitedUserList != null) {
-      data['invitedUserList'] = invitedUserList!.map((v) => v.toJson()).toList();
+      data['invitedUserList'] =
+          invitedUserList!.map((v) => v.toJson()).toList();
     }
     return data;
   }
@@ -197,11 +213,14 @@ class KickedGroupMemeberNotification {
   /// 被踢出群的成员信息列表
   List<GroupMembersInfo>? kickedUserList;
 
-  KickedGroupMemeberNotification({this.group, this.opUser, this.kickedUserList});
+  KickedGroupMemeberNotification(
+      {this.group, this.opUser, this.kickedUserList});
 
   KickedGroupMemeberNotification.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    opUser = json['opUser'] != null ? GroupMembersInfo.fromJson(json['opUser']) : null;
+    opUser = json['opUser'] != null
+        ? GroupMembersInfo.fromJson(json['opUser'])
+        : null;
     if (json['kickedUserList'] != null) {
       kickedUserList = <GroupMembersInfo>[];
       json['kickedUserList'].forEach((v) {
@@ -237,7 +256,9 @@ class QuitGroupNotification {
 
   QuitGroupNotification.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    quitUser = json['quitUser'] != null ? GroupMembersInfo.fromJson(json['quitUser']) : null;
+    quitUser = json['quitUser'] != null
+        ? GroupMembersInfo.fromJson(json['quitUser'])
+        : null;
   }
 
   Map<String, dynamic> toJson() {
@@ -264,7 +285,9 @@ class EnterGroupNotification {
 
   EnterGroupNotification.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    entrantUser = json['entrantUser'] != null ? GroupMembersInfo.fromJson(json['entrantUser']) : null;
+    entrantUser = json['entrantUser'] != null
+        ? GroupMembersInfo.fromJson(json['entrantUser'])
+        : null;
   }
 
   Map<String, dynamic> toJson() {
@@ -298,8 +321,12 @@ class GroupRightsTransferNoticication {
 
   GroupRightsTransferNoticication.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    opUser = json['opUser'] != null ? GroupMembersInfo.fromJson(json['opUser']) : null;
-    newGroupOwner = json['newGroupOwner'] != null ? GroupMembersInfo.fromJson(json['newGroupOwner']) : null;
+    opUser = json['opUser'] != null
+        ? GroupMembersInfo.fromJson(json['opUser'])
+        : null;
+    newGroupOwner = json['newGroupOwner'] != null
+        ? GroupMembersInfo.fromJson(json['newGroupOwner'])
+        : null;
   }
 
   Map<String, dynamic> toJson() {
@@ -340,8 +367,12 @@ class MuteMemberNotification {
 
   MuteMemberNotification.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    opUser = json['opUser'] != null ? GroupMembersInfo.fromJson(json['opUser']) : null;
-    mutedUser = json['mutedUser'] != null ? GroupMembersInfo.fromJson(json['mutedUser']) : null;
+    opUser = json['opUser'] != null
+        ? GroupMembersInfo.fromJson(json['opUser'])
+        : null;
+    mutedUser = json['mutedUser'] != null
+        ? GroupMembersInfo.fromJson(json['mutedUser'])
+        : null;
     mutedSeconds = json['mutedSeconds'];
   }
 
@@ -408,8 +439,12 @@ class GroupMemberInfoChangedNotification {
 
   GroupMemberInfoChangedNotification.fromJson(Map<String, dynamic> json) {
     group = json['group'] != null ? GroupInfo.fromJson(json['group']) : null;
-    opUser = json['opUser'] != null ? GroupMembersInfo.fromJson(json['opUser']) : null;
-    changedUser = json['changedUser'] != null ? GroupMembersInfo.fromJson(json['changedUser']) : null;
+    opUser = json['opUser'] != null
+        ? GroupMembersInfo.fromJson(json['opUser'])
+        : null;
+    changedUser = json['changedUser'] != null
+        ? GroupMembersInfo.fromJson(json['changedUser'])
+        : null;
   }
 
   Map<String, dynamic> toJson() {
@@ -456,7 +491,9 @@ class PinnedMessageNotification {
     pinned = json['pinned'];
     createTime = json['createTime'];
     version = json['version'];
-    opUser = json['opUser'] != null ? GroupMembersInfo.fromJson(json['opUser']) : null;
+    opUser = json['opUser'] != null
+        ? GroupMembersInfo.fromJson(json['opUser'])
+        : null;
   }
 
   Map<String, dynamic> toJson() {

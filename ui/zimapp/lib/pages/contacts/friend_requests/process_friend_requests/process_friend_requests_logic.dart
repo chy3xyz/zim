@@ -1,6 +1,6 @@
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../../core/cache/friend_applications_cache.dart';
 import '../friend_requests_logic.dart';
@@ -21,7 +21,7 @@ class ProcessFriendRequestsLogic extends GetxController {
   void acceptFriendApplication() async {
     LoadingView.singleton
         .wrap(
-            asyncFunction: () => OpenIM.iMManager.friendshipManager
+            asyncFunction: () => Zim.iMManager.friendshipManager
                 .acceptFriendApplication(userID: applicationInfo.fromUserID!))
         .then(_addSuccessfully)
         .catchError((_) => IMViews.showToast(StrRes.addFailed));
@@ -31,7 +31,7 @@ class ProcessFriendRequestsLogic extends GetxController {
   void refuseFriendApplication() async {
     LoadingView.singleton
         .wrap(
-            asyncFunction: () => OpenIM.iMManager.friendshipManager
+            asyncFunction: () => Zim.iMManager.friendshipManager
                 .refuseFriendApplication(userID: applicationInfo.fromUserID!))
         .then(_rejectSuccessfully)
         .catchError((_) => IMViews.showToast(StrRes.rejectFailed));

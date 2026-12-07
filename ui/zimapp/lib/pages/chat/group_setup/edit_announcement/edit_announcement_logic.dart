@@ -2,7 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 class EditGroupAnnouncementLogic extends GetxController {
   // final groupSetupLogic = Get.find<GroupSetupLogic>();
@@ -39,7 +39,7 @@ class EditGroupAnnouncementLogic extends GetxController {
 
   void _queryGroupInfo() async {
     var list = await LoadingView.singleton.wrap(
-      asyncFunction: () => OpenIM.iMManager.groupManager.getGroupsInfo(
+      asyncFunction: () => Zim.iMManager.groupManager.getGroupsInfo(
         groupIDList: [groupInfo.value.groupID],
       ),
     );
@@ -67,12 +67,12 @@ class EditGroupAnnouncementLogic extends GetxController {
   }
 
   void _queryNoticeUpdateMember() async {
-    bool isSelf = ntfUpdateUserID == OpenIM.iMManager.userID;
-    final list = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+    bool isSelf = ntfUpdateUserID == Zim.iMManager.userID;
+    final list = await Zim.iMManager.groupManager.getGroupMembersInfo(
       groupID: groupInfo.value.groupID,
       userIDList: [
         if (null != ntfUpdateUserID) ntfUpdateUserID!,
-        if (!isSelf) OpenIM.iMManager.userID
+        if (!isSelf) Zim.iMManager.userID
       ],
     );
     final user = list.firstWhereOrNull((e) => e.userID == ntfUpdateUserID);
@@ -82,8 +82,7 @@ class EditGroupAnnouncementLogic extends GetxController {
         val?.faceURL = user.faceURL;
       });
     }
-    final me =
-        list.firstWhereOrNull((e) => e.userID == OpenIM.iMManager.userID);
+    final me = list.firstWhereOrNull((e) => e.userID == Zim.iMManager.userID);
     hasEditPermissions.value = me?.roleLevel == GroupRoleLevel.admin ||
         me?.roleLevel == GroupRoleLevel.owner;
   }
@@ -96,7 +95,7 @@ class EditGroupAnnouncementLogic extends GetxController {
 
   void publish() async {
     await LoadingView.singleton.wrap(
-      asyncFunction: () => OpenIM.iMManager.groupManager.setGroupInfo(GroupInfo(
+      asyncFunction: () => Zim.iMManager.groupManager.setGroupInfo(GroupInfo(
           groupID: groupInfo.value.groupID,
           notification: inputCtrl.text.trim())),
     );

@@ -4,8 +4,8 @@ import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:get/get.dart';
 import 'package:openim/core/im_callback.dart';
 import 'package:openim/pages/home/home_logic.dart';
-import 'package:openim_common/openim_common.dart';
-import 'package:openim_working_circle/openim_working_circle.dart';
+import 'package:zim_common/zim_common.dart';
+import 'package:zim_working_circle/zim_working_circle.dart';
 
 import '../../utils/auth/services/oauth_service_factory.dart';
 import '../../core/controller/im_controller.dart';

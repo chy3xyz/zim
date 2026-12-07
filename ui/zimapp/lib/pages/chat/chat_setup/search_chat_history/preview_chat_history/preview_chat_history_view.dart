@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import 'preview_chat_history_logic.dart';
 
@@ -26,8 +26,8 @@ class PreviewChatHistoryPage extends StatelessWidget {
             message == logic.searchMessage ? Styles.c_8E9AB0_opacity13 : null,
         timelineStr: logic.getShowTime(message),
         enabledReadStatus: false,
-        rightNickname: OpenIM.iMManager.userInfo.nickname,
-        rightFaceUrl: OpenIM.iMManager.userInfo.faceURL,
+        rightNickname: Zim.iMManager.userInfo.nickname,
+        rightFaceUrl: Zim.iMManager.userInfo.faceURL,
         enabledCopyMenu: message.contentType == MessageType.text ||
             message.contentType == MessageType.atText ||
             message.contentType == MessageType.quote,

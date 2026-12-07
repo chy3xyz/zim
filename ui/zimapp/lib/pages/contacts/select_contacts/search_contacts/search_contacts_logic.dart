@@ -1,6 +1,6 @@
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../global_search/global_search_logic.dart';
 import '../select_contacts_logic.dart';
@@ -49,7 +49,7 @@ class SelectContactsFromSearchLogic extends CommonSearchLogic {
   }
 
   Future<List<GroupMembersInfo>> getMemberInfo(List<String> uidList) async {
-    return await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+    return await Zim.iMManager.groupManager.getGroupMembersInfo(
         groupID: selectContactsLogic.groupID!, userIDList: uidList);
   }
 }

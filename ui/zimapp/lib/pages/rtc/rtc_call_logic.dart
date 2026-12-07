@@ -4,9 +4,9 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:zim_sdk/zim_sdk.dart' show OfflinePushInfo, OpenIM, RtcSignal;
+import 'package:zim_sdk/zim_sdk.dart' show OfflinePushInfo, RtcSignal, Zim;
 
 import 'rtc_api.dart';
 import 'rtc_call_args.dart';
@@ -255,7 +255,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     final provided = args.userID;
     if (provided != null && provided.isNotEmpty) return provided;
     try {
-      return OpenIM.iMManager.userID;
+      return Zim.iMManager.userID;
     } catch (_) {
       return '';
     }
@@ -265,9 +265,9 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     final provided = args.userName;
     if (provided != null && provided.isNotEmpty) return provided;
     try {
-      final nickname = OpenIM.iMManager.userInfo.nickname;
+      final nickname = Zim.iMManager.userInfo.nickname;
       if (nickname != null && nickname.isNotEmpty) return nickname;
-      return OpenIM.iMManager.userID;
+      return Zim.iMManager.userID;
     } catch (_) {
       return myUserID.isEmpty ? '我' : myUserID;
     }
@@ -757,7 +757,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
     Stream<RtcSignal>? stream = signalStream;
     if (stream == null) {
       try {
-        stream = OpenIM.iMManager.rtcSignalStream;
+        stream = Zim.iMManager.rtcSignalStream;
       } catch (e) {
         Logger.print('RTC signal stream unavailable: $e');
         return;
@@ -1123,13 +1123,12 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
 
     String? faceURL;
     try {
-      faceURL = OpenIM.iMManager.userInfo.faceURL;
+      faceURL = Zim.iMManager.userInfo.faceURL;
     } catch (_) {}
 
     final name = args.meetingName.isNotEmpty ? args.meetingName : title;
     try {
-      final message =
-          await OpenIM.iMManager.messageManager.createMeetingMessage(
+      final message = await Zim.iMManager.messageManager.createMeetingMessage(
         inviterUserID: myUserID,
         inviterNickname: myName,
         inviterFaceURL: faceURL,
@@ -1138,7 +1137,7 @@ class RtcCallLogic extends GetxController with WidgetsBindingObserver {
         start: DateTime.now().millisecondsSinceEpoch ~/ 1000,
         duration: 3600,
       );
-      await OpenIM.iMManager.messageManager.sendMessage(
+      await Zim.iMManager.messageManager.sendMessage(
         message: message,
         userID: peerUserID,
         groupID: hasGroup ? groupID : null,

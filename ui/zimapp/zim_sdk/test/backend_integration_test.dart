@@ -125,7 +125,7 @@ void main() {
       onKickedOffline: () {},
       onUserTokenExpired: () {},
     );
-    final initOk = await OpenIM.iMManager.initSDK(
+    final initOk = await Zim.iMManager.initSDK(
       platformID: 1,
       apiAddr: apiAddr,
       wsAddr: wsAddr,
@@ -133,15 +133,15 @@ void main() {
       listener: listener,
     );
     expect(initOk, isTrue);
-    final userInfo = await OpenIM.iMManager.login(userID: uidA, token: tokenA);
+    final userInfo = await Zim.iMManager.login(userID: uidA, token: tokenA);
     expect(userInfo.userID, uidA);
     loggedIn = true;
     await wsReady.future.timeout(const Duration(seconds: 5));
 
     // 5. send a text message A → B via the SDK
-    final msg = await OpenIM.iMManager.messageManager.createTextMessage(
+    final msg = await Zim.iMManager.messageManager.createTextMessage(
         text: 'it-pipeline-${DateTime.now().millisecondsSinceEpoch}');
-    final sent = await OpenIM.iMManager.messageManager.sendMessage(
+    final sent = await Zim.iMManager.messageManager.sendMessage(
       message: msg,
       offlinePushInfo: OfflinePushInfo(),
       userID: uidB,
@@ -164,7 +164,7 @@ void main() {
     expect(msgInfo['sendID'], uidA, reason: 'latest msg sent by A');
     expect(msgInfo['recvID'], uidB, reason: 'latest msg to B');
     expect(msgInfo['contentType'], 101, reason: 'text type');
-    final sdkConvs = await OpenIM.iMManager.conversationManager
+    final sdkConvs = await Zim.iMManager.conversationManager
         .getConversationListSplit(offset: 0, count: 10);
     expect(sdkConvs.map((c) => c.conversationID), contains(convID),
         reason: 'SDK conversation list must parse the REST rows');
@@ -204,7 +204,7 @@ void main() {
     editCopy.seq ??= maxSeq;
     editCopy.serverMsgID ??= sent.serverMsgID;
     editCopy.textElem!.content = editedText;
-    await OpenIM.iMManager.messageManager
+    await Zim.iMManager.messageManager
         .modifyMessage(conversationID: convID, message: editCopy);
     final pulledEdit = await httpPost(
         '/msg/pull_msg_by_seq',
@@ -253,7 +253,7 @@ void main() {
     // 10. real-time WS push: B sends while A is online
     final pushText = 'ws-push-${DateTime.now().millisecondsSinceEpoch}';
     final pushed = Completer<Message>();
-    await OpenIM.iMManager.messageManager
+    await Zim.iMManager.messageManager
         .setAdvancedMsgListener(OnAdvancedMsgListener(
       onRecvNewMessage: (msg) {
         if (msg.sendID == uidB && msg.textElem?.content == pushText) {
@@ -279,7 +279,7 @@ void main() {
 
     // cleanup
     if (loggedIn) {
-      await OpenIM.iMManager.logout();
+      await Zim.iMManager.logout();
     }
   });
 }

@@ -3,7 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../theme/app_tokens.dart';
 import '../../utils/auth/services/oauth_service_factory.dart';
@@ -99,7 +99,7 @@ class LoginPage extends StatelessWidget {
                   borderRadius: BorderRadius.circular(AppRadii.xl),
                   child: Image.asset(
                     ImageRes.loginLogo,
-                    package: 'openim_common',
+                    package: 'zim_common',
                     width: 76.w,
                     height: 76.w,
                     fit: BoxFit.cover,

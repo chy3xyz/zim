@@ -4,7 +4,7 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:get/get.dart';
 import '../../core/controller/im_controller.dart';
 import '../../core/im_callback.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:sprintf/sprintf.dart';
@@ -330,7 +330,7 @@ class _ConversationPageState extends State<ConversationPage> with RouteAware {
   Widget? _getMessageStatus(ConversationInfo info) {
     try {
       if (info.latestMsg == null ||
-          info.latestMsg!.sendID != OpenIM.iMManager.userID ||
+          info.latestMsg!.sendID != Zim.iMManager.userID ||
           !info.latestMsg!.isNormalMessage) {
         return null;
       }

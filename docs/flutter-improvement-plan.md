@@ -11,8 +11,8 @@
 ## 已实现（本仓库已合入，低风险）
 
 ### 1. 密钥配置化（安全 4→6）
-- `openim_common/lib/src/config.dart`：`webKey`/`webServerKey` 改为 **getter**，优先读 `DataSp`（`webKeyKey`/`webServerKeyKey`），回退默认值。
-- `openim_common/lib/src/utils/data_sp.dart`：新增两个持久化 key 常量。
+- `zim_common/lib/src/config.dart`：`webKey`/`webServerKey` 改为 **getter**，优先读 `DataSp`（`webKeyKey`/`webServerKeyKey`），回退默认值。
+- `zim_common/lib/src/utils/data_sp.dart`：新增两个持久化 key 常量。
 - **待做（Flutter 环境）**：`server_config` 页面加两个输入框（webKey/webServerKey），保存时
   `DataSp.putString(DataSp.webKeyKey, ...)` —— view 表单改动（无验证环境暂缓）。
 
@@ -42,7 +42,7 @@
 
 ### P0-2. 核心逻辑单测（测试 5→8）
 - `zim_sdk`（纯协议层）：消息编解码、会话列表排序、未读数计算 —— 契约测试 + 单元测试
-- `openim_common`：utils.dart（2045 行）中**纯函数**（时间格式化/头像名/URL 处理）抽单测
+- `zim_common`：utils.dart（2045 行）中**纯函数**（时间格式化/头像名/URL 处理）抽单测
 - chat_logic 拆分后：发送状态机（sending/success/failed）、@解析、回执推进逻辑抽纯函数单测
 - 目标：核心逻辑覆盖率 ≥ 40%（当前 ~0）
 

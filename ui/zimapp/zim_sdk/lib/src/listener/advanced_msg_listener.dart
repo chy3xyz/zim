@@ -16,7 +16,6 @@ class OnAdvancedMsgListener {
   Function(ChangedPinnedMsg msg)? onChangedPinnedMsg;
   Function(DeleteUserAllMsgsListenerMsg msg)? onDeleteUserAllMsgsInConv;
 
-
   /// Uniquely identifies
   String id;
 

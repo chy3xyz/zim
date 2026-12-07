@@ -19,8 +19,8 @@ abstraction.
 | `lib/pages/rtc/rtc_call_binding.dart` | GetX binding |
 | `lib/routes/app_routes.dart` | `AppRoutes.rtcCall = '/rtc_call'` |
 | `lib/routes/app_navigator.dart` | `startRtcCall` / `startGroupRtcMeeting` / `startJoinRtcMeeting` / `startInstantRtcMeeting` |
-| `openim_common/lib/src/apis.dart` | `Apis.rtc*` wrappers + `RtcApiException` |
-| `openim_common/lib/src/urls.dart` | `/rtc-meeting/*` URLs |
+| `zim_common/lib/src/apis.dart` | `Apis.rtc*` wrappers + `RtcApiException` |
+| `zim_common/lib/src/urls.dart` | `/rtc-meeting/*` URLs |
 
 ## Entry points
 

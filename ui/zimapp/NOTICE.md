@@ -5,7 +5,7 @@ This project (`ui/zimapp`) is derived from the OpenIM Flutter demo
 samples), licensed under the Apache License, Version 2.0.
 
 Modifications and additions in this repository — including the `zim_sdk`
-pure-Dart IM SDK package that replaces the native flutter_openim_sdk bindings
+pure-Dart IM SDK package that replaces the native OpenIM SDK (flutter) bindings
 with HTTP/JSON + WebSocket calls against the zim backend — are licensed under
 the MIT License (see the LICENSE file at the repository root).
 

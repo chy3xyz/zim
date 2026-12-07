@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:sprintf/sprintf.dart';
 
@@ -64,11 +64,11 @@ class GroupRequestsLogic extends GetxController {
 
   Future getApplicationListHelper() async {
     final list = await Future.wait([
-      OpenIM.iMManager.groupManager.getGroupApplicationListAsRecipient(
+      Zim.iMManager.groupManager.getGroupApplicationListAsRecipient(
         req: GetGroupApplicationListAsRecipientReq(
             offset: recipientOffset, count: count),
       ),
-      OpenIM.iMManager.groupManager.getGroupApplicationListAsApplicant(
+      Zim.iMManager.groupManager.getGroupApplicationListAsApplicant(
         req: GetGroupApplicationListAsApplicantReq(
             offset: applicantOffset, count: count),
       ),
@@ -130,11 +130,11 @@ class GroupRequestsLogic extends GetxController {
 
     // 查询邀请者的群成员信息
     if (map.isNotEmpty) {
-      await Future.wait(map.entries.map((e) => OpenIM.iMManager.groupManager
+      await Future.wait(map.entries.map((e) => Zim.iMManager.groupManager
           .getGroupMembersInfo(groupID: e.key, userIDList: e.value)
           .then((list) => memberList.assignAll(list))));
       // await Future.forEach<MapEntry>(map.entries, (element) {
-      //   OpenIM.iMManager.groupManager
+      //   Zim.iMManager.groupManager
       //       .getGroupMembersInfo(groupId: element.key, uidList: element.value)
       //       .then((list) => memberList.assignAll(list));
       // });
@@ -142,7 +142,7 @@ class GroupRequestsLogic extends GetxController {
 
     // 查询邀请者的用户信息
     if (inviterList.isNotEmpty) {
-      await OpenIM.iMManager.userManager
+      await Zim.iMManager.userManager
           .getUsersInfo(userIDList: inviterList)
           .then((list) => userInfoList
               .assignAll(list.map((e) => e.simpleUserInfo).toList()));
@@ -176,7 +176,7 @@ class GroupRequestsLogic extends GetxController {
   }
 
   void getJoinedGroup() {
-    OpenIM.iMManager.groupManager.getJoinedGroupList().then((list) {
+    Zim.iMManager.groupManager.getJoinedGroupList().then((list) {
       var map = <String, GroupInfo>{};
       for (var e in list) {
         map[e.groupID] = e;
@@ -227,7 +227,7 @@ class GroupRequestsLogic extends GetxController {
   void deleteGroupApplication(GroupApplicationInfo info) async {
     try {
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.groupManager.deleteGroupRequests(
+        asyncFunction: () => Zim.iMManager.groupManager.deleteGroupRequests(
           groupRequests: [
             DeleteGroupRequest(
                 groupID: info.groupID!, fromUserID: info.userID!),

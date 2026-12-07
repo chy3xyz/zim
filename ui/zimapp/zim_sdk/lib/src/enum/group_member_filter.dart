@@ -6,7 +6,7 @@ class GroupMemberFilter {
 
   static const admin = 2;
 
-  static const member  = 3;
+  static const member = 3;
 
   static const adminAndMember = 4;
 

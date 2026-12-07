@@ -1,7 +1,7 @@
 # Flutter dependency upgrade (December 2026)
 
-Scope: `ui/zimapp` and its local path packages (`zim_sdk`, `openim_common`,
-`openim_working_circle`, `openim_organization`).
+Scope: `ui/zimapp` and its local path packages (`zim_sdk`, `zim_common`,
+`zim_working_circle`, `zim_organization`).
 
 Environment (unchanged, deliberately):
 
@@ -28,7 +28,7 @@ Commands:
 ```bash
 cd ui/zimapp
 flutter pub get && flutter pub outdated
-# repeated in zim_sdk, openim_common, openim_working_circle, openim_organization
+# repeated in zim_sdk, zim_common, zim_working_circle, zim_organization
 ```
 
 Static checks / tests (before):
@@ -37,9 +37,9 @@ Static checks / tests (before):
 |---------|-------------------|----------------|
 | app (`ui/zimapp`) | 143 issues — 0 error / 46 warning / 97 info | 67 passed |
 | `zim_sdk` | 36 issues — 0 error / 30 warning / 6 info | 71 passed, 1 skipped¹ |
-| `openim_common` | 48 issues — 0 error / 48 info | 4 passed |
-| `openim_working_circle` | 6 issues — 0 error / 6 info | no tests |
-| `openim_organization` | 0 issues | no tests |
+| `zim_common` | 48 issues — 0 error / 48 info | 4 passed |
+| `zim_working_circle` | 6 issues — 0 error / 6 info | no tests |
+| `zim_organization` | 0 issues | no tests |
 
 ¹ `backend_integration_test.dart` skips when the zim backend is not listening
 on `http://localhost:10000`.
@@ -73,7 +73,7 @@ file was reconciled as part of this change.
 1. `flutter pub upgrade` (patch/minor inside existing constraints) in every
    package.
 2. `flutter pub upgrade --major-versions` in the app, then in
-   `openim_common`; coordinated root constraint bumps where a path package
+   `zim_common`; coordinated root constraint bumps where a path package
    raised a shared dependency (a path package's constraints are part of the
    app's resolution).
 3. After each batch: `flutter pub get` → `dart analyze` → `flutter test`.
@@ -159,7 +159,7 @@ reports “No changes” for every package.
    `false`. `AndroidAuthMessages`/`IOSAuthMessages` only expose
    `signInHint` / `signInTitle` / `cancelButton` (plus
    `localizedFallbackTitle` on iOS).
-   - `openim_common/lib/src/utils/utils.dart`: pass `biometricOnly: true`
+   - `zim_common/lib/src/utils/utils.dart`: pass `biometricOnly: true`
      directly, trim the unsupported message fields, and catch
      `LocalAuthException` to keep the previous `bool` contract for the lock
      screen / biometric toggle call sites.
@@ -196,7 +196,7 @@ those APIs are used later, add
 
 `wechat_assets_picker` 10.1.3 (git HEAD) now also pulls
 `video_player_media_kit` + `media_kit_video`; the app already ships
-`media_kit`/`media_kit_video` through `openim_common`, so this adds no new
+`media_kit`/`media_kit_video` through `zim_common`, so this adds no new
 toolchain requirement, but it does grow the media plugin set.
 
 ## 6. Verification (after)
@@ -204,15 +204,15 @@ toolchain requirement, but it does grow the media plugin set.
 All commands run from `ui/zimapp`:
 
 ```bash
-for p in . zim_sdk openim_common openim_working_circle openim_organization; do
+for p in . zim_sdk zim_common zim_working_circle zim_organization; do
   (cd "$p" && flutter pub get)
 done
 flutter analyze --no-pub            # 0 errors
 (cd zim_sdk && flutter analyze --no-pub)
-(cd openim_common && flutter analyze --no-pub)
+(cd zim_common && flutter analyze --no-pub)
 flutter test                        # app
 (cd zim_sdk && flutter test)
-(cd openim_common && flutter test)
+(cd zim_common && flutter test)
 flutter build bundle --debug        # full-app kernel compile
 dart format --output=none --set-exit-if-changed <changed dart files>
 ```
@@ -225,12 +225,12 @@ Results:
 | `flutter build bundle --debug` | exit 0 (whole app compiles, not just test-reachable code) |
 | app analyze | 143 issues — **0 error** / 46 warning / 97 info (identical to baseline) |
 | `zim_sdk` analyze | 36 issues — **0 error** / 30 warning / 6 info (identical) |
-| `openim_common` analyze | 48 issues — **0 error** / 48 info (identical) |
-| `openim_working_circle` analyze | 6 issues — **0 error** / 6 info (identical) |
-| `openim_organization` analyze | 0 issues |
+| `zim_common` analyze | 48 issues — **0 error** / 48 info (identical) |
+| `zim_working_circle` analyze | 6 issues — **0 error** / 6 info (identical) |
+| `zim_organization` analyze | 0 issues |
 | app tests | **67 passed** |
 | `zim_sdk` tests | **71 passed, 1 skipped** (backend E2E, needs localhost:10000) |
-| `openim_common` tests | **4 passed** |
+| `zim_common` tests | **4 passed** |
 | `dart format --set-exit-if-changed` on changed files | 0 changed |
 
 Warning/info locations are line-for-line identical to the baseline (diffed by
@@ -282,7 +282,7 @@ They fall into four buckets.
 | `path_provider` | 2.1.5 | 2.1.6 | Dart 3.10 / Flutter 3.38 |
 | `build_runner` | 2.4.13 | 2.17.1 | Dart 3.11 |
 
-openim_common-only examples: `record` 6.2.1 → 7.2.0, `chewie` 1.13.1 → 1.18.1,
+zim_common-only examples: `record` 6.2.1 → 7.2.0, `chewie` 1.13.1 → 1.18.1,
 `video_player` 2.10.1 → 2.14.1, `qr_code_scanner_plus` 2.1.2 → 2.5.0,
 `syncfusion_flutter_*` 35.1.43 → 35.2.15, `emoji_picker_flutter` 4.4.0 → 4.5.4,
 `flutter_keyboard_visibility` 6.0.0 → 7.0.1, `flutter_picker_plus` 1.5.6 → 1.6.0
@@ -325,30 +325,30 @@ cd ui/zimapp
 
 git checkout -- \
   pubspec.yaml pubspec.lock versions.yaml \
-  openim_common/pubspec.yaml openim_working_circle/pubspec.yaml \
+  zim_common/pubspec.yaml zim_working_circle/pubspec.yaml \
   zim_sdk/pubspec.yaml zim_sdk/pubspec.lock \
   android/app/build.gradle \
   lib/core/controller/app_controller.dart \
   lib/utils/upgrade_manager.dart \
   lib/pages/home/home_view.dart \
   lib/pages/chat/chat_send_logic.dart \
-  openim_common/lib/src/utils/utils.dart
+  zim_common/lib/src/utils/utils.dart
 
-for p in . zim_sdk openim_common openim_working_circle openim_organization; do
+for p in . zim_sdk zim_common zim_working_circle zim_organization; do
   (cd "$p" && flutter pub get)
 done
 ```
 
 Notes:
 
-- `openim_common`, `openim_working_circle` and `openim_organization` do not
+- `zim_common`, `zim_working_circle` and `zim_organization` do not
   track `pubspec.lock` (gitignored); `flutter pub get` regenerates them.
 - `zim_sdk/pubspec.lock` **is** tracked and must be restored with the rest.
 - If only one package misbehaves, revert its pubspec constraint and run
   `flutter pub get`; for shared packages (`file_picker`, `image_cropper`,
   `local_auth`, `open_filex`, `package_info_plus`, `font_awesome_flutter`,
-  `animate_do`) revert **both** the app and `openim_common`/
-  `openim_working_circle` entries together.
+  `animate_do`) revert **both** the app and `zim_common`/
+  `zim_working_circle` entries together.
 - The `desugar_jdk_libs` 2.0.4 line can be restored on its own if
   `flutter_local_notifications` is rolled back.
 

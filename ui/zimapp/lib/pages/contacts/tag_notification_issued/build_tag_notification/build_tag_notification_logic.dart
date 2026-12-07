@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/cupertino.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../routes/app_navigator.dart';
@@ -59,7 +59,7 @@ class BuildTagNotificationLogic extends GetxController {
 
   Future<void> sendSoundNotification(int sec, String path) async {
     await LoadingView.singleton.wrap(asyncFunction: () async {
-      final result = await OpenIM.iMManager.uploadFile(
+      final result = await Zim.iMManager.uploadFile(
         id: const Uuid().v4(),
         filePath: path,
         fileName: path,

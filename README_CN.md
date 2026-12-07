@@ -160,7 +160,7 @@ curl -fsS http://localhost:10000/ready
 将 OpenIM 客户端指向 `http://localhost:10000` 与 `ws://localhost:10001`：
 
 ```dart
-OpenIM.iMManager.initSDK(
+Zim.iMManager.initSDK(
   apiAddr: 'http://localhost:10000',
   wsAddr:  'ws://localhost:10001',
   platformID: 1, // iOS=1，Android=2，Web=5

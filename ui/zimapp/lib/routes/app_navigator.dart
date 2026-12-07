@@ -1,6 +1,6 @@
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../pages/chat/chat_binding.dart';
 import '../pages/chat/chat_setup/search_chat_history/multimedia/multimedia_logic.dart';
@@ -55,8 +55,8 @@ class AppNavigator {
     String? userID;
     String? nickname;
     try {
-      userID = OpenIM.iMManager.userID;
-      nickname = OpenIM.iMManager.userInfo.nickname;
+      userID = Zim.iMManager.userID;
+      nickname = Zim.iMManager.userInfo.nickname;
     } catch (_) {}
     return (userID: userID, nickname: nickname);
   }
@@ -100,7 +100,7 @@ class AppNavigator {
     var invitees = inviteeIDs;
     if (invitees == null) {
       try {
-        final members = await OpenIM.iMManager.groupManager
+        final members = await Zim.iMManager.groupManager
             .getGroupMemberList(groupID: groupID);
         final self = _rtcSelfIdentity().userID;
         invitees = members

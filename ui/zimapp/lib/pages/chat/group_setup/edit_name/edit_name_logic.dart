@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/chat/group_setup/group_setup_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 enum EditNameType {
   myGroupMemberNickname,
@@ -43,13 +43,13 @@ class EditGroupNameLogic extends GetxController {
     }
     await LoadingView.singleton.wrap(asyncFunction: () async {
       if (type == EditNameType.groupNickname) {
-        await OpenIM.iMManager.groupManager.setGroupInfo(GroupInfo(
+        await Zim.iMManager.groupManager.setGroupInfo(GroupInfo(
             groupID: groupSetupLogic.groupInfo.value.groupID,
             groupName: inputCtrl.text.trim()));
       } else if (type == EditNameType.myGroupMemberNickname) {
-        await OpenIM.iMManager.groupManager.setGroupMemberNickname(
+        await Zim.iMManager.groupManager.setGroupMemberNickname(
           groupID: groupSetupLogic.groupInfo.value.groupID,
-          userID: OpenIM.iMManager.userID,
+          userID: Zim.iMManager.userID,
           groupNickname: inputCtrl.text.trim(),
         );
       }

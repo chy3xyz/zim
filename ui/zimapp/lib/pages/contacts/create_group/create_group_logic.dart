@@ -4,7 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../routes/app_navigator.dart';
 import '../../conversation/conversation_logic.dart';
@@ -40,7 +40,7 @@ class CreateGroupLogic extends GetxController {
     if (allList.length > 2) {
       // convertMemberRole(UserInfo u) => GroupMemberRole(userID: u.userID);
       var info = await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.groupManager.createGroup(
+        asyncFunction: () => Zim.iMManager.groupManager.createGroup(
           groupInfo: GroupInfo(
             groupID: '',
             groupName: groupName,
@@ -48,7 +48,7 @@ class CreateGroupLogic extends GetxController {
             groupType: GroupType.work,
           ),
           memberUserIDs: allList
-              .where((e) => e.userID != OpenIM.iMManager.userID)
+              .where((e) => e.userID != Zim.iMManager.userID)
               .map((e) => e.userID!)
               .toList(),
         ),

@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/chat/group_setup/edit_name/edit_name_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:sprintf/sprintf.dart';
 import 'package:synchronized/synchronized.dart';
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
@@ -47,12 +47,11 @@ class GroupSetupLogic extends GetxController {
     if (Get.arguments['conversationInfo'] != null) {
       conversationInfo = Rx(Get.arguments['conversationInfo']);
     } else {
-      final temp = await OpenIM.iMManager.conversationManager
-          .getOneConversation(
-              sourceID: chatLogic.conversationInfo.isGroupChat
-                  ? chatLogic.conversationInfo.groupID!
-                  : chatLogic.conversationInfo.userID!,
-              sessionType: chatLogic.conversationInfo.conversationType!);
+      final temp = await Zim.iMManager.conversationManager.getOneConversation(
+          sourceID: chatLogic.conversationInfo.isGroupChat
+              ? chatLogic.conversationInfo.groupID!
+              : chatLogic.conversationInfo.userID!,
+          sessionType: chatLogic.conversationInfo.conversationType!);
       conversationInfo = Rx(temp);
     }
     groupInfo = Rx(_defaultGroupInfo);
@@ -128,7 +127,7 @@ class GroupSetupLogic extends GetxController {
     });
     _mASub = imLogic.memberAddedSubject.listen((e) async {
       if (e.groupID == groupInfo.value.groupID) {
-        if (e.userID == OpenIM.iMManager.userID) {
+        if (e.userID == Zim.iMManager.userID) {
           isJoinedGroup.value = true;
           _queryAllInfo();
         } else {
@@ -138,7 +137,7 @@ class GroupSetupLogic extends GetxController {
     });
     _mDSub = imLogic.memberDeletedSubject.listen((e) {
       if (e.groupID == groupInfo.value.groupID) {
-        if (e.userID == OpenIM.iMManager.userID) {
+        if (e.userID == Zim.iMManager.userID) {
           isJoinedGroup.value = false;
         } else {
           memberList.removeWhere((element) => element.userID == e.userID);
@@ -178,8 +177,8 @@ class GroupSetupLogic extends GetxController {
       );
 
   GroupMembersInfo get _defaultMemberInfo => GroupMembersInfo(
-        userID: OpenIM.iMManager.userID,
-        nickname: OpenIM.iMManager.userInfo.nickname,
+        userID: Zim.iMManager.userID,
+        nickname: Zim.iMManager.userInfo.nickname,
       );
 
   bool get isOwnerOrAdmin => isOwner || isAdmin;
@@ -187,7 +186,7 @@ class GroupSetupLogic extends GetxController {
   bool get isAdmin =>
       myGroupMembersInfo.value.roleLevel == GroupRoleLevel.admin;
 
-  bool get isOwner => groupInfo.value.ownerUserID == OpenIM.iMManager.userID;
+  bool get isOwner => groupInfo.value.ownerUserID == Zim.iMManager.userID;
 
   bool get isPinned => conversationInfo.value.isPinned == true;
 
@@ -205,7 +204,7 @@ class GroupSetupLogic extends GetxController {
       myGroupMembersInfo.value.roleLevel != GroupRoleLevel.member;
 
   void _checkIsJoinedGroup() async {
-    isJoinedGroup.value = await OpenIM.iMManager.groupManager.isJoinedGroup(
+    isJoinedGroup.value = await Zim.iMManager.groupManager.isJoinedGroup(
       groupID: groupInfo.value.groupID,
     );
     _queryAllInfo();
@@ -220,7 +219,7 @@ class GroupSetupLogic extends GetxController {
   }
 
   Future<void> getGroupMembers() async {
-    var list = await OpenIM.iMManager.groupManager.getGroupMemberList(
+    var list = await Zim.iMManager.groupManager.getGroupMemberList(
       groupID: groupInfo.value.groupID,
       count: 10,
     );
@@ -228,7 +227,7 @@ class GroupSetupLogic extends GetxController {
   }
 
   Future<void> getGroupInfo() async {
-    var list = await OpenIM.iMManager.groupManager.getGroupsInfo(
+    var list = await Zim.iMManager.groupManager.getGroupsInfo(
       groupIDList: [groupInfo.value.groupID],
     );
     var value = list.firstOrNull;
@@ -238,9 +237,9 @@ class GroupSetupLogic extends GetxController {
   }
 
   Future<void> getMyGroupMemberInfo() async {
-    final list = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+    final list = await Zim.iMManager.groupManager.getGroupMembersInfo(
       groupID: groupInfo.value.groupID,
-      userIDList: [OpenIM.iMManager.userID],
+      userIDList: [Zim.iMManager.userID],
     );
     final info = list.firstOrNull;
     if (null != info) {
@@ -304,7 +303,7 @@ class GroupSetupLogic extends GetxController {
     String? introduction,
     String? faceUrl,
   }) =>
-      OpenIM.iMManager.groupManager.setGroupInfo(GroupInfo(
+      Zim.iMManager.groupManager.setGroupInfo(GroupInfo(
         groupID: groupInfo.value.groupID,
         groupName: groupName,
         notification: notification,
@@ -370,8 +369,7 @@ class GroupSetupLogic extends GetxController {
 
   void _removeConversation() async {
     // 删除群会话
-    await OpenIM.iMManager.conversationManager
-        .deleteConversationAndDeleteAllMsg(
+    await Zim.iMManager.conversationManager.deleteConversationAndDeleteAllMsg(
       conversationID: conversationInfo.value.conversationID,
     );
 
@@ -386,7 +384,7 @@ class GroupSetupLogic extends GetxController {
         ));
         if (confirm == true) {
           // transferGroup();
-          await OpenIM.iMManager.groupManager.dismissGroup(
+          await Zim.iMManager.groupManager.dismissGroup(
             groupID: groupInfo.value.groupID,
           );
           // 删除群会话
@@ -400,7 +398,7 @@ class GroupSetupLogic extends GetxController {
         ));
         if (confirm == true) {
           // 退群
-          await OpenIM.iMManager.groupManager.quitGroup(
+          await Zim.iMManager.groupManager.quitGroup(
             groupID: groupInfo.value.groupID,
           );
           // 删除群会话
@@ -458,7 +456,7 @@ class GroupSetupLogic extends GetxController {
 
   void toggleTopChat() async {
     await LoadingView.singleton.wrap(
-      asyncFunction: () => OpenIM.iMManager.conversationManager.pinConversation(
+      asyncFunction: () => Zim.iMManager.conversationManager.pinConversation(
         conversationID: conversationID,
         isPinned: !isPinned,
       ),
@@ -468,7 +466,7 @@ class GroupSetupLogic extends GetxController {
   void toggleNotDisturb() {
     LoadingView.singleton.wrap(
         asyncFunction: () =>
-            OpenIM.iMManager.conversationManager.setConversationRecvMessageOpt(
+            Zim.iMManager.conversationManager.setConversationRecvMessageOpt(
               conversationID: conversationID,
               status: !isNotDisturb ? 2 : 0,
             ));
@@ -480,8 +478,7 @@ class GroupSetupLogic extends GetxController {
       rightText: StrRes.clearAll,
     ));
     if (confirm == true) {
-      await OpenIM.iMManager.conversationManager
-          .clearConversationAndDeleteAllMsg(
+      await Zim.iMManager.conversationManager.clearConversationAndDeleteAllMsg(
         conversationID: conversationID,
       );
       chatLogic.clearAllMessage();
@@ -499,7 +496,7 @@ class GroupSetupLogic extends GetxController {
     if (list is List<String>) {
       try {
         await LoadingView.singleton.wrap(
-          asyncFunction: () => OpenIM.iMManager.groupManager.inviteUserToGroup(
+          asyncFunction: () => Zim.iMManager.groupManager.inviteUserToGroup(
             groupID: groupInfo.value.groupID,
             userIDList: list,
             reason: 'Come on baby',
@@ -582,7 +579,7 @@ class GroupSetupLogic extends GetxController {
       await LoadingView.singleton.wrap(
         asyncFunction: () async {
           await LoadingView.singleton.wrap(
-            asyncFunction: () => OpenIM.iMManager.groupManager.kickGroupMember(
+            asyncFunction: () => Zim.iMManager.groupManager.kickGroupMember(
               groupID: groupInfo.value.groupID,
               userIDList: membersID,
               reason: '',
@@ -590,7 +587,7 @@ class GroupSetupLogic extends GetxController {
           );
 
           await Future.wait(membersID.map((memberID) {
-            return OpenIM.iMManager.messageManager.deleteUserAllMessagesInConv(
+            return Zim.iMManager.messageManager.deleteUserAllMessagesInConv(
               conversationID: conversationID,
               userID: memberID,
             );
@@ -606,7 +603,7 @@ class GroupSetupLogic extends GetxController {
   Future _kickMembers(List<String> membersID) async {
     try {
       await LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.groupManager.kickGroupMember(
+        asyncFunction: () => Zim.iMManager.groupManager.kickGroupMember(
           groupID: groupInfo.value.groupID,
           userIDList: membersID,
           reason: '',
@@ -645,7 +642,7 @@ class GroupSetupLogic extends GetxController {
 
   void toggleDestructMessage() {
     LoadingView.singleton.wrap(asyncFunction: () async {
-      await OpenIM.iMManager.conversationManager.setConversationIsMsgDestruct(
+      await Zim.iMManager.conversationManager.setConversationIsMsgDestruct(
         conversationID: conversationID,
         isMsgDestruct: !isMsgDestruct,
       );
@@ -685,7 +682,7 @@ class GroupSetupLogic extends GetxController {
 
   void setConversationMsgDestructTime(int duration) {
     LoadingView.singleton.wrap(
-        asyncFunction: () => OpenIM.iMManager.conversationManager
+        asyncFunction: () => Zim.iMManager.conversationManager
             .setConversationMsgDestructTime(
                 conversationID: conversationID, duration: duration));
   }

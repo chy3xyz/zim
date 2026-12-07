@@ -1,5 +1,5 @@
 name: zim_sdk
-description: Pure-Dart IM SDK for zim backend. Replaces flutter_openim_sdk native bindings with HTTP/JSON + WebSocket.
+description: Pure-Dart IM SDK for zim backend. Replaces the native OpenIM SDK (flutter) bindings with HTTP/JSON + WebSocket.
 version: 0.1.0
 publish_to: "none"
 

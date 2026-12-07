@@ -261,8 +261,8 @@ class GroupMessageReadMembers {
         readMembers = (json['readMembers'] is List)
             ? (json['readMembers'] as List)
                 .whereType<Map>()
-                .map((e) =>
-                    GroupMessageReadMember.fromJson(Map<String, dynamic>.from(e)))
+                .map((e) => GroupMessageReadMember.fromJson(
+                    Map<String, dynamic>.from(e)))
                 .toList()
             : <GroupMessageReadMember>[];
 

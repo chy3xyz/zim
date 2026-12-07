@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../../core/controller/im_controller.dart';
 
@@ -66,7 +66,7 @@ class EditMyInfoLogic extends GetxController {
     if (editAttr == EditAttr.nickname) {
       await LoadingView.singleton.wrap(
         asyncFunction: () => Apis.updateUserInfo(
-          userID: OpenIM.iMManager.userID,
+          userID: Zim.iMManager.userID,
           nickname: value,
         ),
       );
@@ -76,7 +76,7 @@ class EditMyInfoLogic extends GetxController {
     } else if (editAttr == EditAttr.mobile) {
       await LoadingView.singleton.wrap(
         asyncFunction: () => Apis.updateUserInfo(
-          userID: OpenIM.iMManager.userID,
+          userID: Zim.iMManager.userID,
           phoneNumber: value,
         ),
       );
@@ -90,7 +90,7 @@ class EditMyInfoLogic extends GetxController {
       }
       await LoadingView.singleton.wrap(
         asyncFunction: () => Apis.updateUserInfo(
-          userID: OpenIM.iMManager.userID,
+          userID: Zim.iMManager.userID,
           email: value,
         ),
       );

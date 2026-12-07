@@ -54,7 +54,7 @@ class GroupProfilePanelLogic extends GetxController {
       }
     } else if (value is GroupMembersInfo) {
       if (value.groupID == groupInfo.value.groupID &&
-          value.userID == OpenIM.iMManager.userID) {
+          value.userID == Zim.iMManager.userID) {
         if (!isJoined.value) {
           isJoined.value = true;
           _getGroupInfo();
@@ -65,7 +65,7 @@ class GroupProfilePanelLogic extends GetxController {
   }
 
   Future<void> _getGroupInfo() async {
-    var list = await OpenIM.iMManager.groupManager.getGroupsInfo(
+    var list = await Zim.iMManager.groupManager.getGroupsInfo(
       groupIDList: [groupInfo.value.groupID],
     );
     var info = list.firstOrNull;
@@ -81,13 +81,13 @@ class GroupProfilePanelLogic extends GetxController {
   }
 
   Future<void> _checkGroup() async {
-    isJoined.value = await OpenIM.iMManager.groupManager.isJoinedGroup(
+    isJoined.value = await Zim.iMManager.groupManager.isJoinedGroup(
       groupID: groupInfo.value.groupID,
     );
   }
 
   Future<void> _getMembers() async {
-    var list = await OpenIM.iMManager.groupManager.getGroupMemberList(
+    var list = await Zim.iMManager.groupManager.getGroupMemberList(
       groupID: groupInfo.value.groupID,
       count: 10,
     );
@@ -104,7 +104,7 @@ class GroupProfilePanelLogic extends GetxController {
       );
     } else {
       // final result =
-      //     await OpenIM.iMManager.groupManager.getSendGroupApplicationList();
+      //     await Zim.iMManager.groupManager.getSendGroupApplicationList();
       // final elem =
       //     result.firstWhereOrNull((e) => e.groupID == info.value.groupID);
       // if (elem == null) {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_backdrop.dart';
@@ -60,7 +60,7 @@ class SplashPage extends StatelessWidget {
                     borderRadius: BorderRadius.circular(AppRadii.xl),
                     child: Image.asset(
                       ImageRes.splashLogo,
-                      package: 'openim_common',
+                      package: 'zim_common',
                       width: 96,
                       height: 96,
                       fit: BoxFit.cover,

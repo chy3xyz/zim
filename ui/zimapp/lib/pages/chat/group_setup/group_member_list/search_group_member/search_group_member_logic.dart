@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/pages/chat/group_setup/group_setup_logic.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:sprintf/sprintf.dart';
 
@@ -123,7 +123,7 @@ class SearchGroupMemberLogic extends GetxController {
     required int offset,
   }) async {
     try {
-      return await OpenIM.iMManager.groupManager.searchGroupMembers(
+      return await Zim.iMManager.groupManager.searchGroupMembers(
         groupID: groupInfo.groupID,
         isSearchMemberNickname: true,
         isSearchUserID: true,
@@ -199,7 +199,7 @@ class SearchGroupMemberLogic extends GetxController {
       case GroupMemberOpType.at:
       case GroupMemberOpType.call:
         // Hide current user for these operations
-        return member.userID == OpenIM.iMManager.userID;
+        return member.userID == Zim.iMManager.userID;
 
       case GroupMemberOpType.del:
         return _shouldHideMemberForDeletion(member);

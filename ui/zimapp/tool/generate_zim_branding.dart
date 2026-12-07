@@ -146,6 +146,6 @@ void main() {
   }
 
   // In-app login and splash marks.
-  _writeWebp('openim_common/assets/images/ic_login_logo.webp', master, 512);
-  _writeWebp('openim_common/assets/images/ic_splash_logo.webp', master, 512);
+  _writeWebp('zim_common/assets/images/ic_login_logo.webp', master, 512);
+  _writeWebp('zim_common/assets/images/ic_splash_logo.webp', master, 512);
 }

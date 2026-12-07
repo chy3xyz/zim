@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../core/controller/app_controller.dart';
@@ -21,8 +21,7 @@ class AboutUsLogic extends GetxController {
     final appName = packageInfo.appName;
     final buildNumber = packageInfo.buildNumber;
 
-    displayVersion.value =
-        '$appName $version+$buildNumber SDK: ${OpenIM.version}';
+    displayVersion.value = '$appName $version+$buildNumber SDK: ${Zim.version}';
   }
 
   void checkUpdate() {
@@ -36,7 +35,7 @@ class AboutUsLogic extends GetxController {
 
   void uploadLogs([int line = 0]) async {
     EasyLoading.showProgress(0);
-    await OpenIM.iMManager.uploadLogs(line: line);
+    await Zim.iMManager.uploadLogs(line: line);
     EasyLoading.dismiss();
   }
 

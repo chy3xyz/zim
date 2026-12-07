@@ -2,7 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 
 import '../../select_contacts/select_contacts_logic.dart';
 

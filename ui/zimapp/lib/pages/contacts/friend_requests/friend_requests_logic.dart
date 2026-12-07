@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:zim_sdk/zim_sdk.dart';
 import 'package:get/get.dart';
 import 'package:openim/routes/app_navigator.dart';
-import 'package:openim_common/openim_common.dart';
+import 'package:zim_common/zim_common.dart';
 import 'package:pull_to_refresh_new/pull_to_refresh.dart';
 import 'package:sprintf/sprintf.dart';
 
@@ -57,11 +57,11 @@ class FriendRequestsLogic extends GetxController {
   /// 获取好友申请列表
   Future<void> _getFriendRequestsList() async {
     final list = await Future.wait([
-      OpenIM.iMManager.friendshipManager.getFriendApplicationListAsRecipient(
+      Zim.iMManager.friendshipManager.getFriendApplicationListAsRecipient(
         req: GetFriendApplicationListAsRecipientReq(
             offset: recipientOffset, count: count),
       ),
-      OpenIM.iMManager.friendshipManager.getFriendApplicationListAsApplicant(
+      Zim.iMManager.friendshipManager.getFriendApplicationListAsApplicant(
         req: GetFriendApplicationListAsApplicantReq(
             offset: applicantOffset, count: count),
       ),
@@ -120,7 +120,7 @@ class FriendRequestsLogic extends GetxController {
   }
 
   bool isISendRequest(FriendApplicationInfo info) =>
-      info.fromUserID == OpenIM.iMManager.userID;
+      info.fromUserID == Zim.iMManager.userID;
 
   /// 接受好友申请
   void acceptFriendApplication(FriendApplicationInfo info) =>
@@ -132,7 +132,7 @@ class FriendRequestsLogic extends GetxController {
   void refuseFriendApplication(FriendApplicationInfo info) async {}
 
   void toChat(String userID) {
-    OpenIM.iMManager.conversationManager
+    Zim.iMManager.conversationManager
         .getOneConversation(
             sourceID: userID, sessionType: ConversationType.single)
         .then((value) {
@@ -147,7 +147,7 @@ class FriendRequestsLogic extends GetxController {
     try {
       await LoadingView.singleton.wrap(
         asyncFunction: () =>
-            OpenIM.iMManager.friendshipManager.deleteFriendRequests(
+            Zim.iMManager.friendshipManager.deleteFriendRequests(
           friendRequests: [
             DeleteFriendRequest(
                 fromUserID: info.fromUserID!, toUserID: info.toUserID!)
