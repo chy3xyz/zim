@@ -216,6 +216,8 @@ base compose file.
 
 A backup you have not restored is a hypothesis. Run this drill against a
 **scratch data directory and a scratch port**; it never touches the primary.
+The Docker overlay variant of this drill (second container, WAL-G archive
+volume, published scratch port) is recorded in §12.
 
 ### 6.1 Capture a target time
 
@@ -377,7 +379,8 @@ Prometheus example using `postgres_exporter`:
   队列存在、`archive_mode=on`，`pg_switch_wal()` 后
   `pg_stat_archiver.archived_count` 增长且最后归档 WAL 非空。验证时发现并修正
   默认 `WALG_FILE_PREFIX`：WAL-G v3 的 FS 后端只接受纯路径，`file:///...` 会被
-  当作字面目录名（此前默认值会导致归档全部失败）。
+  当作字面目录名（此前默认值会导致归档全部失败）。**完整恢复演练见 §12**
+  （base backup + 第二容器 + `recovery_target_time`，2026-12-07 实测通过）。
 
 ## 11. 本地演练记录（2026-12-04，文件归档）
 
@@ -567,3 +570,314 @@ rm -rf /tmp/zim_pitr_restore /tmp/zim_wal_archive
   `pg_stat_archiver.last_archived_wal`，避免恢复因缺段提前失败。
 - 未覆盖：WAL-G / S3（无 bucket 凭据）、1 TB 级数据量、跨主机恢复。生产前
   仍需按 §6 在备用主机用 WAL-G 复跑一次，并把本节的耗时替换为实测 RTO。
+
+## 12. Docker 恢复演练（2026-12-07，WAL-G 叠加镜像）
+
+> 目的：在完整的 Docker 叠加栈（`docker-compose.yaml` + PGMQ overlay + PITR
+> overlay）上演练 §6 的流程——WAL-G 连续归档、`basebackup.sh` base backup、
+> **第二个容器**按 `recovery_target_time` 恢复。主实例、恢复实例和归档卷
+> 完全隔离，不触碰宿主机 PostgreSQL。
+>
+> 环境：macOS 15.7.7 / Docker 29.8.2（OrbStack）。镜像
+> `zim-postgres-pitr:16`（`sha256:bed38aeaac3d382b9f7f2749d362ae64c4c2458f1e1195471eb4aa648f2a518b`）
+> = PGMQ `pg16-pgmq:v1.13.2` + PostgreSQL 16.16 + WAL-G v3.0.5。恢复卷
+> `zim_pitr_restore_pgdata`，发布端口 `127.0.0.1:55433 -> 5432`。
+>
+> 结论：**通过**。目标时间 `2026-12-07 14:27:42+00`（两个标记之间）：
+> marker 1 存在、marker 2 不存在、`pg_is_in_recovery()=false`、timeline 2。
+> 103.9 MB 数据从 `backup-fetch` 到 promote 约 30 s。
+
+### 12.1 启动叠加栈（全新卷）
+
+```bash
+cd /Users/cborli/ws_zig/zim
+# 仅演练用值；ZIM_JWT_SECRET 需 >= 32 字节，否则新版本会拒绝启动
+export POSTGRES_PASSWORD=zimdrillpass
+export ZIM_JWT_SECRET=drill0123456789abcdef0123456789abcdef0123456789
+
+dc() {
+  docker compose \
+    -f docker-compose.yaml \
+    -f docker-compose.pgmq.yaml \
+    -f docker-compose.pitr.yaml "$@"
+}
+
+dc up -d --wait
+dc ps
+```
+
+演练前 `docker volume ls` 中没有 `zim_*` 卷，因此 `up` 创建的都是空卷。
+实际输出（健康检查通过后才返回）：
+
+```text
+NAME             IMAGE                  STATUS                    PORTS
+zim-postgres-1   zim-postgres-pitr:16   Up 32 seconds (healthy)   5432/tcp
+zim-zim-1        zim:local              Up 25 seconds (healthy)   0.0.0.0:10000-10001->10000-10001/tcp
+```
+
+归档与 PGMQ 自检：
+
+```bash
+dc exec -T postgres sh -c \
+  'wal-g --version; psql -U zim -d zim -Atc "show archive_mode; show archive_command;"'
+dc exec -T postgres psql -U zim -d zim -Atc \
+  "select extversion from pg_extension where extname='pgmq';
+   select queue_name from pgmq.list_queues();"
+```
+
+```text
+wal-g version v3.0.5	94bf839	2025.01.10_13:14:27	PostgreSQL
+on
+wal-g wal-push %p
+1.13.2
+push_notification
+offline_push
+```
+
+### 12.2 演练库与 base backup
+
+```bash
+dc exec -T postgres psql -U zim -d postgres -v ON_ERROR_STOP=1 \
+  -c "DROP DATABASE IF EXISTS pitr_drill;" \
+  -c "CREATE DATABASE pitr_drill;"
+dc exec -T postgres psql -U zim -d pitr_drill -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE markers(
+        id int primary key,
+        note text not null,
+        created timestamptz not null default clock_timestamp());"
+```
+
+base backup 使用仓库内的 `basebackup.sh`。**本次实际命令**是在 postgres
+容器内执行（`bash -s` 从 stdin 读脚本）：
+
+```bash
+dc exec -T postgres \
+  env PGDATA=/var/lib/postgresql/data PGUSER=zim PGHOST=/var/run/postgresql \
+  bash -s < deploy/postgres/pitr/basebackup.sh
+```
+
+```text
+[pitr] base backup (wal-g backup-push) starting
+INFO: ... Calling pg_start_backup()
+INFO: ... Finished writing part 3.
+INFO: ... Wrote backup with name base_000000010000000000000003 to storage default
+[pitr] switching WAL segment (bounds the recovery point)
+[pitr] verifying backup is listed in the repository
+[pitr] base backup complete
+```
+
+`wal-g backup-list` 确认（base backup 停止时间 `2026-12-07T14:27:30Z`）：
+
+```text
+backup_name                   modified             wal_file_name            storage_name
+base_000000010000000000000003 2026-12-07T14:27:30Z 000000010000000000000003 default
+```
+
+> **顺序说明（与任务书的差异）**：base backup 必须在 marker 1/2 **之前**。
+> PostgreSQL 只能从 base backup 的起点向后重放，目标时间早于备份起点时
+> 无法"倒带"——若先写两个 marker 再备份，恢复结果必然包含 marker 2。
+> §12.3 因此接在 §12.2 之后。这是 PITR 的物理约束，不是脚本缺陷。
+
+### 12.3 写入标记并强制归档 WAL
+
+```bash
+# marker 1
+dc exec -T postgres psql -U zim -d pitr_drill -At -v ON_ERROR_STOP=1 \
+  -c "insert into markers(id,note) values (1,'before-target')
+      returning id||'|'||created;"
+dc exec -T postgres psql -U zim -d postgres -At -c "select pg_switch_wal();"
+
+# 等待 pg_stat_archiver.last_archived_wal 追上刚切换的段（...0004）
+for i in $(seq 1 30); do
+  last=$(dc exec -T postgres psql -U zim -d postgres -At \
+    -c "select last_archived_wal from pg_stat_archiver;")
+  echo "$last"
+  [ "$last" = "000000010000000000000004" ] && break
+  sleep 1
+done
+
+sleep 3   # 拉开两个 marker 的提交时间，留出目标时间窗口
+
+# marker 2
+dc exec -T postgres psql -U zim -d pitr_drill -At -v ON_ERROR_STOP=1 \
+  -c "insert into markers(id,note) values (2,'after-target')
+      returning id||'|'||created;"
+dc exec -T postgres psql -U zim -d postgres -At -c "select pg_switch_wal();"
+
+# 同样的循环等待 last_archived_wal = ...0005（把上面的 target 换掉）
+```
+
+实际时间点与归档状态：
+
+| 事件 | 结果 |
+|------|------|
+| base backup 停止 | `2026-12-07 14:27:30Z`（`base_000000010000000000000003`） |
+| marker 1（before-target） | `2026-12-07 14:27:40.110441+00` |
+| `pg_switch_wal()` #1 | `0/4002078` → 归档 `000000010000000000000004` |
+| marker 2（after-target） | `2026-12-07 14:27:44.705631+00` |
+| `pg_switch_wal()` #2 | `0/5000100` → 归档 `000000010000000000000005` |
+| **恢复目标时间** | **`2026-12-07 14:27:42+00`（两标记中点）** |
+| `pg_stat_archiver` | `archived_count=6, failed_count=0, last_archived_wal=…0005` |
+
+### 12.4 第二个容器恢复到目标时间
+
+先用**同一个 PITR 镜像**准备恢复卷。`restore.sh` 会 `backup-fetch` 最新
+（或指定的）base backup、写入 `restore_command = 'wal-g wal-fetch %f %p'`、
+`recovery_target_action='promote'` 和 `recovery.signal`：
+
+```bash
+docker volume create zim_pitr_restore_pgdata
+
+docker run -d --name zim-pitr-restore \
+  --user root \
+  --entrypoint bash \
+  -e PGDATA=/var/lib/postgresql/restore \
+  -e WALG_FILE_PREFIX=/var/lib/postgresql/wal-archive \
+  -e PITR_TARGET_TIME='2026-12-07 14:27:42+00' \
+  -v zim_pitr_restore_pgdata:/var/lib/postgresql/restore \
+  -v zim_walarchive:/var/lib/postgresql/wal-archive:ro \
+  -v "$PWD/deploy/postgres/pitr:/pitr:ro" \
+  -p 127.0.0.1:55433:5432 \
+  zim-postgres-pitr:16 \
+  -c 'set -e; /pitr/restore.sh "$PGDATA"; exec docker-entrypoint.sh postgres'
+```
+
+几个不显然但必要的参数：
+
+- `PGDATA=/var/lib/postgresql/restore`：`restore.sh` 明确拒绝恢复到
+  `/var/lib/postgresql/data`；必须是独立目录。
+- `--user root`：新命名卷挂到镜像里不存在的路径（`/var/lib/postgresql/restore`）
+  时是 root 所有，镜像默认用户 `postgres` 无法写入。root 先执行 restore
+  （脚本会 `chown -R postgres:postgres`），随后官方
+  `docker-entrypoint.sh` 检测到 root 会降权到 `postgres`。
+- `--entrypoint bash`：镜像自带的 `pitr-entrypoint.sh` 要求归档目录**可写**，
+  而这里把 `zim_walarchive` 只读挂载（恢复实例绝不写归档）。
+- 只读挂载同时防止恢复实例把新 WAL 推回同一仓库。恢复实例的
+  `archive_mode` 是 `off`：主实例的 `archive_mode/archive_command` 来自
+  compose 的 `command:` 参数，不在 `postgresql.conf` 里，因此不会被
+  base backup 带过去。
+
+恢复日志（关键行，UTC）：
+
+```text
+[pitr] fetching base backup 'LATEST' into /var/lib/postgresql/restore
+INFO: ... LATEST backup is: 'base_000000010000000000000003'
+INFO: ... Backup extraction complete.
+[pitr] configuring recovery
+[pitr] recovery target time: 2026-12-07 14:27:42+00
+...
+2026-12-07 14:29:14.341 UTC [52] LOG:  starting point-in-time recovery to 2026-12-07 14:27:42+00
+2026-12-07 14:29:14.526 UTC [52] LOG:  restored log file "000000010000000000000003" from archive
+2026-12-07 14:29:14.698 UTC [52] LOG:  restored log file "000000010000000000000004" from archive
+2026-12-07 14:29:15.344 UTC [52] LOG:  restored log file "000000010000000000000005" from archive
+2026-12-07 14:29:15.531 UTC [52] LOG:  recovery stopping before commit of transaction 800, time 2026-12-07 14:27:44.705828+00
+2026-12-07 14:29:15.531 UTC [52] LOG:  last completed transaction was at log time 2026-12-07 14:27:40.110955+00
+2026-12-07 14:29:16.085 UTC [52] LOG:  selected new timeline ID: 2
+2026-12-07 14:29:16.284 UTC [52] LOG:  archive recovery complete
+2026-12-07 14:29:16.373 UTC [1]  LOG:  database system is ready to accept connections
+```
+
+耗时（同一台机器、103.9 MB 恢复卷）：
+
+| 阶段 | 起止（UTC） | 耗时 |
+|------|-------------|------|
+| `backup-fetch` + 解包 | 14:28:46.68 → 14:29:02.09 | 15.4 s |
+| 数据目录 fsync + 启动恢复 | 14:29:02.30 → 14:29:14.34 | 约 12 s（其中 fsync 10.0 s） |
+| WAL 重放 + promote | 14:29:14.34 → 14:29:16.37 | 2.0 s |
+| **容器启动到可连接** | **14:28:46.68 → 14:29:16.37** | **约 29.7 s** |
+
+> `pg_partman background worker ... FATAL: role "postgres" does not exist`
+> 是 PGMQ 基础镜像的预加载 worker 在恢复集群里找不到 `postgres` 角色导致的，
+> 每个恢复集群只出现一次，不影响 zim/PGMQ（`zim` 角色与队列均正常）。
+
+### 12.5 验证
+
+宿主机用 libpq 的 `psql` 直连发布的端口（容器内仍是 5432）：
+
+```bash
+export PGPASSWORD=zimdrillpass
+PSQL=/usr/local/opt/libpq/bin/psql      # 任意 PostgreSQL 16 客户端均可
+
+$PSQL "postgresql://zim@127.0.0.1:55433/pitr_drill" \
+  -c "select id,note,created from markers order by id;"
+$PSQL "postgresql://zim@127.0.0.1:55433/pitr_drill" -Atc "
+  select 'in_recovery='||pg_is_in_recovery();
+  select 'last_replay_lsn='||pg_last_wal_replay_lsn();
+  select 'last_replay_ts='||coalesce(pg_last_xact_replay_timestamp()::text,'NULL');
+  select 'timeline='||timeline_id from pg_control_checkpoint();"
+$PSQL "postgresql://zim@127.0.0.1:55433/pitr_drill" -Atc "
+  select 'marker1='||count(*) from markers where id=1;
+  select 'marker2='||count(*) from markers where id=2;"
+```
+
+| 检查 | 结果 |
+|------|------|
+| `markers` 中 id=1 | **1 行**，`before-target` |
+| `markers` 中 id=2 | **0 行** |
+| `pg_is_in_recovery()` | `false`（`recovery_target_action=promote` 已提升） |
+| 新 timeline | `2` |
+| `pg_last_xact_replay_timestamp()` | `2026-12-07 14:27:40.110955+00`（早于目标） |
+| `pg_last_wal_replay_lsn()` | `0/50000C0` |
+| `SHOW recovery_target_time` | `2026-12-07 14:27:42+00` |
+| `SHOW recovery_target_action` | `promote` |
+| 宿主机端口 | `127.0.0.1:55433 -> 5432`，可连接 |
+
+恢复后的 `zim` 库（本次是空栈，无业务流量）自检：
+`users=1, messages=0, conversations=0, schema_migrations=21,
+pgmq.list_queues()=2`——schema 与 PGMQ 队列都在，说明物理备份覆盖了
+应用与扩展状态。
+
+### 12.6 清理
+
+```bash
+docker rm -f zim-pitr-restore
+docker volume rm zim_pitr_restore_pgdata
+dc down -v --remove-orphans
+
+for p in 10000 10001 55433; do
+  lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null && echo "$p BUSY" || echo "$p free"
+done
+```
+
+实际输出：
+
+```text
+zim-pitr-restore
+zim_pitr_restore_pgdata
+... zim-zim-1 / zim-postgres-1 removed
+... zim_zimlogs / zim_walarchive / zim_pgdata removed
+... network zim_default removed
+10000 free
+10001 free
+55433 free
+```
+
+`docker ps -a` 无 `zim-*` 容器，`docker volume ls` 无 `zim_*` 卷。
+
+### 12.7 本次暴露的问题与修正
+
+1. **`basebackup.sh` 的 `PITR_DOCKER=1` 模式原先不可用**（演练中发现并修复）：
+   - 容器内 `wal-g backup-push` 用 libpq 默认用户 `postgres` 连接，而 compose
+     栈的角色是 `POSTGRES_USER=zim` → `FATAL: role "postgres" does not exist`。
+     `psql` 分支本来就传了 `-U "$POSTGRES_USER"`，只有 WAL-G 分支缺。
+   - 宿主机若导出过 `PGDATA`（例如 `/usr/local/pgsql/data`），脚本会把这个
+     **宿主机路径**传给容器内的 `wal-g` → `Data directory ... is not the same
+     as Postgres' one`。
+   - 修正：Docker 模式下用容器环境的 `POSTGRES_USER` + 本地 socket
+     （`PGHOST=/var/run/postgresql`，镜像 initdb 对 socket 是 trust），并让
+     `PGDATA` 在 Docker 模式默认 `/var/lib/postgresql/data`（可用
+     `PITR_PGDATA` 覆盖），不再继承宿主机 `PGDATA`。修正后
+     `PITR_DOCKER=1 deploy/postgres/pitr/basebackup.sh` 实测通过，产出
+     `base_000000010000000000000007`（这份备份在 marker 之后，仅用于验证
+     包装脚本，不参与上面的恢复）。
+2. **`restore.sh` 的目录保护是有意的**：第一次把 `PGDATA` 指到
+   `/var/lib/postgresql/data` 被明确拒绝（`refusing to restore into
+   /var/lib/postgresql/data`）。恢复必须用独立目录。
+3. **命名卷的所有权**：挂到镜像中不存在的路径时卷是 `root:root 755`；用
+   `--user root` 完成 restore，再交给官方 entrypoint 降权。若坚持用
+   `postgres` 用户，需要先在一次性容器里 `chown` 该卷。
+4. **`LATEST` 不一定适合演练**：`wal-g backup-list` 里可能有更晚的备份
+   （本次修正脚本时又做了一份）。恢复前用 `PITR_BACKUP_NAME` 明确指定
+   "marker 之前"的那份，否则 `recovery_target_time` 可能早于备份起点。
+5. **未覆盖**：S3 后端、跨主机恢复、1 TB 级数据量；本次是本地文件
+   归档 + 单机 Docker。生产前仍应按 §6 在备用主机用真实 bucket 复跑。

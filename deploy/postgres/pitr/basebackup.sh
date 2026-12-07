@@ -12,6 +12,8 @@
 # Environment:
 #   PGDATA                 PostgreSQL data directory (host mode; required)
 #   PITR_DOCKER=1          exec inside the compose postgres service
+#   PITR_PGDATA            data directory inside the container in docker mode
+#                          (default /var/lib/postgresql/data; host PGDATA ignored)
 #   PITR_SERVICE           compose service name (default postgres)
 #   PITR_COMPOSE_PROJECT   compose project dir (default repo root)
 #   PITR_SKIP_WAL_SWITCH=1 skip SELECT pg_switch_wal()
@@ -23,16 +25,31 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 SERVICE="${PITR_SERVICE:-postgres}"
-PGDATA="${PGDATA:-/var/lib/postgresql/data}"
+if [ "${PITR_DOCKER:-0}" = "1" ]; then
+  # The path is resolved inside the container. Do not inherit a host PGDATA
+  # (e.g. /usr/local/pgsql/data from a local cluster): wal-g would reject it.
+  PGDATA="${PITR_PGDATA:-/var/lib/postgresql/data}"
+else
+  PGDATA="${PGDATA:-/var/lib/postgresql/data}"
+fi
 
 say() { echo "[pitr] $*"; }
 
 walg() {
   if [ "${PITR_DOCKER:-0}" = "1" ]; then
+    # wal-g needs to connect as the compose database role (POSTGRES_USER);
+    # libpq would otherwise default to the OS user (postgres), which does not
+    # exist in the official image when POSTGRES_USER=zim. psql below already
+    # passes -U explicitly. Prefer the local socket: the image's initdb uses
+    # trust auth there, so no password has to be forwarded.
     docker compose \
       -f "$ROOT_DIR/docker-compose.yaml" \
       -f "$ROOT_DIR/docker-compose.pitr.yaml" \
-      exec -T "$SERVICE" wal-g "$@"
+      exec -T "$SERVICE" \
+      sh -c 'PGUSER="${PGUSER:-${POSTGRES_USER:-postgres}}"
+             PGHOST="${PGHOST:-/var/run/postgresql}"
+             export PGUSER PGHOST
+             exec wal-g "$@"' sh "$@"
   else
     command -v wal-g > /dev/null 2>&1 || {
       echo "[pitr] ERROR: wal-g not found (install it or set PITR_DOCKER=1)" >&2
