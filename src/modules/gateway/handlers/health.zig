@@ -11,6 +11,7 @@ const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
 const db_mod = @import("../../db_postgres.zig");
 const config_mod = @import("../../config.zig");
+const zent_db = @import("../../../zent_db.zig");
 
 pub fn handleHealth(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const json = try gw_root.healthJson(ctx.arenaAlloc());
@@ -28,11 +29,11 @@ pub fn handleLive(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
 /// Readiness: the process is up *and* PostgreSQL answers. A load balancer should
 /// only route traffic to instances that pass this.
 pub fn handleReady(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
-    if (!db_mod.isInitialized()) return helpers.sendFail(ctx, 503, "not ready");
+    if (!db_mod.isInitialized()) return sendNotReady(ctx);
     // `exec` rejects PGRES_TUPLES_OK, so probe with a real query and release
     // the result. `/ready` runs on every load-balancer probe.
     const result = db_mod.getClient().queryParams("SELECT 1", &.{}) catch {
-        return helpers.sendFail(ctx, 503, "not ready");
+        return sendNotReady(ctx);
     };
     const allocator = core.getAllocator();
     for (result.rows) |row| {
@@ -40,7 +41,24 @@ pub fn handleReady(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
         allocator.free(row);
     }
     allocator.free(result.rows);
+    // The auth-token path runs on the zent pool, so a legacy-only probe can
+    // report ready while every login fails. Probe with `exec`, not `ping`:
+    // exec runs `ensureAlive`, so a stale pooled connection is marked dead and
+    // evicted on the failed probe instead of being recycled (zent#3).
+    if (zent_db.getDriver()) |drv| {
+        _ = drv.exec("SELECT 1", &.{}) catch {
+            return sendNotReady(ctx);
+        };
+    }
     return helpers.sendOk(ctx, .{ .status = "ready" });
+}
+
+/// Probes must fail with a real HTTP 503: a load balancer / Kubernetes
+/// readinessProbe / nginx `proxy_next_upstream` reads the status line, not the
+/// OpenIM `{errCode}` envelope. `helpers.sendFail` always answers HTTP 200 for
+/// API compatibility, so readiness cannot use it.
+fn sendNotReady(ctx: *http.Context) !void {
+    try ctx.jsonStruct(503, .{ .errCode = 503, .errMsg = "not ready", .data = null });
 }
 
 pub fn handlePrometheusMetrics(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -55,7 +73,9 @@ pub fn handlePrometheusMetrics(ctx: *http.Context, _: *GatewayRoutes.State) anye
         if (provided.len == 0) provided = ctx.queryParam("token") orelse "";
         if (!core.secretEquals(provided, expected)) {
             try ctx.setHeader("WWW-Authenticate", "Bearer");
-            return helpers.sendFail(ctx, 401, "Unauthorized");
+            // Real 401: the OpenIM envelope helper answers HTTP 200, which a
+            // Prometheus scrape would accept and try to parse as metrics.
+            return ctx.jsonStruct(401, .{ .errCode = 401, .errMsg = "Unauthorized", .data = null });
         }
     }
     const body = try core.renderMetrics(ctx.arenaAlloc());

@@ -277,15 +277,24 @@ the whole HTTP load test). In a 3-replica cluster that is two extra message
 lookups per send. The new index makes them cheap, but the amplification remains.
 A presence check (`user_online_status`) before `pg_notify` would remove it.
 
-### 6. PostgreSQL restart leaves the zent pool dead
+### 6. PostgreSQL restart: one avoidable failure per zent connection
 
 Restarting the PostgreSQL container (new IP) left all three replicas answering
-`/ready` 200 but `/account/login` with `10004 DriverFailed` — the legacy pool
-recovered via `PQreset`, the zent pool (built with
-`health_check_on_borrow = false`) kept handing out dead connections and never
-recovered. Restarting the replicas fixed it. Any PostgreSQL failover/restart in
-production needs the same treatment (or `health_check_on_borrow = true` after
-validating the zent deadlock fix).
+`/ready` 200 while `/account/login` failed with `10004` — `/ready` only probed
+the legacy pool at the time. Retrying recovered. We re-ran the sequence locally
+(`pg_terminate_backend` on every `zim` backend): **one failed login, then
+success**, so the "never recovered" first reading was not reproducible.
+
+The residual failure is still avoidable and is filed upstream as
+[zent#3](https://github.com/chy3xyz/zent/issues/3): four `PQexecParams` /
+`PQexecPrepared` `NULL` branches (and `ping()`) return `DriverFailed` without
+marking the connection `dead`, so the failing call recycles the connection and
+the next borrow pays the eviction. A client that does not retry can see one
+failed request per pooled connection after a failover.
+
+Two zim-side gaps surfaced here: `/ready` now also probes the zent pool with
+`exec` (which runs `ensureAlive`, so a stale connection is evicted by the probe),
+and the auth service no longer turns a storage error into `UserNotFound`.
 
 ### 7. nginx behavior is good
 
@@ -308,8 +317,9 @@ minutes. Acceptable, but worth knowing during incident response.
    per message; add replicas only after the database has headroom. For ≥1k msg/s
    plan vertical PG scaling plus connection pooling, or shard conversations.
 2. **Size pools to concurrency, not to replicas.** `max_conns` must exceed the
-   peak concurrent sends a replica will see; remember zent caps write
-   transactions at 16 even if `max_conns` is huge. Avoid the spin-wait cliff.
+   peak concurrent sends a replica will see; zim caps the zent pool at
+   `min(max_conns / 2, 16)`, so write transactions saturate there before
+   `max_conns` does. Avoid the spin-wait cliff.
 3. **Pin CPUs or match the limit to the visible CPU count.** Otherwise the
    runtime spawns one io worker per visible CPU and CFS throttling collapses
    latency. `cpuset` also isolates replicas from PostgreSQL.
@@ -321,8 +331,9 @@ minutes. Acceptable, but worth knowing during incident response.
    (`zim_ws_connections`, `zim_http_request_duration_seconds`,
    `zim_db_query_duration_seconds`), and alert on `PoolExhausted`,
    `zim_ws_connections` drops and PostgreSQL lock waits.
-7. **After a PostgreSQL restart/failover, restart the replicas** until the zent
-   pool reconnects reliably (see finding 6).
+7. **Keep client retries across a database restart/failover.** `/ready` now
+   covers the zent pool, and a single `10004` right after a restart is not a
+   stuck replica; see finding 6 and zent#3.
 8. **Raise `ws_handshake_rate` behind an L7 proxy** — every client shares the
    proxy IP unless X-Real-IP is forwarded (nginx does; the cluster config uses
    100/s per IP).

@@ -239,7 +239,10 @@ pub const AuthService = struct {
     }
 
     pub fn login(self: *AuthService, input: model.LoginInput) !model.TokenInfo {
-        const user = user_mod.getUser(input.user_id) catch null;
+        // A database failure is not "no such user": swallowing it here turned a
+        // transient outage into `UserNotFound` (clients read that as a deleted
+        // account). Propagate so the gateway answers a driver/storage error.
+        const user = try user_mod.getUser(input.user_id);
         if (user == null) return error.UserNotFound;
 
         const token = try self.generateToken(input.user_id, input.platform_id);
@@ -297,7 +300,8 @@ pub const AuthService = struct {
         if (!loginAllowed(user_id)) return error.TooManyAttempts;
         // Admin block (Phase 89): banned accounts cannot log in.
         if (admin_pers.isBlocked(user_id)) return error.BannedUser;
-        const user = user_mod.getUser(user_id) catch null;
+        // See `login`: a storage error must not masquerade as a missing user.
+        const user = try user_mod.getUser(user_id);
         if (user == null) return error.UserNotFound;
 
         const input_hash = try md5Hex(self.allocator, password);
@@ -321,7 +325,7 @@ pub const AuthService = struct {
     }
 
     pub fn changePassword(self: *AuthService, user_id: []const u8, current_password: []const u8, new_password: []const u8) !bool {
-        const user = user_mod.getUser(user_id) catch null;
+        const user = try user_mod.getUser(user_id);
         if (user == null) return error.UserNotFound;
 
         const input_hash = try md5Hex(self.allocator, current_password);
@@ -350,7 +354,8 @@ pub const AuthService = struct {
         const admin_secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
         if (config_mod.isWeakJwtSecret(admin_secret)) return error.InvalidSecret;
         if (!core.secretEquals(secret, admin_secret)) return error.InvalidSecret;
-        const user = user_mod.getUser(user_id) catch null;
+        // A storage error is not "not an admin": propagate it (see `login`).
+        const user = try user_mod.getUser(user_id);
         if (user == null or user.?.app_manager_level <= 0) return error.AdminUserRequired;
         const info = try self.generateToken(user_id, 1);
         // Persist — parseToken validates against auth_tokens, so an

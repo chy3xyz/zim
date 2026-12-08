@@ -21,6 +21,10 @@
 - 在启用前必须先解决两个**运行期风险**：总线监听端口**没有 `SO_REUSEADDR`**（重启后 ~60 s 内
   `AddressInUse`，实测）与 **publish 全局锁跨阻塞写**（慢对端会把发布拖到 `send_timeout`）。
   前者在原型里退化为 `postgres` 兜底，后者已把超时收到 500 ms 并依赖 8 次失败隔离。
+- **上游 issue 已提报（2026-12-08）**：[#5 `cluster_secret` 模式下 bus 不可连接](https://github.com/chy3xyz/zmodu/issues/5)、
+  [#6 `start()` 未设 `reuse_address`](https://github.com/chy3xyz/zmodu/issues/6)、
+  [#7 `publish` 全局锁](https://github.com/chy3xyz/zmodu/issues/7)、
+  [#8 多主机发现（gossip 回环 / 仅 IP 字面量）](https://github.com/chy3xyz/zmodu/issues/8)。
 
 ## 1. 现状：`ws_fanout.zig` 的 LISTEN/NOTIFY 路径
 

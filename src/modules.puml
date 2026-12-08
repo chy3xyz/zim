@@ -47,7 +47,7 @@ component [office] {
 office --> user
 office --> db_postgres
 component [ws_fanout] {
-  Cross-replica WebSocket push via PostgreSQL LISTEN/NOTIFY
+  Cross-replica WebSocket push (PostgreSQL LISTEN/NOTIFY or zmodu bus)
 }
 
 ws_fanout --> db_postgres

@@ -464,6 +464,19 @@ Edit `config/config.yaml`:
 - **SDK `recvPush` 修复**：通知曾从 `notification_msgs` 回落到 `recvPush`，导致冒烟把 1203 当普通消息；`recvPush` 现在只返回 `msgs`，通知走 `recvNotificationPush`。
 - 验证：**62/62 测试**、`sdk_smoke` 全链路（CONNECT/1001/1003/2001/NOTIFY）**连续 10 次通过**、好友/群通知会话实测（unread=0）；完成度评估见 `docs/completeness.md`（原始目标 93%）。
 
+## Phase 94: 三实例/zmodu 评估上游 issue + 就绪探针修正
+
+- **上游 issue 提报**（2026-12-08，均带复现/代码位置/建议）：
+  - zmodu [#5](https://github.com/chy3xyz/zmodu/issues/5) `cluster_secret` 只下发时 DistributedEventBus 无法连接（own_key 缺失、peer_keys 被跳过；与文档承诺的共享密钥路径矛盾）
+  - zmodu [#6](https://github.com/chy3xyz/zmodu/issues/6) `start()` 未设 `reuse_address`，固定端口重启 `AddressInUse`（与 `NetworkTransport` 不一致）
+  - zmodu [#7](https://github.com/chy3xyz/zmodu/issues/7) `publish` 在全局 nodes 锁内同步扇出（writer 不扩展、慢 peer 队头阻塞）
+  - zmodu [#8](https://github.com/chy3xyz/zmodu/issues/8) 多主机发现：gossip 固定回环、static peer 只接受 IP 字面量、SRV deferred
+  - zent [#3](https://github.com/chy3xyz/zent/issues/3) PostgresDriver 的 `PQexec* == NULL`（4 处）与 `ping()` 未走 `noteError`，死连接可能被回池复用
+- **zent 重启结论修正**：本地复跑 `pg_terminate_backend` 全部连接后，登录 **1 次失败、下次成功**（并非"永不恢复"）；cluster 文档 §6 / recommendation 7 已改写，`zent#3` 作为"可避免的一次失败"继续跟踪
+- **就绪探针**：`/ready` 之前只探测 legacy 池，且 `sendFail` 恒返回 HTTP 200 → 数据库/zent 池失效时 LB 仍会路由。现为 legacy + zent 双探测（zent 用 `exec` 触发 `ensureAlive` 驱逐），失败返回真正的 HTTP 503；实测杀光全部后端后 `503 → 503 → 200`
+- **错误语义**：auth 4 处 `getUser(...) catch null` 不再把存储错误伪装成 `UserNotFound`/`AdminUserRequired`，改为传播驱动错误
+- 验证：`zig build` / `zig build test` 退出码 0；zmodu v0.43.11 CLI `audit` 0 违规、`deadcode` 0；`/ready` 实测 503→200；fmt 干净
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -479,6 +492,7 @@ Edit `config/config.yaml`:
 - **已落地专项追加**：WS 信令 1004 投递收窄（Phase 88，房间参与者精确投递 + signal_smoke.py CI 常态验证）
 - **已落地专项追加**：BeforeSendMsg 动态回调（Phase 90，allow/reject/modify 三态 + signal_smoke/ws_smoke CI 门禁）
 - **已落地专项追加**：官方 SDK 协议对齐 + Zig SDK 重写（Phase 91：`?v=` 握手、2001 map 编码、2100 不发给 GOB 客户端、`sdk_smoke` CI E2E）、增量版本日志保留与 `__group__` 哨兵
+- **开放（zim 自研，非上游）**：`db_postgres` 的 `acquire` 用 `slot_mutex.tryLock + Thread.yield` 忙等，30 线程 / `max_conns=10` 时实测 46 ops/s、p99 5.1s（cluster 文档 finding 2/3）；应改 `std.Thread.Futex` 条件等待或按 `max_conns` 显式排队。另有 fanout 对完全离线接收者也发 `pg_notify`（每消息多 2 次查询），可在发布前查 `user_online_status`
 - **仍开放专项**：仅剩超 IM 边界的 open-im-chat 完整对等（注册验证码模板/邀请码/IP 风控/小程序管理——产品级清单已标注不在范围）
 
 ### Event Bus
