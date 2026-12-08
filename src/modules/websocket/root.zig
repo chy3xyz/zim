@@ -950,6 +950,7 @@ pub fn pushToUsers(user_ids: []const []const u8, message: []const u8) void {
 }
 
 pub fn broadcast(message: []const u8) void {
+    if (!g_initialized) return;
     lockMutex();
     defer g_clients_mutex.unlock();
 
@@ -964,6 +965,9 @@ pub fn broadcast(message: []const u8) void {
 /// Cheap presence probe for cross-replica fanout: does this process hold a
 /// live connection for `user_id`?
 pub fn hasLocalClient(user_id: []const u8) bool {
+    // Cross-replica fanout probes this from event subscribers that can run
+    // before the websocket module started (and in tests that never start it).
+    if (!g_initialized) return false;
     lockMutex();
     defer g_clients_mutex.unlock();
     if (g_clients.get(user_id)) |list| return list.items.len > 0;
@@ -997,6 +1001,9 @@ pub fn pushMsgProtobuf(user_id: []const u8, conversation_id: []const u8, msg_dat
 
 fn pushMsgProtobufBytes(user_id: []const u8, pb_bytes: []const u8, seq: i64) void {
     _ = seq;
+    // Same pre-init hazard as `pushToUser`: message events are emitted while
+    // the websocket module may still be starting (or absent in tests).
+    if (!g_initialized) return;
     lockMutex();
     defer g_clients_mutex.unlock();
 
@@ -1063,6 +1070,9 @@ pub fn pushSignalToUsers(user_ids: []const []const u8, room_id: []const u8, sign
 }
 
 pub fn kickUser(user_id: []const u8, reason: []const u8) void {
+    // Admin block runs before the websocket module starts in some tests (and a
+    // startup error leaves it unstarted); `g_clients` is undefined until init.
+    if (!g_initialized) return;
     lockMutex();
     defer g_clients_mutex.unlock();
 

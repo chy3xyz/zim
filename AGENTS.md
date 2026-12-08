@@ -475,6 +475,7 @@ Edit `config/config.yaml`:
 - **zent 重启结论修正**：本地复跑 `pg_terminate_backend` 全部连接后，登录 **1 次失败、下次成功**（并非"永不恢复"）；cluster 文档 §6 / recommendation 7 已改写，`zent#3` 作为"可避免的一次失败"继续跟踪
 - **就绪探针**：`/ready` 之前只探测 legacy 池，且 `sendFail` 恒返回 HTTP 200 → 数据库/zent 池失效时 LB 仍会路由。现为 legacy + zent 双探测（zent 用 `exec` 触发 `ensureAlive` 驱逐），失败返回真正的 HTTP 503；实测杀光全部后端后 `503 → 503 → 200`
 - **错误语义**：auth 4 处 `getUser(...) catch null` 不再把存储错误伪装成 `UserNotFound`/`AdminUserRequired`，改为传播驱动错误
+- **Linux CI 崩溃修复（Phase 88 同类遗漏）**：`websocket/root.zig` 的 `kickUser` 未做 `g_initialized` 守卫，admin block 契约测试在未启动 WS 模块时读未定义 `g_clients`，Linux 上 `incorrect alignment` ABRT（macOS 碰巧通过）；同批补 `broadcast`/`hasLocalClient`/`pushMsgProtobufBytes` 守卫。CI run 47897746701 的红灯由此而来
 - 验证：`zig build` / `zig build test` 退出码 0；zmodu v0.43.11 CLI `audit` 0 违规、`deadcode` 0；`/ready` 实测 503→200；fmt 干净
 
 ## 遗留项（Phase 35 之后）
