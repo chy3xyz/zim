@@ -147,6 +147,12 @@ within noise) because the shared PostgreSQL saturates first. What it does add is
 (`10016 PoolExhausted`, zent pool 12 vs 30 concurrent transactions) while the
 cluster serves every request as `200`.
 
+> These figures predate the Phase 95 futex pool fix; the single-replica 11.3%
+> errors were the spin cliff. The post-fix host A/B (finding 3) is 1,077.7 ops/s
+> with 0 errors at `max_conns: 10` / 30 threads. The cluster conclusion —
+> PostgreSQL-bound, replicas add error-free concurrency rather than throughput —
+> is unchanged.
+
 Matched per-replica concurrency (10 threads total, 20 users / 10 pairs) makes the
 same point cleanly:
 
@@ -235,10 +241,10 @@ cluster stalled at ~200–300 msg/s. `migrations/022_messages_server_msg_id_inde
 turns it into `Index Scan ... Execution Time: 0.118 ms` (~380×). This index is
 **required** for cluster mode.
 
-### 3. Per-replica pools are a hard concurrency cliff, and they spin
+### 3. Per-replica pools were a hard concurrency cliff (fixed: futex wait)
 
-`db_postgres` `acquire()` busy-waits (`tryLock` + `yield`) for a free slot. With
-`max_conns: 10` the single-replica sweep showed a cliff:
+`db_postgres` `acquire()` used to busy-wait (`tryLock` + `yield`) for a free
+slot. With `max_conns: 10` the single-replica sweep showed a cliff:
 
 | Threads (direct) | ops/s | Errors | p99 |
 |---|---|---|---|
@@ -248,11 +254,18 @@ turns it into `Index Scan ... Execution Time: 0.118 ms` (~380×). This index is
 | 20 | 234 | 18 | 188 ms |
 | 30 | **46** | 119 | **5,112 ms** |
 
-The pool does not queue gracefully: over-subscribed callers burn CPU while the
-actual database work starves. Sizing `max_conns` (and therefore zent) above peak
-concurrent sends per replica is mandatory. Even at 24/12, a single replica
-rejects 30 simultaneous senders (zent cap 16); the cluster absorbs them because
-each replica sees fewer.
+**Phase 95 fix**: `acquire` now parks on a futex (`slot_waiters`) and `release`
+wakes one waiter, so an over-subscribed pool queues instead of burning CPU. A/B
+on one host, same client (30 users/30 threads, 10 s, ReleaseFast, `max_conns: 10`):
+
+| Pool | ops/s | p50 | p99 |
+|---|---|---|---|
+| old spin | 14.6 | 2,108 ms | 5,970 ms |
+| new futex | **1,077.7** | 26 ms | 63 ms |
+
+`max_conns: 20` gives 1,089 ops/s / p99 70 ms. Sizing `max_conns` (and therefore
+zent) above peak concurrent sends is no longer required for *stability*, only for
+headroom; the zent write pool still caps at `min(max_conns/2, 16)`.
 
 ### 4. Throughput is PostgreSQL-bound, not replica-bound
 
@@ -269,13 +282,20 @@ Each message costs roughly **7 ms of PostgreSQL CPU** (transaction + conversatio
 upserts + seq + fanout lookups), so a single PostgreSQL needs serious per-core
 headroom before replicas pay off.
 
-### 5. Fanout publishes even when nobody is online
+### 5. Fanout publishes even when nobody is online (body read now gated)
 
 For a single chat the send path publishes a NOTIFY whenever the receiver has no
 local socket — including when the receiver has no socket **anywhere** (true for
-the whole HTTP load test). In a 3-replica cluster that is two extra message
-lookups per send. The new index makes them cheap, but the amplification remains.
-A presence check (`user_online_status`) before `pg_notify` would remove it.
+the whole HTTP load test). In a 3-replica cluster that used to be two extra
+message lookups per send: the NOTIFY itself plus a `messages` body read on every
+receiving replica.
+
+**Phase 95** gates the body read in `handleNotification`: a replica checks
+`hasLocalClient` for the notification's user IDs first and returns if it holds
+none. Offline receivers now cost only the sender's NOTIFY; the body lookup runs
+only on replicas that actually hold a recipient. The sender-side NOTIFY remains;
+removing it needs a `user_online_status` query per message, which is not clearly
+a win for 1:1 chats (and presence is per-user, not per-connection).
 
 ### 6. PostgreSQL restart: one avoidable failure per zent connection
 
@@ -316,15 +336,18 @@ minutes. Acceptable, but worth knowing during incident response.
 1. **Fix the database first.** Run 022 (index) and size PostgreSQL for ~7 ms CPU
    per message; add replicas only after the database has headroom. For ≥1k msg/s
    plan vertical PG scaling plus connection pooling, or shard conversations.
-2. **Size pools to concurrency, not to replicas.** `max_conns` must exceed the
-   peak concurrent sends a replica will see; zim caps the zent pool at
-   `min(max_conns / 2, 16)`, so write transactions saturate there before
-   `max_conns` does. Avoid the spin-wait cliff.
+2. **Size pools to concurrency, not to replicas.** `max_conns` should exceed the
+   peak concurrent sends a replica will see for headroom; the futex wait now
+   queues overload instead of collapsing it. zim caps the zent pool at
+   `min(max_conns / 2, 16)`, so write transactions saturate there first.
 3. **Pin CPUs or match the limit to the visible CPU count.** Otherwise the
    runtime spawns one io worker per visible CPU and CFS throttling collapses
    latency. `cpuset` also isolates replicas from PostgreSQL.
-4. **Skip fanout for offline receivers** by checking `user_online_status` before
-   `pg_notify`, and consider batching conversation/seq updates.
+4. **Fanout body reads are gated by local recipients** (Phase 95), so an offline
+   receiver no longer costs a `messages` lookup on every replica. If you also
+   want to skip the sender's NOTIFY, add a `user_online_status` check and measure
+   it first (it adds a query per message). Consider batching conversation/seq
+   updates.
 5. **Run migrations as a one-shot job** before scaling replicas; keep the
    ordered first boot in compose for small deployments.
 6. **Run one replica per host/zone**, point `/metrics` scrapes at each replica

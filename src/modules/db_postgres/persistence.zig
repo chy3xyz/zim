@@ -254,6 +254,11 @@ pub const PostgresClient = struct {
     /// Guards connection-slot ownership. Held only for the short acquire/release
     /// critical section, never while a query is running.
     slot_mutex: std.atomic.Mutex = .unlocked,
+    /// Callers parked waiting for a free slot. The counter is also the futex
+    /// word: `acquire` increments it under `slot_mutex` before parking (so a
+    /// release cannot miss the wakeup) and `release` decrements it and wakes
+    /// one waiter.
+    slot_waiters: std.atomic.Value(u32) = .init(0),
 
     pub fn init(allocator: std.mem.Allocator, conn_str: []const u8, pool_size: usize) PostgresClient {
         const size = @min(@max(pool_size, 1), MAX_POOL);
@@ -266,25 +271,41 @@ pub const PostgresClient = struct {
     }
 
     fn acquire(self: *PostgresClient) usize {
+        const io = core.getIo();
         while (true) {
             while (!self.slot_mutex.tryLock()) std.atomic.spinLoopHint();
-            defer self.slot_mutex.unlock();
             for (0..self.pool_size) |i| {
                 if (!self.conn_busy[i]) {
                     self.conn_busy[i] = true;
+                    self.slot_mutex.unlock();
                     return i;
                 }
             }
-            // Yield instead of burning a core while the pool is saturated;
-            // transactions hold a slot until commit/rollback.
-            std.Thread.yield() catch std.atomic.spinLoopHint();
+            // Saturated: park on the futex instead of spinning a core. The
+            // counter is incremented while the slot lock is still held, so a
+            // concurrent `release` either sees this waiter (and wakes it) or
+            // the counter has changed by the time `futexWait` runs, which
+            // makes the wait return immediately — no lost wakeup.
+            const waiters = self.slot_waiters.load(.acquire);
+            self.slot_waiters.store(waiters + 1, .release);
+            self.slot_mutex.unlock();
+            io.futexWaitUncancelable(u32, &self.slot_waiters.raw, waiters + 1);
         }
     }
 
     fn release(self: *PostgresClient, idx: usize) void {
         while (!self.slot_mutex.tryLock()) std.atomic.spinLoopHint();
-        defer self.slot_mutex.unlock();
         self.conn_busy[idx] = false;
+        const waiters = self.slot_waiters.load(.acquire);
+        if (waiters > 0) {
+            self.slot_waiters.store(waiters - 1, .release);
+            self.slot_mutex.unlock();
+            // Only touch `core.getIo()` when there is someone to wake: the
+            // common release path must not depend on the Io layer at all.
+            core.getIo().futexWake(u32, &self.slot_waiters.raw, 1);
+            return;
+        }
+        self.slot_mutex.unlock();
     }
 
     /// Return a healthy connection for slot `idx`, reconnecting if the

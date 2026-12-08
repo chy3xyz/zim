@@ -10,6 +10,7 @@ const auth_svc = @import("modules/auth/service.zig");
 // secret parsing — no sockets) into the test binary.
 test {
     _ = @import("modules/ws_fanout_zmodu.zig");
+    _ = @import("modules/ws_fanout.zig");
 }
 
 // ============================================================
@@ -5082,4 +5083,56 @@ test "organization: admin CRUD HTTP contract" {
             _ = try org_mod.deleteDepartments(&.{d.department_id});
         }
     }
+}
+
+test "db pool: parked waiters complete when slots are released" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const db_mod = @import("modules/db_postgres.zig");
+    const conn_str = db_mod.getConnString();
+    if (conn_str.len == 0) return;
+
+    // A dedicated 2-slot pool: 8 workers × 5 queries forces the wait path.
+    var pool = db_mod.PostgresClient.init(allocator, conn_str, 2);
+    try pool.connect();
+    defer pool.close();
+
+    const Worker = struct {
+        pool: *db_mod.PostgresClient,
+        allocator: std.mem.Allocator,
+        done: *std.atomic.Value(usize),
+        failed: *std.atomic.Value(bool),
+
+        fn run(self: @This()) void {
+            for (0..5) |_| {
+                const result = self.pool.queryParams("SELECT pg_sleep(0.002), 1", &.{}) catch {
+                    self.failed.store(true, .release);
+                    return;
+                };
+                for (result.rows) |row| {
+                    for (row) |cell| self.allocator.free(cell);
+                    self.allocator.free(row);
+                }
+                self.allocator.free(result.rows);
+                _ = self.done.fetchAdd(1, .release);
+            }
+        }
+    };
+
+    var done = std.atomic.Value(usize).init(0);
+    var failed = std.atomic.Value(bool).init(false);
+    var threads: [8]std.Thread = undefined;
+    for (&threads) |*t| {
+        t.* = try std.Thread.spawn(.{}, Worker.run, .{Worker{
+            .pool = &pool,
+            .allocator = allocator,
+            .done = &done,
+            .failed = &failed,
+        }});
+    }
+    for (&threads) |t| t.join();
+    try std.testing.expect(!failed.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 40), done.load(.acquire));
 }

@@ -144,3 +144,16 @@ SOAK_PID=$(pgrep -f zig-out/bin/zim) SOAK_USERS=50 SOAK_CONNS=300 \
   `SELECT pg_notify(...)` 返回 `PGRES_TUPLES_OK`，而 `execParamsOn` 只接受 `PGRES_COMMAND_OK`，导致跨副本 NOTIFY 从未执行（单实例推送不受影响）。
 - 修复：`ws_fanout.publishOne` 改用 `queryParams` 并释放结果行。
 - 复测：`scripts/cluster_smoke.sh` → `CLUSTER FANOUT PASS`，两个实例日志中 fanout 错误为 0。
+
+## 连接池等待修复：spin → futex（2026-12-08，Phase 95）
+
+`db_postgres` 的 `acquire()` 原为 `tryLock + Thread.yield` 忙等：池满时调用线程烧 CPU，数据库工作反而被饿死。改为 `std.Io` futex 停车（`slot_waiters` 计数 + `release` 唤醒一个）后，同一台机器、同一客户端、`max_conns: 10`、30 users / 30 threads、10 s、ReleaseFast：
+
+| 版本 | 发送 | ops/s | p50 | p99 |
+|---|---|---|---|---|
+| 旧 spin 池 | 161 | **14.6** | 2,108 ms | 5,970 ms |
+| 新 futex 池 | 10,794 | **1,077.7** | 26 ms | 63 ms |
+
+`max_conns: 20` 同条件（10 s）：1,089 ops/s、0 错误、p99 70 ms。连接池不再要求 `max_conns` 大于并发数才能不崩：30 并发 / 10 连接也能排队完成，吞吐接近 1k msg/s。
+
+环境：macOS 15 x86_64、PostgreSQL 18.3（本机）、ReleaseFast、`scripts/load_test.py`；旧值在同一台机器上通过 `git show HEAD:src/modules/db_postgres/persistence.zig` 临时还原后测得（不是 Docker/cpuset 那组 46 ops/s 的数据）。

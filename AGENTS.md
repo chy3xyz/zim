@@ -478,6 +478,13 @@ Edit `config/config.yaml`:
 - **Linux CI 崩溃修复（Phase 88 同类遗漏）**：`websocket/root.zig` 的 `kickUser` 未做 `g_initialized` 守卫，admin block 契约测试在未启动 WS 模块时读未定义 `g_clients`，Linux 上 `incorrect alignment` ABRT（macOS 碰巧通过）；同批补 `broadcast`/`hasLocalClient`/`pushMsgProtobufBytes` 守卫。CI run 47897746701 的红灯由此而来
 - 验证：`zig build` / `zig build test` 退出码 0；zmodu v0.43.11 CLI `audit` 0 违规、`deadcode` 0；`/ready` 实测 503→200；fmt 干净
 
+## Phase 95: 连接池 futex 等待 + fanout 接收端存在性门禁
+
+- **`db_postgres` 连接池 spin → futex**：`acquire` 原 `tryLock + Thread.yield` 忙等，池满时烧 CPU（30 线程 / `max_conns=10` 同机实测 **14.6 ops/s、p50 2.1 s、p99 5.97 s**）；改为 `std.Io.futexWaitUncancelable` 停车 + `release` 唤醒一个（`slot_waiters` 计数在锁内自增，防丢唤醒）。同机同客户端 A/B：**1,077.7 ops/s、0 错误、p50 26 ms、p99 63 ms**（~74×），`max_conns=20` 为 1,089 ops/s / p99 70 ms。新增 8 线程 × 2 连接池并发测试。
+- **fanout 接收端门禁**：`handleNotification` 在 `messages` 回查前先 `hasLocalClient` 扫描收件人，本副本一个都不持有就直接返回——离线接收者在 3 副本集群不再产生每消息 2 次 body 查询；发送端仍发 1 次 NOTIFY。新增 `ws_fanout` 单测（无 WS/DB 初始化下调用；若门禁回退会 panic）。
+- 文档：`docs/benchmark.md` 增 A/B 表；`docs/cluster-deployment.md` finding 3/5 更新（spin 已修、fanout 回查已收窄）；遗留项移除 spin-wait。
+- 验证：`zig build` / `zig build test` 退出码 0（109 tests）；ReleaseFast A/B；fmt 干净。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -493,7 +500,7 @@ Edit `config/config.yaml`:
 - **已落地专项追加**：WS 信令 1004 投递收窄（Phase 88，房间参与者精确投递 + signal_smoke.py CI 常态验证）
 - **已落地专项追加**：BeforeSendMsg 动态回调（Phase 90，allow/reject/modify 三态 + signal_smoke/ws_smoke CI 门禁）
 - **已落地专项追加**：官方 SDK 协议对齐 + Zig SDK 重写（Phase 91：`?v=` 握手、2001 map 编码、2100 不发给 GOB 客户端、`sdk_smoke` CI E2E）、增量版本日志保留与 `__group__` 哨兵
-- **开放（zim 自研，非上游）**：`db_postgres` 的 `acquire` 用 `slot_mutex.tryLock + Thread.yield` 忙等，30 线程 / `max_conns=10` 时实测 46 ops/s、p99 5.1s（cluster 文档 finding 2/3）；应改 `std.Thread.Futex` 条件等待或按 `max_conns` 显式排队。另有 fanout 对完全离线接收者也发 `pg_notify`（每消息多 2 次查询），可在发布前查 `user_online_status`
+- **开放（zim 自研，非上游）**：fanout 发送端仍对完全离线接收者发 1 次 `pg_notify`（接收端 body 回查已在 Phase 95 收窄为 0）；若要省掉 NOTIFY 需查 `user_online_status`（每消息 1 次查询，收益需实测）。legacy 池 spin 已在 Phase 95 改为 futex（同机 A/B 14.6 → 1,077.7 ops/s，p99 5,970 → 63 ms）
 - **仍开放专项**：仅剩超 IM 边界的 open-im-chat 完整对等（注册验证码模板/邀请码/IP 风控/小程序管理——产品级清单已标注不在范围）
 
 ### Event Bus

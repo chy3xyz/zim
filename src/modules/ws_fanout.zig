@@ -262,6 +262,20 @@ fn handleNotification(payload: []const u8) void {
     }
     if (note.s.len == 0 or note.u.len == 0) return;
 
+    // Presence gate before the body read: a replica that holds none of the
+    // recipients has nothing to push, so it must not pay the `messages` lookup.
+    // In a 3-replica cluster with an offline receiver this removes the two
+    // per-message lookups the fanout used to do on the other replicas; the
+    // sender still emits one NOTIFY, which is the only remaining cost.
+    var any_local = false;
+    for (note.u) |user| {
+        if (ws.hasLocalClient(user)) {
+            any_local = true;
+            break;
+        }
+    }
+    if (!any_local) return;
+
     const result = db_mod.getClient().queryParams(
         "SELECT sender_id, receiver_id, group_id, client_msg_id, server_msg_id, content, seq, send_time, content_type, session_type " ++
             "FROM messages WHERE server_msg_id = $1 LIMIT 1",
@@ -311,4 +325,16 @@ fn dupZ(allocator: std.mem.Allocator, s: []const u8) ![:0]u8 {
     const out = try allocator.allocSentinel(u8, s.len, 0);
     @memcpy(out[0..s.len], s);
     return out;
+}
+
+test "notification without a local recipient skips the body read" {
+    // The presence gate must return before the `messages` lookup. No websocket
+    // module and no database are initialized here: if the gate regresses, the
+    // `db_mod.getClient()` call below panics instead of silently reading a
+    // message for a user this replica does not hold.
+    const allocator = std.testing.allocator;
+    try core.init(allocator, std.testing.io);
+    defer core.deinit();
+
+    handleNotification("{\"o\":\"other-instance\",\"s\":\"msg-1\",\"u\":[\"nobody\"]}");
 }
