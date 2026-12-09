@@ -1,7 +1,7 @@
 # zmodu 分布式事件总线 vs PostgreSQL LISTEN/NOTIFY — 跨副本推送评估
 
 > 状态：**评估 + 可编译原型**（默认行为不变，`[cluster] fanout = "postgres"`）。
-> 版本口径：zmodu `v0.43.13`（本地 `~/zig_ws/zigmodu`）/ Zig `0.17.1` / zim Phase 98（2026-12-09 复测）。
+> 版本口径：zmodu `v0.43.14`（本地 `~/zig_ws/zigmodu`）/ zent `v0.99.0` / Zig `0.17.1` / zim Phase 101（2026-12-09 复测）。
 > 相关代码：`src/modules/ws_fanout.zig`（现状 + 调度）、`src/modules/ws_fanout_zmodu.zig`（新适配器）、
 > `src/modules/config/model.zig` 的 `ClusterConfig`。
 > 相关文档：[cluster-deployment.md](cluster-deployment.md)、[multi-region.md](multi-region.md)。
@@ -32,10 +32,12 @@
     [#13](https://github.com/chy3xyz/zmodu/issues/13) 拨号重解析已落地，gossip DNS/SRV/成员联动仍未；
     [#14](https://github.com/chy3xyz/zmodu/issues/14) 容量契约文档已补，10k/50k 全量压测待做。
 - **剩余上游 issue（2026-12-09 提报，承接已关闭的 #7/#11/#13）**：
-  zmodu [#15](https://github.com/chy3xyz/zmodu/issues/15)（共享 drain 送达 ~6k/s/peer，10k msg/s
-  需要 per-peer drain/批量 + 每 peer 指标）、[#16](https://github.com/chy3xyz/zmodu/issues/16)
-  （1.2 可选 at-least-once：ack/重试/重放/幂等）、[#17](https://github.com/chy3xyz/zmodu/issues/17)
-  （sidecar mTLS 端到端验证，内置 TLS 仍 blocked）；#12（内置 TLS）、#14（10k/50k soak）继续打开。
+  zmodu [#15](https://github.com/chy3xyz/zmodu/issues/15)（v0.43.14 已交付 `drain_batch` +
+  `snapshotPeerOutboxes` + per-peer 指标；但 zim 复测送达仍约 6k/s，10k 目标未复现，见 §3.2）、
+  [#16](https://github.com/chy3xyz/zmodu/issues/16)（1.2 可选 at-least-once：ack/重试/重放/幂等）、
+  [#17](https://github.com/chy3xyz/zmodu/issues/17)（v0.43.14 交付 sidecar `run.sh`/rotate/probe 工具；
+  zim 本机 E2E 被 Docker build 的 Zig 55MB 下载截断阻塞，见 #17 评论）；#12（内置 TLS）、
+  #14（10k/50k soak）继续打开。
   zent [#7](https://github.com/chy3xyz/zent/issues/7)（**v0.99.0 已交付**：ReadWritePool/PoolSet
   副本/分片 circuit + 标签指标 + PG primary/replica E2E；zim 复测 197 passed / 80 skipped / 0 failed，
   含 replica-down fallback；issue 待维护者关闭）。
@@ -199,6 +201,25 @@ bus.deinit();                                // stop() 会等 accept/连接 fibe
 `drop_oldest` 丢帧（设计如此，客户端 `GetMaxSeq` 补齐）。zim 当前 ~1k msg/s 在送达能力内；
 10k msg/s 仍需 per-peer drain / 批量发送（#11/#7 后续）。
 
+### 3.2 v0.43.14 `drain_batch` 复测（#15）
+
+`drain_batch=64` 已落地（`OutboundConfig.drain_batch`，默认 1、上限 1024），框架专测通过；zim 在
+zmodu fanout 启用 `queue_capacity=1024, drop_oldest, drain_batch=64`。但 loopback 微基准里**送达吞吐没有改善**：
+
+| 模式 | peers | writers | publish/s | delivered | 备注 |
+|---|---|---|---|---|---|
+| outbox b=1 | 2 | 1 | 5,113 | 9,187/20,000 | 旧结果 |
+| outbox b=64 | 2 | 1/8/32 | 3,499 / 11,158 / 13,701 | 9,600 / 2,560 / 1,536 | 紧循环，队列 1024 |
+| outbox b=64 | 1 | 1 | 10,308 | 9,771/20,000 | 单 peer 也约 6k/s |
+
+读法：`drain_batch` 减少了 pass 次数，但每帧仍走一次 `sendFramed`/接收分发，**送达上限仍约
+6k/s/peer**；10k delivered/s 的目标在这个微基准里未复现。`snapshotPeerOutboxes` / per-peer
+Prometheus 指标的单元专测通过，zim `/metrics` 已输出 `zim_ws_fanout_peer_*`（等待真机验证）。
+
+注意：共享 drain + `drain_batch=64` 会把慢 peer 的队头延迟放大到最多 `64 × outbound_send_timeout`
+（500 ms → 32 s）。生产必须监控 per-peer `oldest_queued_ms`/`dropped`，或等 per-peer fiber。#15
+仍未满足“10k delivered/s + 慢 peer 隔离”的验收。
+
 ## 4. 换成 zmodu 总线会改变什么
 
 | 维度 | LISTEN/NOTIFY 现状 | zmodu 总线 | 变化 |
@@ -305,7 +326,7 @@ pub fn init() !void {
 | R9 | 平台：集群面 POSIX-only | 不能跑 Windows 副本 | zim 生产本就是 Linux |
 | R10 | 框架耦合 6k 行子系统 + 无版本协商 | 升级需全量协调 | 只在触发阈值后启用；保留 `postgres` 回退 |
 | R11 | ~~bus 的共享 secret 模式单独不可用~~ **已修复 v0.43.12（#5）** | `setClusterSecret` 派生 per-node key，`ClusterBootstrap` 始终转发 A-1 | 真实两节点握手 + 投递实测通过；原型继续使用显式派生密钥以保持布局稳定 |
-| R12 | **共享 drain 的送达上限 ~6k/s/peer**（#11 后续） | 10k msg/s 目标下队列会持续溢出/丢帧；只解决 publish 延迟，不解决送达吞吐 | 当前负载 ~1k msg/s 有余量；10k 需 per-peer drain / 批量发送 / 多帧合并 |
+| R12 | **共享 drain 的送达上限 ~6k/s/peer**（#15；`drain_batch=64` 未改变） | 10k msg/s 目标下队列会持续溢出/丢帧；只解决 publish 延迟，不解决送达吞吐 | 当前负载 ~1k msg/s 有余量；10k 需 per-peer fiber / writev 批量写 / 接收端分发优化 |
 
 资源占用：每对端 1 条长连接（2 副本 → 1 条；3 副本 → 2 条），1 MiB 最大帧缓冲按需增长，
 心跳 5 s/条（~40 B），supervisor 1 线程，publish 零额外线程。

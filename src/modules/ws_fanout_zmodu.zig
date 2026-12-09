@@ -120,18 +120,47 @@ pub fn isActive() bool {
     return g_initialized and g_running.load(.acquire);
 }
 
-/// One Prometheus counter for the bus outbox. Empty when the adapter is not
-/// active. Caller owns the returned slice.
+/// Prometheus text for the bus outbox: the aggregate drop counter plus the
+/// per-peer depth/age/drop snapshot (zmodu v0.43.14 #15). Empty when the
+/// adapter is not active. Caller owns the returned slice.
 pub fn prometheusText(allocator: std.mem.Allocator) ![]u8 {
     if (!isActive()) return allocator.dupe(u8, "");
     const bus = if (g_bus) |*b| b else return allocator.dupe(u8, "");
-    return std.fmt.allocPrint(
-        allocator,
+
+    var aw: std.Io.Writer.Allocating = .init(allocator);
+    errdefer aw.deinit();
+    try aw.writer.print(
         "# HELP zim_ws_fanout_dropped_queue_full_total Bus frames dropped or evicted on a full peer outbox\n" ++
             "# TYPE zim_ws_fanout_dropped_queue_full_total counter\n" ++
-            "zim_ws_fanout_dropped_queue_full_total {d}\n",
+            "zim_ws_fanout_dropped_queue_full_total {d}\n" ++
+            "# HELP zim_ws_fanout_peer_queue_depth Per-peer outbox depth\n" ++
+            "# TYPE zim_ws_fanout_peer_queue_depth gauge\n",
         .{bus.droppedQueueFull()},
     );
+
+    const snaps = bus.snapshotPeerOutboxes(allocator) catch return aw.toOwnedSlice();
+    defer {
+        for (snaps) |s| allocator.free(s.peer_id);
+        allocator.free(snaps);
+    }
+    for (snaps) |s| {
+        // Peer ids are operator-provided; keep the label syntactically safe and
+        // skip anything that would need escaping rather than emit broken text.
+        if (!safeLabel(s.peer_id)) continue;
+        try aw.writer.print("zim_ws_fanout_peer_queue_depth{{peer=\"{s}\"}} {d}\n", .{ s.peer_id, s.depth });
+        try aw.writer.print("zim_ws_fanout_peer_oldest_queued_ms{{peer=\"{s}\"}} {d}\n", .{ s.peer_id, s.oldest_queued_ms });
+        try aw.writer.print("zim_ws_fanout_peer_dropped_queue_full_total{{peer=\"{s}\"}} {d}\n", .{ s.peer_id, s.dropped_queue_full });
+    }
+    return aw.toOwnedSlice();
+}
+
+fn safeLabel(s: []const u8) bool {
+    if (s.len == 0 or s.len > 64) return false;
+    for (s) |ch| switch (ch) {
+        'a'...'z', 'A'...'Z', '0'...'9', '_', '-', '.' => {},
+        else => return false,
+    };
+    return true;
 }
 
 /// Bring the bus up. Returns an error on any failure so the caller
@@ -227,7 +256,11 @@ pub fn init(allocator: std.mem.Allocator, cfg: config_mod.Config) !void {
     // signals under burst; a dropped push is reconciled by the client's
     // GetMaxSeq / pull path (at-most-once contract, DISTRIBUTED.md §2.1).
     if (g_bus) |*bus| {
-        bus.setOutboundConfig(.{ .queue_capacity = 1024, .overflow = .drop_oldest }) catch |err| {
+        bus.setOutboundConfig(.{
+            .queue_capacity = 1024,
+            .overflow = .drop_oldest,
+            .drain_batch = 64,
+        }) catch |err| {
             core.logJson(.{
                 .event = "ws_fanout_outbound_config_failed",
                 .module = "ws_fanout",

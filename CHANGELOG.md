@@ -10,15 +10,18 @@ compatible with OpenIM.
 
 ### Changed
 
-- **Dependencies**: zmodu `v0.43.11 → v0.43.13` (v0.43.12: #5 shared-secret bus
+- **Dependencies**: zmodu `v0.43.11 → v0.43.14` (v0.43.12: #5 shared-secret bus
   keys, #6 `reuse_address`, #8 DNS dial; v0.43.13: #7 Phase A lock-free fanout,
-  #11 opt-in per-peer outbox + metrics, #13 dial re-resolve) and zent
-  `v0.97.6 → v0.99.0` (#3 dead-connection marking, #4 `ReadWritePool`, #5
-  `StringShardRouter`/`PoolSet`, #6 `productionRecommended` +
-  `sql_pool_metrics.Bridge`, #7 replica/shard circuits + PG primary/replica
-  E2E). Fanout peers may now be DNS names.
+  #11 opt-in per-peer outbox + metrics, #13 dial re-resolve; v0.43.14:
+  `drain_batch`, `snapshotPeerOutboxes`/per-peer metrics, sidecar E2E tooling)
+  and zent `v0.97.6 → v0.99.0` (#3 dead-connection marking, #4
+  `ReadWritePool`, #5 `StringShardRouter`/`PoolSet`, #6
+  `productionRecommended` + `sql_pool_metrics.Bridge`, #7 replica/shard
+  circuits + PG primary/replica E2E). Fanout peers may now be DNS names.
 - **Fanout outbox**: zmodu mode enables a 1024-frame per-peer queue with
-  `drop_oldest`; `/metrics` exports `zim_ws_fanout_dropped_queue_full_total`.
+  `drop_oldest` and `drain_batch=64`; `/metrics` exports
+  `zim_ws_fanout_dropped_queue_full_total` plus per-peer
+  `queue_depth/oldest_queued_ms/dropped_queue_full_total{peer=…}`.
   Publish is decoupled from socket writes; dropped pushes are gap-filled by the
   client's `GetMaxSeq` / pull path.
 - **zent metrics**: `/metrics` now exports `zent_pool_in_use/available/waiters/

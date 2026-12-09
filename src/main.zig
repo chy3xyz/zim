@@ -523,12 +523,12 @@ pub fn main(init: std.process.Init) !void {
     core.logInfo("========================================", .{});
     core.logInfo("  ZIM Server v0.4.0 (Modulith)", .{});
     core.logInfo("  OpenIM Server Rewrite in Zig", .{});
-    core.logInfo("  Framework: zmodu v0.43.13", .{});
+    core.logInfo("  Framework: zmodu v0.43.14", .{});
     core.logInfo("  Mode: Deep Integration (ThreadSafeEventBus + WorkerPool + RuntimeOptions)", .{});
     core.logInfo("========================================", .{});
 
     // Structured startup event (readable JSON) — same sink as access logs.
-    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.13", .mode = "modulith" });
+    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.14", .mode = "modulith" });
 
     // Initialize Application using the zmodu ApplicationBuilder (fluent API)
     var app_builder = zmodu.builder(allocator, init.io);

@@ -130,7 +130,7 @@ ORM 层位于 `src/zent_schemas.zig` / `src/zent_db.zig`，不作为应用模块
 git clone https://github.com/chy3xyz/zim.git
 cd zim
 mkdir -p ../zig_ws
-git clone --branch v0.43.13 https://github.com/chy3xyz/zmodu.git ../zig_ws/zigmodu
+git clone --branch v0.43.14 https://github.com/chy3xyz/zmodu.git ../zig_ws/zigmodu
 git clone --branch v0.99.0  https://github.com/chy3xyz/zent.git  ../zig_ws/zent
 
 # 2. 创建数据库与角色（默认用户 n0x，数据库 zim）

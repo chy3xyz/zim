@@ -50,7 +50,7 @@ x-zim-service: &zim-service
   build:
     context: .
     args:
-      ZMODU_REF: ${ZMODU_REF:-v0.43.13}
+      ZMODU_REF: ${ZMODU_REF:-v0.43.14}
       ZENT_REF: ${ZENT_REF:-v0.99.0}
   restart: unless-stopped
   init: true

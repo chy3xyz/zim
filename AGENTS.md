@@ -543,6 +543,26 @@ Edit `config/config.yaml`:
 - **zmodu 状态**：master/tag 仍 `v0.43.13`，无 v0.43.14；#15/#16/#17 仍 OPEN，#15 提到的 `scripts/bench-bus-fanout.sh` / `drain_batch=64` 未在已发布树中（`git grep` 无结果），暂无法按原计划复测；已在 #15 评论请求发布脚本/分支。
 - 验证：`zig build` 退出码 0；zent integration E2E 通过；fmt 干净。
 
+## Phase 101: zmodu v0.43.14 复测（#15/#17 工具 + drain_batch）
+
+- **依赖**：zmodu `v0.43.13 → v0.43.14`、zent `v0.98.0 → v0.99.0`；zim 零破坏。
+- **zmodu v0.43.14 采纳**：
+  - outbox `drain_batch=64`（`queue_capacity=1024, drop_oldest`），publish 仍只入队；
+  - `/metrics` 增加 `zim_ws_fanout_peer_queue_depth/oldest_queued_ms/dropped_queue_full_total{peer=…}`
+    （`snapshotPeerOutboxes`，label 安全过滤）。
+- **验证**：
+  - 框架专测 `drain_batch pops multiple` / `snapshotPeerOutboxes reports` PASS（`RUN_UNIT=1 bench-bus-fanout.sh`）；
+  - zim 2 实例 zmodu fanout：`transport=zmodu`，2001 **PASS**；`/metrics` 出现 `peer="zim-b"` 行；
+  - zim `zig build test` 0（110 tests）。
+- **#15 未达标**：loopback 微基准 `drain_batch=64` 1 peer 10.3k publish/s，但 delivered **9,771/20,000**（~6k/s）；
+  2 peers/8/32 writers delivered 9,600/2,560/1,536；**10k delivered/s 未复现**。每帧一次 `sendFramed`/接收分发仍是上限；
+  已在 #15 评论请求 per-peer fiber/writev 批量或官方 Linux harness。共享 drain + batch=64 还会把慢 peer 队头延迟放大到
+  64 × `outbound_send_timeout_ms`（500ms → 32s），生产需监控 per-peer oldest/dropped。
+- **#17 部分**：sidecar `run.sh`/`rotate-and-verify.sh`/`probe-gates.sh` 已发布；本机 `run.sh --require` 在 Docker build
+  下载 Zig 55MB 时被网络截断（curl 18），E2E 未完成（环境阻塞，非代码失败）。
+- **#14**：10k/50k WS soak 仍未跑；#16 at-least-once 仍 1.2。
+- 版本引用：main/CI/Dockerfile/compose/README/docs 同步 zmodu `v0.43.14`、zent `v0.99.0`。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -693,7 +713,7 @@ cd src && zig build run
 
 ## Framework
 
-[zmodu](https://github.com/chy3xyz/zmodu) v0.43.13 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 修复 #5/#6/#8；v0.43.13 落地 #7 Phase A 锁外扇出、#11 可选 per-peer 出站队列+指标、#13 拨号重解析；Zig toolchain 0.17.1) provides:
+[zmodu](https://github.com/chy3xyz/zmodu) v0.43.14 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 修复 #5/#6/#8；v0.43.13 落地 #7 Phase A 锁外扇出、#11 可选 per-peer 出站队列+指标、#13 拨号重解析；v0.43.14 增加 outbox `drain_batch` + `snapshotPeerOutboxes`/per-peer 指标 + sidecar E2E 工具；Zig toolchain 0.17.1) provides:
 - Module system with lifecycle (init/deinit)
 - Dependency validation at startup
 - Event bus (`TypedEventBus`, `ThreadSafeEventBus`) for decoupled communication
