@@ -36,8 +36,9 @@
   需要 per-peer drain/批量 + 每 peer 指标）、[#16](https://github.com/chy3xyz/zmodu/issues/16)
   （1.2 可选 at-least-once：ack/重试/重放/幂等）、[#17](https://github.com/chy3xyz/zmodu/issues/17)
   （sidecar mTLS 端到端验证，内置 TLS 仍 blocked）；#12（内置 TLS）、#14（10k/50k soak）继续打开。
-  zent [#7](https://github.com/chy3xyz/zent/issues/7)（ReadWritePool/PoolSet 副本故障回退 +
-  PG 主从 E2E；#4/#5 已关闭但只做了 SQLite 单测）。
+  zent [#7](https://github.com/chy3xyz/zent/issues/7)（**v0.99.0 已交付**：ReadWritePool/PoolSet
+  副本/分片 circuit + 标签指标 + PG primary/replica E2E；zim 复测 197 passed / 80 skipped / 0 failed，
+  含 replica-down fallback；issue 待维护者关闭）。
 
 ## 1. 现状：`ws_fanout.zig` 的 LISTEN/NOTIFY 路径
 

@@ -13,9 +13,10 @@ compatible with OpenIM.
 - **Dependencies**: zmodu `v0.43.11 → v0.43.13` (v0.43.12: #5 shared-secret bus
   keys, #6 `reuse_address`, #8 DNS dial; v0.43.13: #7 Phase A lock-free fanout,
   #11 opt-in per-peer outbox + metrics, #13 dial re-resolve) and zent
-  `v0.97.6 → v0.98.0` (#3 dead-connection marking, #4 `ReadWritePool`, #5
+  `v0.97.6 → v0.99.0` (#3 dead-connection marking, #4 `ReadWritePool`, #5
   `StringShardRouter`/`PoolSet`, #6 `productionRecommended` +
-  `sql_pool_metrics.Bridge`). Fanout peers may now be DNS names.
+  `sql_pool_metrics.Bridge`, #7 replica/shard circuits + PG primary/replica
+  E2E). Fanout peers may now be DNS names.
 - **Fanout outbox**: zmodu mode enables a 1024-frame per-peer queue with
   `drop_oldest`; `/metrics` exports `zim_ws_fanout_dropped_queue_full_total`.
   Publish is decoupled from socket writes; dropped pushes are gap-filled by the
@@ -23,6 +24,11 @@ compatible with OpenIM.
 - **zent metrics**: `/metrics` now exports `zent_pool_in_use/available/waiters/
   exhausted_total/oldest_borrow_ms` and the borrow-wait histogram via zent's
   Prometheus bridge.
+- **zent v0.99.0 verification**: real PostgreSQL primary (`:5434`) + streaming
+  replica (`:5433`) E2E covers `ReadWritePool` sticky/readYourWrites,
+  `fallback_primary`/`fail` circuits, `PoolSet` shard isolation, and a
+  killed-replica probe (197 passed / 80 skipped / 0 failed). zim remains
+  single-primary; the pools are available for the sharding step.
 - **Connection pool**: `db_postgres.acquire` parks on a futex instead of
   spinning. Same-host A/B at `max_conns: 10`, 30 threads: 14.6 → 1,077.7 ops/s,
   p99 5.97 s → 63 ms.

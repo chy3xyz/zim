@@ -399,7 +399,7 @@ to anyone who can reach it. Set a token in production and keep the port private.
 | Secrets at rest | `${ENV}` expansion fails startup on missing required vars; config reload retains old config on failure |
 | Transport headers | HSTS, `X-Content-Type-Options`, `Referrer-Policy`, CSP via middleware; nginx TLS 1.2/1.3 |
 | Container hardening | non-root uid 10001, read-only config, no-new-privileges (systemd), cap drop (k8s) |
-| Dependency pinning | Dockerfile/CI pin zmodu `v0.43.13`, zent `v0.98.0`, Zig `0.17.1`; pnpm lockfile |
+| Dependency pinning | Dockerfile/CI pin zmodu `v0.43.13`, zent `v0.99.0`, Zig `0.17.1`; pnpm lockfile |
 | Backups | logical backup + verification; PITR package added (`docs/pitr.md`) |
 | Audit trail | JSON logs, request IDs, slow queries; admin block rows store operator (see M-1) |
 

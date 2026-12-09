@@ -22,7 +22,7 @@ zig build -Doptimize=ReleaseFast --prefix /opt/zim
 依赖 zmodu / zent 按 `build.zig.zon` 的路径解析（`../../../zig_ws/*`）。CI 使用固定 tag：
 
 - zmodu `v0.43.13`
-- zent `v0.98.0`
+- zent `v0.99.0`
 - Zig `0.17.1`
 
 Docker 构建会自动 clone 这两个 tag（见 `Dockerfile` 的 `ZMODU_REF` / `ZENT_REF`）。

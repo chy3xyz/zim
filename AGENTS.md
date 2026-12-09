@@ -531,6 +531,18 @@ Edit `config/config.yaml`:
   E2E（#4/#5 仅 SQLite 单测）。
 - 文档：zmodu 评估 issue 清单、zent-migration 跟进链接。
 
+## Phase 100: zent v0.99.0 复测（#7）
+
+- **zent v0.99.0**：`ReadWritePool` 副本 circuit + `on_replica_error`（fallback_primary/fail/retry_other_replica）、`PoolSet` 分片 circuit（`ShardUnavailable`，无跨分片回退）、`writePrometheusLabeled`（role/replica/shard）、PG primary:5434 + streaming replica:5433 E2E。
+- **真实验证**（zent compose，PostgreSQL 17 primary/replica）：`test-integration` **197 passed / 80 skipped / 0 failed**；含：
+  - `RW/PG: write primary, read replica, sticky, readYourWrites` OK；
+  - `RW/PG: circuit fallback_primary and fail` OK；
+  - `PG_REPLICA_DOWN=1`：停 replica → `probeReplicas` 标记不健康、`fallback_primary` 读主库 OK；
+  - `PoolSet/PG: tripped shard is isolated` OK。
+- 版本引用同步 zent `v0.99.0`（main/CI/Dockerfile/compose/README/docs）；zmodu 仍 `v0.43.13`。
+- **zmodu 状态**：master/tag 仍 `v0.43.13`，无 v0.43.14；#15/#16/#17 仍 OPEN，#15 提到的 `scripts/bench-bus-fanout.sh` / `drain_batch=64` 未在已发布树中（`git grep` 无结果），暂无法按原计划复测；已在 #15 评论请求发布脚本/分支。
+- 验证：`zig build` 退出码 0；zent integration E2E 通过；fmt 干净。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -701,7 +713,7 @@ cd src && zig build run
 
 ## ORM (zent)
 
-[zent](https://github.com/chy3xyz/zent) v0.98.0 (local source `~/zig_ws/zent`; v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认；v0.98.0 含 #3 死连接标记、#4 `ReadWritePool`、#5 `StringShardRouter`/`PoolSet`、#6 `productionRecommended` + `sql_pool_metrics.Bridge`) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
+[zent](https://github.com/chy3xyz/zent) v0.99.0 (local source `~/zig_ws/zent`; v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认；v0.98.0 含 #3 死连接标记、#4 `ReadWritePool`、#5 `StringShardRouter`/`PoolSet`、#6 `productionRecommended` + `sql_pool_metrics.Bridge`；v0.99.0 含 #7 副本/分片 circuit、metrics labels、PG 主从 E2E) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
 
 - `src/zent_schemas.zig` — Schema-as-Code mirrors of existing tables (User, Collect; SELECT is column-list based; undeclared DB columns are never touched; migrations stay the DDL source of truth)
 - `src/zent_db.zig` — `ConnPool(PostgresDriver)` + typed client holder (`getClient()`) + pooled driver view (`getDriver()`, for `sql_scan` raw-DTO queries), config strings duped for hot-reload safety

@@ -42,7 +42,7 @@ var g_connect_ctx: ?*ConnectCtx = null;
 var g_client: ClientType = undefined;
 var g_allocator: std.mem.Allocator = undefined;
 var g_initialized = false;
-/// zent v0.98.0's Prometheus bridge: borrow-wait histogram + error/queue
+/// zent's Prometheus bridge (v0.98.0+): borrow-wait histogram + error/queue
 /// counters rendered by `prometheusText`. Global so pool callbacks keep a
 /// stable context pointer.
 var g_pool_metrics: zent.sql_pool_metrics.Bridge = .{};
