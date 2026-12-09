@@ -519,6 +519,18 @@ Edit `config/config.yaml`:
 - **版本引用**：main 横幅/启动 JSON、CI、Dockerfile、compose、README/CONTRIBUTING、docs 同步 `v0.43.13` / `v0.98.0`。
 - 验证：`zig build` / `zig build test` 退出码 0（110 tests）；fmt/audit/deadcode 干净。
 
+## Phase 99: 剩余上游项提报
+
+- **zmodu**（v0.43.13 已关闭 #7/#11/#13；剩余缺口显式跟踪，避免维护者看不到）：
+  [#15](https://github.com/chy3xyz/zmodu/issues/15) 共享 drain 送达 ~6k/s/peer，10k msg/s 需要
+  per-peer drain/批量 + 每 peer 队列指标；[#16](https://github.com/chy3xyz/zmodu/issues/16) 1.2 可选
+  at-least-once（ack/重试/重放/幂等）；[#17](https://github.com/chy3xyz/zmodu/issues/17) sidecar mTLS
+  端到端验证（内置 TLS 仍 blocked）。[#12](https://github.com/chy3xyz/zmodu/issues/12)/#14 继续打开；
+  #14 已补 zim 1,100 WS 基线评论。
+- **zent**：[#7](https://github.com/chy3xyz/zent/issues/7) ReadWritePool/PoolSet 副本故障回退 + PG 主从
+  E2E（#4/#5 仅 SQLite 单测）。
+- 文档：zmodu 评估 issue 清单、zent-migration 跟进链接。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

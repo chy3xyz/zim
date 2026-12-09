@@ -31,15 +31,13 @@
   - [#12](https://github.com/chy3xyz/zmodu/issues/12) 官方路径为 **sidecar TLS/mTLS**，内置 TLS 仍 deferred；
     [#13](https://github.com/chy3xyz/zmodu/issues/13) 拨号重解析已落地，gossip DNS/SRV/成员联动仍未；
     [#14](https://github.com/chy3xyz/zmodu/issues/14) 容量契约文档已补，10k/50k 全量压测待做。
-- **高并发上游 issue（2026-12-09）**：zmodu
-  [#7](https://github.com/chy3xyz/zmodu/issues/7)（publish 全局锁）、
-  [#11](https://github.com/chy3xyz/zmodu/issues/11)（per-peer 有界队列/背压/投递语义）、
-  [#12](https://github.com/chy3xyz/zmodu/issues/12)（TLS/mTLS）、
-  [#13](https://github.com/chy3xyz/zmodu/issues/13)（DNS 重解析/SRV/动态成员）、
-  [#14](https://github.com/chy3xyz/zmodu/issues/14)（10k/50k WS 压测与容量契约）；
-  zent [#4](https://github.com/chy3xyz/zent/issues/4)（读写分离）、
-  [#5](https://github.com/chy3xyz/zent/issues/5)（字符串键分片/多池）、
-  [#6](https://github.com/chy3xyz/zent/issues/6)（池饱和策略/Prometheus 桥）。
+- **剩余上游 issue（2026-12-09 提报，承接已关闭的 #7/#11/#13）**：
+  zmodu [#15](https://github.com/chy3xyz/zmodu/issues/15)（共享 drain 送达 ~6k/s/peer，10k msg/s
+  需要 per-peer drain/批量 + 每 peer 指标）、[#16](https://github.com/chy3xyz/zmodu/issues/16)
+  （1.2 可选 at-least-once：ack/重试/重放/幂等）、[#17](https://github.com/chy3xyz/zmodu/issues/17)
+  （sidecar mTLS 端到端验证，内置 TLS 仍 blocked）；#12（内置 TLS）、#14（10k/50k soak）继续打开。
+  zent [#7](https://github.com/chy3xyz/zent/issues/7)（ReadWritePool/PoolSet 副本故障回退 +
+  PG 主从 E2E；#4/#5 已关闭但只做了 SQLite 单测）。
 
 ## 1. 现状：`ws_fanout.zig` 的 LISTEN/NOTIFY 路径
 
