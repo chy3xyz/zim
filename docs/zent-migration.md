@@ -39,13 +39,14 @@ zim 现状：全部持久化以自研 `db_postgres.zig`（libpq + 参数化 SQL 
 | `src/build.zig.zon` | `zent` path 依赖（fingerprint 0xc7cc6523fbab2ba2） |
 | `src/build.zig` | exe + tests 模块 `addImport("zent", ...)` |
 | `src/zent_schemas.zig` | `users` 表 Schema-as-Code 映射（SELECT 按列名生成，未声明的列如 TIMESTAMPTZ 不会被触碰） |
-| `src/zent_db.zig` | `ConnPool(PostgresDriver)`（min 1 / max `min(max_conns/2, 16)`，下限 8；`health_check_on_borrow=false`）+ client 持有 + `init/deinit`；配置串 dupe（防 config 热加载悬空） |
+| `src/zent_db.zig` | `ConnPool(PostgresDriver)`（min 1 / max `min(max_conns/2, 16)`，下限 8；`health_check_on_borrow=false`；`max_wait_ms=2000`）+ client 持有 + `init/deinit`；配置串 dupe（防 config 热加载悬空） |
 | `src/main.zig` | `app.start()` 后初始化（**非致命**：失败仅告警，db_postgres 仍是权威路径）；停机时先于 app/core 关闭连接池 |
 | `src/tests.zig` | 双向互通集成测试（PG 不可用优雅跳过） |
 
 关键经验（源自 zmshop_zent 踩坑，zim 直接继承）：
 - client 必须坐在连接池上——单个共享 `PostgresDriver` 在并发下会撕裂 wire protocol。
-- `health_check_on_borrow=false`：ping-under-mutex 会死锁；健康由 max_idle/max_lifetime 淘汰兜底。
+- `health_check_on_borrow=false` 是延迟取舍（不在每次 borrow 时 ping）；损坏连接由失败调用经 `ensureAlive`/`noteError` 标记 `dead` 并在 release 时淘汰（zent #3，`snap-2026-12-09`）。
+- `max_wait_ms=2000`：池满时排队而不是立即 `PoolExhausted`（集群测试 30 并发 / 12 槽的 11.3% 错误）；超过 2 s 仍返回 503。高并发扩容路线见 zent #4/#5/#6。
 - zent 的 `entity_info` 是类型级声明，取法：`@TypeOf(client.user).entity_info`（不能经实例访问）。
 - 行内存契约：查询/创建返回 owned Entity，字符串由 client allocator 持有，
   用 `zent_db.deinitRow(user_info, &row)` 释放；`All()` 结果用自带 `.deinit()`。

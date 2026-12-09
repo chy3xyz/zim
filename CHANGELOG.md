@@ -21,6 +21,9 @@ compatible with OpenIM.
 - **Fanout**: `handleNotification` checks for a local recipient before the
   `messages` read; offline receivers no longer cost a body lookup on every
   replica.
+- **zent pool**: `max_wait_ms = 2000` — a saturated write pool queues instead of
+  returning `PoolExhausted` (30 concurrent senders / 12 slots used to fail
+  ~11% of requests). New 30-thread regression test.
 - **Readiness/metrics**: `/ready` probes both the legacy and zent pools and
   returns a real HTTP 503; `/metrics` returns HTTP 401 on bad credentials. Auth
   no longer reports storage failures as `UserNotFound` / `AdminUserRequired`.

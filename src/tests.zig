@@ -5136,3 +5136,35 @@ test "db pool: parked waiters complete when slots are released" {
     try std.testing.expect(!failed.load(.acquire));
     try std.testing.expectEqual(@as(usize, 40), done.load(.acquire));
 }
+
+test "zent pool: saturation waits instead of returning PoolExhausted" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const zent_db = @import("zent_db.zig");
+    const zent = @import("zent");
+    const drv = zent_db.getDriver() orelse return;
+
+    // The zent pool is capped at min(max_conns/2, 16); 30 concurrent 10 ms
+    // statements exceed it. With `max_wait_ms = 2000` they queue and all
+    // succeed; with the old non-blocking default the tail would fail with
+    // PoolExhausted (the 11.3% seen in the 3-replica cluster test).
+    const Worker = struct {
+        drv: zent.sql_driver.Driver,
+        ok: *std.atomic.Value(usize),
+
+        fn run(self: @This()) void {
+            _ = self.drv.exec("SELECT pg_sleep(0.01)", &.{}) catch return;
+            _ = self.ok.fetchAdd(1, .release);
+        }
+    };
+
+    var ok = std.atomic.Value(usize).init(0);
+    var threads: [30]std.Thread = undefined;
+    for (&threads) |*t| {
+        t.* = try std.Thread.spawn(.{}, Worker.run, .{Worker{ .drv = drv, .ok = &ok }});
+    }
+    for (&threads) |t| t.join();
+    try std.testing.expectEqual(@as(usize, 30), ok.load(.acquire));
+}

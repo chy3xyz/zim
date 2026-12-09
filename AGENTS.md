@@ -496,6 +496,13 @@ Edit `config/config.yaml`:
 - **zent 复测**：#3 修复（4 处 `PQexec*` NULL + `ping` 走 `noteError`）；`test-integration` **189 passed / 84 skipped（MySQL）/ 0 failed**，含 `Postgres: ping on a lost connection marks dead`。
 - **zim 验证**：`zig build test` 退出码 0（109 tests）；CI/Dockerfile/compose/README/CONTRIBUTING/docs 版本引用同步到 `v0.43.12` / `snap-2026-12-09`；`docs/zmodu-cluster-evaluation.md` 风险表 R3/R11 标修复、R2 标 OPEN。
 
+## Phase 97: 高并发上游 issue + zent 池等待
+
+- **上游 issue（2026-12-09）**：zmodu [#11](https://github.com/chy3xyz/zmodu/issues/11)（per-peer 有界队列/背压/投递语义）、[#12](https://github.com/chy3xyz/zmodu/issues/12)（TLS/mTLS）、[#13](https://github.com/chy3xyz/zmodu/issues/13)（DNS 重解析/SRV/动态成员）、[#14](https://github.com/chy3xyz/zmodu/issues/14)（10k/50k WS 压测/容量契约）；[#7](https://github.com/chy3xyz/zmodu/issues/7) 补 v0.43.12 复测（8 writers 9.3k/s、max 759 ms）。zent [#4](https://github.com/chy3xyz/zent/issues/4)（读写分离）、[#5](https://github.com/chy3xyz/zent/issues/5)（字符串键分片/多池）、[#6](https://github.com/chy3xyz/zent/issues/6)（池饱和策略/Prometheus 桥）。
+- **zim 立即修复**：`zent_db` 池 `max_wait_ms=2000`，30 并发 / 12 槽从 ~11.3% `PoolExhausted` 改为排队（>2 s 才 503）；新增 30 线程 zent 池饱和回归测试。
+- 文档：cluster finding 3/推荐 2、zent-migration、zmodu 评估 issue 清单、CHANGELOG。
+- 验证：`zig build` / `zig build test` 退出码 0（110 tests）；fmt/audit/deadcode 干净。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

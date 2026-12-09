@@ -82,6 +82,11 @@ pub fn init(
         .min_connections = 1,
         .max_connections = zent_max,
         .health_check_on_borrow = false,
+        // Queue instead of failing fast when every zent connection is lent out:
+        // 30 concurrent senders against a 12-slot write pool used to return
+        // `PoolExhausted` (10016) for ~11% of requests. 2 s is a request-level
+        // bound; a caller that cannot get a slot by then still gets a 503.
+        .max_wait_ms = 2000,
         .connect_ctx = connect_ctx,
         .connectCtx = struct {
             fn f(ctx: ?*anyopaque, a: std.mem.Allocator) anyerror!zent.sql_postgres.PostgresDriver {

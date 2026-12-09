@@ -267,6 +267,12 @@ on one host, same client (30 users/30 threads, 10 s, ReleaseFast, `max_conns: 10
 zent) above peak concurrent sends is no longer required for *stability*, only for
 headroom; the zent write pool still caps at `min(max_conns/2, 16)`.
 
+**Phase 97**: the zent pool now sets `max_wait_ms = 2000`. Previously its
+non-blocking default returned `PoolExhausted` (`10016`) for ~11% of requests when
+30 senders competed for 12 slots; those requests now queue (bounded by 2 s)
+instead of failing fast. The cap still bounds write concurrency; requests that
+cannot get a slot within 2 s still get a 503.
+
 ### 4. Throughput is PostgreSQL-bound, not replica-bound
 
 Evidence gathered at ~375 msg/s across three replicas:
@@ -339,7 +345,8 @@ minutes. Acceptable, but worth knowing during incident response.
 2. **Size pools to concurrency, not to replicas.** `max_conns` should exceed the
    peak concurrent sends a replica will see for headroom; the futex wait now
    queues overload instead of collapsing it. zim caps the zent pool at
-   `min(max_conns / 2, 16)`, so write transactions saturate there first.
+   `min(max_conns / 2, 16)` and waits up to 2 s for a write slot, so write
+   transactions saturate there first; size `max_conns` for the target p99.
 3. **Pin CPUs or match the limit to the visible CPU count.** Otherwise the
    runtime spawns one io worker per visible CPU and CFS throttling collapses
    latency. `cpuset` also isolates replicas from PostgreSQL.

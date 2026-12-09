@@ -27,6 +27,15 @@
   握手 + 投递通过、固定端口 `stop`→`start` 通过、`localhost` 解析通过；
   [#7](https://github.com/chy3xyz/zmodu/issues/7) **仍开放**（1.1 每 peer 发送队列），复测 8 writers
   吞吐仍不扩展（7.7k → 9.3k/s），max 延迟 10 ms → 759 ms。
+- **高并发上游 issue（2026-12-09）**：zmodu
+  [#7](https://github.com/chy3xyz/zmodu/issues/7)（publish 全局锁）、
+  [#11](https://github.com/chy3xyz/zmodu/issues/11)（per-peer 有界队列/背压/投递语义）、
+  [#12](https://github.com/chy3xyz/zmodu/issues/12)（TLS/mTLS）、
+  [#13](https://github.com/chy3xyz/zmodu/issues/13)（DNS 重解析/SRV/动态成员）、
+  [#14](https://github.com/chy3xyz/zmodu/issues/14)（10k/50k WS 压测与容量契约）；
+  zent [#4](https://github.com/chy3xyz/zent/issues/4)（读写分离）、
+  [#5](https://github.com/chy3xyz/zent/issues/5)（字符串键分片/多池）、
+  [#6](https://github.com/chy3xyz/zent/issues/6)（池饱和策略/Prometheus 桥）。
 
 ## 1. 现状：`ws_fanout.zig` 的 LISTEN/NOTIFY 路径
 
