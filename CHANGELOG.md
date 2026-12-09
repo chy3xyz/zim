@@ -8,7 +8,22 @@ compatible with OpenIM.
 
 ## [Unreleased]
 
-No changes yet.
+### Changed
+
+- **Dependencies**: zmodu `v0.43.11 → v0.43.12` (upstream #5/#6/#8:
+  shared-secret bus keys, `reuse_address`, DNS dial / gossip IP literals) and
+  zent `v0.97.6 → snap-2026-12-09` (#3: mark a connection dead on `PQexec*`
+  NULL and failed `ping`). No zim behavior change beyond zmodu fanout peers now
+  accepting DNS names.
+- **Connection pool**: `db_postgres.acquire` parks on a futex instead of
+  spinning. Same-host A/B at `max_conns: 10`, 30 threads: 14.6 → 1,077.7 ops/s,
+  p99 5.97 s → 63 ms.
+- **Fanout**: `handleNotification` checks for a local recipient before the
+  `messages` read; offline receivers no longer cost a body lookup on every
+  replica.
+- **Readiness/metrics**: `/ready` probes both the legacy and zent pools and
+  returns a real HTTP 503; `/metrics` returns HTTP 401 on bad credentials. Auth
+  no longer reports storage failures as `UserNotFound` / `AdminUserRequired`.
 
 ## [0.4.0] - 2026-12-04
 

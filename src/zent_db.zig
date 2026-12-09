@@ -9,8 +9,9 @@
 //! Concurrency: the client sits on a connection pool (one libpq connection
 //! per borrowed operation). A single shared `PostgresDriver` would race the
 //! wire protocol under concurrent handlers. `health_check_on_borrow` stays
-//! off — ping-under-mutex can deadlock under load; pool max_idle/max_lifetime
-//! eviction covers health instead.
+//! off as a latency choice (no ping per borrow); a broken socket is marked
+//! dead by the failing call (`ensureAlive`/`noteError`, zent #3) and evicted
+//! on release.
 //!
 //! Config strings are duplicated at init: `[database]` values may be swapped
 //! by config hot-reload, and the pool's async reconnect context must not

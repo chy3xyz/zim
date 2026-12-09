@@ -8,13 +8,13 @@
 > + 切片 A/B（Phase 86-87：核心多语句原子事务迁 TxClient —— LegacyExecAdapter
 > 把 legacy SQL 桥到事务连接，conversation upsert 事务内 typed；核心域数据栈迁移完成）
 > + RTC 事务（Phase 84 起：创建/关闭/取消/结束会议）；
-> 当前 zent `v0.97.6` / zmodu `v0.43.11`，zent 可用时全部多语句事务均运行在
+> 当前 zent `snap-2026-12-09` / zmodu `v0.43.12`，zent 可用时全部多语句事务均运行在
 > `TxClient` 上（legacy `db_postgres.Tx` 作为回退保留）。
 > 本文档记录可行性结论与逐表迁移路线。
 
 ## 背景
 
-[zent](https://github.com/chy3xyz/zent)（当前 `v0.97.6`，本地 `~/zig_ws/zent`）是 Zig 版
+[zent](https://github.com/chy3xyz/zent)（当前 `snap-2026-12-09`，本地 `~/zig_ws/zent`）是 Zig 版
 Entity Framework（对标 Go ent）：Schema as Code、comptime 类型安全查询/变更 builder、
 libpq 直连 PostgreSQL、连接池、事务（TxClient）、拦截器、软删除、raw DTO 扫描
 （`sql_scan.queryAll`）等。
@@ -26,7 +26,7 @@ zim 现状：全部持久化以自研 `db_postgres.zig`（libpq + 参数化 SQL 
 
 - zent 是 **数据层**，zmodu 是 **应用框架**（模块/HTTP/事件总线）——正交组合，
   `zmshop_zent` / `zmcanyin_zent` 已在生产规模验证 zmodu + zent 同进程共存。
-- zmodu v0.43.11 与 zent v0.97.6 同进程共存；zmodu 自 v0.15.31 起官方适配 zent。
+- zmodu v0.43.12 与 zent snap-2026-12-09 同进程共存；zmodu 自 v0.15.31 起官方适配 zent。
 - 本机 libpq 经 `pg_config` 发现（homebrew postgresql@17）；链接复用 zmodu sqlx 已有的
   `-lpq`（同一可执行文件链接一次即可），zent 自身 build 负责头文件 discovery。
 - 真实 PG 双向互通已验证（`tests.zig` "zent: ORM client interops with zim persistence"）：

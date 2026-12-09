@@ -139,8 +139,8 @@ headers, and the two path dependencies.
 git clone https://github.com/chy3xyz/zim.git
 cd zim
 mkdir -p ../zig_ws
-git clone --branch v0.43.11 https://github.com/chy3xyz/zmodu.git ../zig_ws/zigmodu
-git clone --branch v0.97.6  https://github.com/chy3xyz/zent.git  ../zig_ws/zent
+git clone --branch v0.43.12 https://github.com/chy3xyz/zmodu.git ../zig_ws/zigmodu
+git clone --branch snap-2026-12-09  https://github.com/chy3xyz/zent.git  ../zig_ws/zent
 
 # 2. Create the database and role (defaults: user n0x, database zim)
 createuser -s n0x

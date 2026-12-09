@@ -55,8 +55,8 @@ services:
     build:
       context: .
       args:
-        ZMODU_REF: ${ZMODU_REF:-v0.43.11}
-        ZENT_REF: ${ZENT_REF:-v0.97.6}
+        ZMODU_REF: ${ZMODU_REF:-v0.43.12}
+        ZENT_REF: ${ZENT_REF:-snap-2026-12-09}
     image: zim:${ZIM_IMAGE_TAG:-local}
     restart: unless-stopped
     init: true

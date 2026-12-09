@@ -142,16 +142,16 @@ pub fn init(allocator: std.mem.Allocator, cfg: config_mod.Config) !void {
         g_node_id = try std.fmt.allocPrint(allocator, "zim-{s}", .{hex});
     }
 
-    try parsePeers(allocator, cfg.cluster.peers);
+    try parsePeers(allocator, core.getIo(), cfg.cluster.peers);
 
     g_bus = try zmodu.DistributedEventBus.init(allocator, core.getIo(), g_node_id);
 
     if (parseSecret(cfg.cluster.secret)) |master| {
-        // `cluster_secret` alone is **not** usable on the event bus: it only
-        // selects the authenticated path, while the handshake signs with
-        // `own_key` and verifies with `peer_keys[id]` (bus warns "no own_key:
-        // every inbound handshake will be refused"). With one cluster-wide
-        // secret, derive the A-1 per-node credential deterministically:
+        // zmodu v0.43.12 derives per-node keys from `cluster_secret` itself
+        // (issue #5 fixed upstream), but this adapter keeps its own
+        // domain-separated derivation and sends explicit A-1 keys (explicit
+        // keys disable the upstream fallback) so the key layout stays stable
+        // across zmodu versions:
         //
         //     key(node) = HMAC-SHA256(master, "zim-bus:" ++ node)
         //
@@ -267,7 +267,7 @@ fn deinitPeers() void {
 /// `"id@host:port,id2@host2:port2"` → peers. Entries without `@id` are
 /// rejected: the bus keys its registry and its keys by node id, so a
 /// host-keyed entry could never be authenticated or routed.
-fn parsePeers(allocator: std.mem.Allocator, spec: []const u8) !void {
+fn parsePeers(allocator: std.mem.Allocator, io: std.Io, spec: []const u8) !void {
     var it = std.mem.splitScalar(u8, spec, ',');
     while (it.next()) |raw| {
         const entry = std.mem.trim(u8, raw, " \t\r\n");
@@ -288,12 +288,16 @@ fn parsePeers(allocator: std.mem.Allocator, spec: []const u8) !void {
         const host = host_port[0..colon];
         const port = std.fmt.parseInt(u16, host_port[colon + 1 ..], 10) catch continue;
         if (id.len == 0 or host.len == 0) continue;
-        const address = std.Io.net.IpAddress.parse(host, port) catch {
+        // zmodu #8: literals, `localhost` and DNS names (Compose/K8s service
+        // names). The address is resolved once here; a peer that changes IP
+        // needs a process restart until upstream adds re-resolve-on-failure.
+        const address = zmodu.netdial.resolveHost(io, host, port) catch |err| {
             core.logJson(.{
                 .event = "ws_fanout_peer_unresolved",
                 .module = "ws_fanout",
                 .level = "warn",
                 .peer = entry,
+                .err = @errorName(err),
             });
             continue;
         };
@@ -570,10 +574,14 @@ test "fanout adapter parses peers and rejects id-less entries" {
     g_allocator = allocator;
     g_peers = .empty;
 
-    try parsePeers(allocator, " zim-a@127.0.0.1:17000 , broken , zim-b@10.0.0.2:17001,");
-    try std.testing.expectEqual(@as(usize, 2), g_peers.items.len);
+    try parsePeers(allocator, std.testing.io, " zim-a@127.0.0.1:17000 , broken , zim-b@10.0.0.2:17001, zim-c@localhost:17002,");
+    try std.testing.expectEqual(@as(usize, 3), g_peers.items.len);
     try std.testing.expectEqualStrings("zim-a", g_peers.items[0].id);
     try std.testing.expectEqual(@as(u16, 17001), g_peers.items[1].address.getPort());
+    // zmodu #8: `localhost` (and DNS names) resolve through netdial, not just
+    // IP literals.
+    try std.testing.expectEqualStrings("zim-c", g_peers.items[2].id);
+    try std.testing.expectEqual(@as(u16, 17002), g_peers.items[2].address.getPort());
 }
 
 test "fanout adapter requires a 32-byte hex secret" {

@@ -129,6 +129,8 @@ fanout: "postgres"
 node_id: "${?ZIM_CLUSTER_NODE_ID}"
 port: 17000
 # "<id>@<host>:<port>" list of the OTHER replicas; the @id part is required.
+# The host may be an IP literal, localhost, or a Compose/K8s DNS name (resolved
+# at startup; an IP change needs a restart).
 peers: "${?ZIM_CLUSTER_PEERS}"
 # 32-byte master key as 64 hex chars; per-node keys are derived from it.
 # Empty + peers configured refuses to start (no bare-frame cluster).

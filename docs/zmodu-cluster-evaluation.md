@@ -1,7 +1,7 @@
 # zmodu 分布式事件总线 vs PostgreSQL LISTEN/NOTIFY — 跨副本推送评估
 
 > 状态：**评估 + 可编译原型**（默认行为不变，`[cluster] fanout = "postgres"`）。
-> 版本口径：zmodu `v0.43.11`（本地 `~/zig_ws/zigmodu`）/ Zig `0.17.1` / zim Phase 94。
+> 版本口径：zmodu `v0.43.12`（本地 `~/zig_ws/zigmodu`）/ Zig `0.17.1` / zim Phase 96（2026-12-09 复测）。
 > 相关代码：`src/modules/ws_fanout.zig`（现状 + 调度）、`src/modules/ws_fanout_zmodu.zig`（新适配器）、
 > `src/modules/config/model.zig` 的 `ClusterConfig`。
 > 相关文档：[cluster-deployment.md](cluster-deployment.md)、[multi-region.md](multi-region.md)。
@@ -18,13 +18,15 @@
 - 因此：**不要为了吞吐现在就切**；切换的触发条件是明确的（见 §7 决策矩阵与 §8 触发阈值）：
   ① 持续跨副本 > ~2,000 msg/s/副本；② 大群扇出（>2,000 成员，NOTIFY 会被切成几十条串行处理）；
   ③ 扇出占满 DB 连接池 / 与业务查询抢主库；④ 需要把推送通道与主库故障解耦。
-- 在启用前必须先解决两个**运行期风险**：总线监听端口**没有 `SO_REUSEADDR`**（重启后 ~60 s 内
-  `AddressInUse`，实测）与 **publish 全局锁跨阻塞写**（慢对端会把发布拖到 `send_timeout`）。
-  前者在原型里退化为 `postgres` 兜底，后者已把超时收到 500 ms 并依赖 8 次失败隔离。
-- **上游 issue 已提报（2026-12-08）**：[#5 `cluster_secret` 模式下 bus 不可连接](https://github.com/chy3xyz/zmodu/issues/5)、
-  [#6 `start()` 未设 `reuse_address`](https://github.com/chy3xyz/zmodu/issues/6)、
-  [#7 `publish` 全局锁](https://github.com/chy3xyz/zmodu/issues/7)、
-  [#8 多主机发现（gossip 回环 / 仅 IP 字面量）](https://github.com/chy3xyz/zmodu/issues/8)。
+- 两个**运行期风险**：监听端口 `SO_REUSEADDR` 与 `publish` 全局锁跨阻塞写。
+  前者已在 zmodu **v0.43.12** 修复；后者维护者确认是 1.1 的功能面（issue #7 保持 OPEN），
+  原型仍把超时收到 500 ms 并依赖 8 次失败隔离。
+- **上游 issue（2026-12-08 提报）复测（2026-12-09，zmodu v0.43.12）**：
+  [#5](https://github.com/chy3xyz/zmodu/issues/5) / [#6](https://github.com/chy3xyz/zmodu/issues/6) /
+  [#8](https://github.com/chy3xyz/zmodu/issues/8) **已修复** —— 真实两节点 `setClusterSecret`-only
+  握手 + 投递通过、固定端口 `stop`→`start` 通过、`localhost` 解析通过；
+  [#7](https://github.com/chy3xyz/zmodu/issues/7) **仍开放**（1.1 每 peer 发送队列），复测 8 writers
+  吞吐仍不扩展（7.7k → 9.3k/s），max 延迟 10 ms → 759 ms。
 
 ## 1. 现状：`ws_fanout.zig` 的 LISTEN/NOTIFY 路径
 
@@ -262,8 +264,8 @@ pub fn init() !void {
 | # | 风险 | 影响 | 缓解 |
 |---|------|------|------|
 | R1 | **无 TLS**（明文 + HMAC），且无凭据时任何人可发布 | 集群端口可达即可注入/伪造（`source` 可任意） | 只放在 VPC/可信 L2；配置 `secret`（或 `own_key`/`peer_keys`）；k8s NetworkPolicy；跨域用 sidecar mTLS |
-| R2 | **publish 全局锁跨阻塞写** | 一个停止读取的对端能把所有发布拖到 `send_timeout`（默认 5 s） | 原型设 500 ms；连续 8 次失败隔离；后续可推动上游改 per-peer 队列/异步扇出 |
-| R3 | **监听端口无 `SO_REUSEADDR`**（实测重启后 `AddressInUse` ~60 s） | 重启/滚动发布期间 zmodu 模式绑不上端口 | 原型**自动回退 postgres** 并打日志；生产前推动上游 `ListenOptions.reuse_address` 或加绑定重试 |
+| R2 | **publish 全局锁跨阻塞写**（#7 仍开放，上游 1.1） | 一个停止读取的对端能把所有发布拖到 `send_timeout`（默认 5 s）；8 writers 吞吐不扩展 | 原型设 500 ms；连续 8 次失败隔离；后续推动上游 per-peer 队列/异步扇出 |
+| R3 | ~~监听端口无 `SO_REUSEADDR`~~ **已修复 v0.43.12（#6）** | 重启/滚动发布期间不再 `AddressInUse` | 固定端口 `stop`→`start` 实测通过 |
 | R4 | **无自动重连** | 对端断线期间跨副本推送丢失（与 NOTIFY 窗口等价） | supervisor 5 s 重连；客户端 `GetMaxSeq` 补齐 |
 | R5 | **切换不是滚动兼容** | `postgres`/`zmodu` 混跑时，两种传输各推一半，另一半客户端收不到 | 切换 = **全副本协调重启**；或后续加“双发布”过渡模式 |
 | R6 | at-most-once，DLQ 是进程内 | 与现状同语义，不引入新的丢失类别 | 保持 `GetMaxSeq` 补齐；如需强一致另做 PGMQ 回执 |
@@ -271,7 +273,7 @@ pub fn init() !void {
 | R8 | 新增运维面：端口、peers、密钥轮换、身份 id 稳定性 | 配错 = 推送静默失效（有日志） | 启动即校验（多节点无 secret 直接拒绝启动；非法 secret 回退 postgres 并打日志）；`/health` 增 `fanout` 字段（建议） |
 | R9 | 平台：集群面 POSIX-only | 不能跑 Windows 副本 | zim 生产本就是 Linux |
 | R10 | 框架耦合 6k 行子系统 + 无版本协商 | 升级需全量协调 | 只在触发阈值后启用；保留 `postgres` 回退 |
-| R11 | bus 的共享 secret 模式单独不可用（§2.1） | 只配 `cluster_secret` 会静默连不上 | 原型改为派生每节点密钥；建议上游让 `ClusterBootstrap` 在共享模式下也转发 `own_key`/`peer_keys` |
+| R11 | ~~bus 的共享 secret 模式单独不可用~~ **已修复 v0.43.12（#5）** | `setClusterSecret` 派生 per-node key，`ClusterBootstrap` 始终转发 A-1 | 真实两节点握手 + 投递实测通过；原型继续使用显式派生密钥以保持布局稳定 |
 
 资源占用：每对端 1 条长连接（2 副本 → 1 条；3 副本 → 2 条），1 MiB 最大帧缓冲按需增长，
 心跳 5 s/条（~40 B），supervisor 1 线程，publish 零额外线程。

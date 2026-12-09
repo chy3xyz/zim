@@ -297,20 +297,20 @@ only on replicas that actually hold a recipient. The sender-side NOTIFY remains;
 removing it needs a `user_online_status` query per message, which is not clearly
 a win for 1:1 chats (and presence is per-user, not per-connection).
 
-### 6. PostgreSQL restart: one avoidable failure per zent connection
+### 6. PostgreSQL restart: readiness gap and zent recovery (fixed)
 
-Restarting the PostgreSQL container (new IP) left all three replicas answering
-`/ready` 200 while `/account/login` failed with `10004` — `/ready` only probed
-the legacy pool at the time. Retrying recovered. We re-ran the sequence locally
-(`pg_terminate_backend` on every `zim` backend): **one failed login, then
-success**, so the "never recovered" first reading was not reproducible.
+Restarting the PostgreSQL container (new IP) initially left all three replicas
+answering `/ready` 200 while `/account/login` failed with `10004` — `/ready` only
+probed the legacy pool at the time. Retrying recovered. We re-ran the sequence
+locally (`pg_terminate_backend` on every `zim` backend): **one failed login,
+then success**, so the "never recovered" first reading was not reproducible.
 
-The residual failure is still avoidable and is filed upstream as
-[zent#3](https://github.com/chy3xyz/zent/issues/3): four `PQexecParams` /
-`PQexecPrepared` `NULL` branches (and `ping()`) return `DriverFailed` without
-marking the connection `dead`, so the failing call recycles the connection and
-the next borrow pays the eviction. A client that does not retry can see one
-failed request per pooled connection after a failover.
+The residual failure was fixed upstream in
+[zent#3](https://github.com/chy3xyz/zent/issues/3) (commit `8511655`,
+`snap-2026-12-09`): the four `PQexec*` `NULL` branches and `ping()` now mark the
+connection `dead`, so the failing call no longer recycles the corpse. zim is on
+that snapshot; a client retry is still good practice one request after a
+failover.
 
 Two zim-side gaps surfaced here: `/ready` now also probes the zent pool with
 `exec` (which runs `ensureAlive`, so a stale connection is evicted by the probe),
@@ -355,8 +355,8 @@ minutes. Acceptable, but worth knowing during incident response.
    `zim_db_query_duration_seconds`), and alert on `PoolExhausted`,
    `zim_ws_connections` drops and PostgreSQL lock waits.
 7. **Keep client retries across a database restart/failover.** `/ready` now
-   covers the zent pool, and a single `10004` right after a restart is not a
-   stuck replica; see finding 6 and zent#3.
+   covers both pools, and zent#3 is fixed in `snap-2026-12-09` (dead connections
+   are evicted on the failing call). See finding 6.
 8. **Raise `ws_handshake_rate` behind an L7 proxy** — every client shares the
    proxy IP unless X-Real-IP is forwarded (nginx does; the cluster config uses
    100/s per IP).

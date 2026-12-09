@@ -50,8 +50,8 @@ x-zim-service: &zim-service
   build:
     context: .
     args:
-      ZMODU_REF: ${ZMODU_REF:-v0.43.11}
-      ZENT_REF: ${ZENT_REF:-v0.97.6}
+      ZMODU_REF: ${ZMODU_REF:-v0.43.12}
+      ZENT_REF: ${ZENT_REF:-snap-2026-12-09}
   restart: unless-stopped
   init: true
   stop_grace_period: 45s

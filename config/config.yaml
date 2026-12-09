@@ -129,7 +129,9 @@ node_id: ""
 # Dedicated bus port; must differ from [gateway] http_port/ws_port.
 port: 17000
 # Static peers as "<id>@<host>:<port>", comma separated. Required for zmodu;
-# the "@<id>" part is mandatory (the bus keys peers by node id).
+# the "@<id>" part is mandatory (the bus keys peers by node id). The host may
+# be an IPv4/IPv6 literal, `localhost`, or a DNS name (Compose/K8s service).
+# It is resolved at startup; an IP change needs a process restart.
 peers: ""
 # 32-byte pre-shared key as 64 hex chars (openssl rand -hex 32). Empty =
 # unauthenticated bare frames (development only). Trusted L2 only: the bus is

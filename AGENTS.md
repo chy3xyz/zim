@@ -485,6 +485,17 @@ Edit `config/config.yaml`:
 - 文档：`docs/benchmark.md` 增 A/B 表；`docs/cluster-deployment.md` finding 3/5 更新（spin 已修、fanout 回查已收窄）；遗留项移除 spin-wait。
 - 验证：`zig build` / `zig build test` 退出码 0（109 tests）；ReleaseFast A/B；fmt 干净。
 
+## Phase 96: 上游 issue 修复复测（zmodu v0.43.12 / zent snap-2026-12-09）
+
+- **依赖升级**：zmodu `v0.43.11 → v0.43.12`、zent `v0.97.6 → snap-2026-12-09`；zim `zig build` 零代码适配。
+- **zmodu 复测**：
+  - #5 共享密钥：`setClusterSecret` 派生 per-node key；真实两节点（仅 `cluster_secret`）握手 + 投递 **PASS**；`ClusterBootstrap` 现在始终转发 `own_key`/`peer_keys`。
+  - #6 固定端口：`stop()` 后立即 `start()` 同端口 **PASS**（`reuse_address=true`）。
+  - #8 发现：`netdial.resolveHost`（literal / localhost / DNS）+ gossip IP 字面量；zim `ws_fanout_zmodu.parsePeers` 改用它，`id@zim-b:port` 这类 Compose 服务名现在可用（解析一次；IP 变更需重启）。
+  - #7 全局发布锁：维护者确认是 1.1 功能面，**仍 OPEN**；复测 8 writers 7.7k → 9.3k publish/s（不扩展），max 延迟 10ms → 759ms。
+- **zent 复测**：#3 修复（4 处 `PQexec*` NULL + `ping` 走 `noteError`）；`test-integration` **189 passed / 84 skipped（MySQL）/ 0 failed**，含 `Postgres: ping on a lost connection marks dead`。
+- **zim 验证**：`zig build test` 退出码 0（109 tests）；CI/Dockerfile/compose/README/CONTRIBUTING/docs 版本引用同步到 `v0.43.12` / `snap-2026-12-09`；`docs/zmodu-cluster-evaluation.md` 风险表 R3/R11 标修复、R2 标 OPEN。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -635,7 +646,7 @@ cd src && zig build run
 
 ## Framework
 
-[zmodu](https://github.com/chy3xyz/zmodu) v0.43.11 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.10-11 含 HTTP/ops polish、zmodu_zent adapter、集群生产门禁与 soak 改进；Zig toolchain 0.17.1) provides:
+[zmodu](https://github.com/chy3xyz/zmodu) v0.43.12 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 修复 #5 共享密钥派生 / #6 `reuse_address` / #8 DNS 拨号，v0.43.10-11 含 HTTP/ops polish、zmodu_zent adapter、集群生产门禁与 soak 改进；Zig toolchain 0.17.1) provides:
 - Module system with lifecycle (init/deinit)
 - Dependency validation at startup
 - Event bus (`TypedEventBus`, `ThreadSafeEventBus`) for decoupled communication
@@ -655,12 +666,12 @@ cd src && zig build run
 
 ## ORM (zent)
 
-[zent](https://github.com/chy3xyz/zent) v0.97.6 (local source `~/zig_ws/zent`; v0.84+ 文本主键须调用方提供 —— conversation upsert 已适配；v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认、宽结构 comptime 配额修复) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
+[zent](https://github.com/chy3xyz/zent) `snap-2026-12-09` (local source `~/zig_ws/zent`; v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认、宽结构 comptime 配额修复；snapshot 含 #3 `PQexec*` NULL / `ping` 死连接标记) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
 
 - `src/zent_schemas.zig` — Schema-as-Code mirrors of existing tables (User, Collect; SELECT is column-list based; undeclared DB columns are never touched; migrations stay the DDL source of truth)
 - `src/zent_db.zig` — `ConnPool(PostgresDriver)` + typed client holder (`getClient()`) + pooled driver view (`getDriver()`, for `sql_scan` raw-DTO queries), config strings duped for hot-reload safety
 - **Migration pattern (Phase 77)**: dual-path — migrated persistence methods prefer zent (`getClient()`/`getDriver()` non-null) and fall back to legacy db_postgres when the layer is down; `IntegrationCtx` inits zent whenever PG is reachable so integration tests always exercise the zent path
-- Concurrency rules: client must sit on the pool (never a shared single driver — wire protocol races); `health_check_on_borrow=false` (ping-under-mutex deadlock)
+- Concurrency rules: client must sit on the pool (never a shared single driver — wire protocol races); `health_check_on_borrow=false` is a latency choice (a ping on every borrow); broken sockets are evicted by `ensureAlive`/`noteError` on the failing call (zent #3, `snap-2026-12-09`)
 - Memory contract: entity rows are owned — free via `zent_db.deinitRow(info, &row)`, row `TypeInfo` via `@TypeOf(client.user).entity_info`; `sql_scan.queryAll/queryOne` DTO results duplicate strings into the caller's allocator (request arena in prod — same contract as the legacy dupe loops they replaced)
 - Migration status: **all 8 multi-statement transactions on TxClient** (message-send+conversation-sync Phase 86; group create/batch-invite/transfer/dismiss, friend accept/delete, user revoke cascade Phase 87; RTC create/close Phase 84) — `LegacyExecAdapter` runs legacy SQL on the tx connection while conversation upserts use typed `SaveOrUpdateOnWith` in-transaction. Remaining legacy SQL is read-only/low-frequency paths (lazy migration; dual-path fallback retained). **TxClient allocator rule: must match entity-free allocator (`zent_db.getAllocator()`)**. Each step must keep 40 tests + CI gates green
 
