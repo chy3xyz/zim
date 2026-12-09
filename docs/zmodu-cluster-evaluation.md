@@ -1,7 +1,7 @@
 # zmodu 分布式事件总线 vs PostgreSQL LISTEN/NOTIFY — 跨副本推送评估
 
 > 状态：**评估 + 可编译原型**（默认行为不变，`[cluster] fanout = "postgres"`）。
-> 版本口径：zmodu `v0.43.12`（本地 `~/zig_ws/zigmodu`）/ Zig `0.17.1` / zim Phase 96（2026-12-09 复测）。
+> 版本口径：zmodu `v0.43.13`（本地 `~/zig_ws/zigmodu`）/ Zig `0.17.1` / zim Phase 98（2026-12-09 复测）。
 > 相关代码：`src/modules/ws_fanout.zig`（现状 + 调度）、`src/modules/ws_fanout_zmodu.zig`（新适配器）、
 > `src/modules/config/model.zig` 的 `ClusterConfig`。
 > 相关文档：[cluster-deployment.md](cluster-deployment.md)、[multi-region.md](multi-region.md)。
@@ -18,15 +18,19 @@
 - 因此：**不要为了吞吐现在就切**；切换的触发条件是明确的（见 §7 决策矩阵与 §8 触发阈值）：
   ① 持续跨副本 > ~2,000 msg/s/副本；② 大群扇出（>2,000 成员，NOTIFY 会被切成几十条串行处理）；
   ③ 扇出占满 DB 连接池 / 与业务查询抢主库；④ 需要把推送通道与主库故障解耦。
-- 两个**运行期风险**：监听端口 `SO_REUSEADDR` 与 `publish` 全局锁跨阻塞写。
-  前者已在 zmodu **v0.43.12** 修复；后者维护者确认是 1.1 的功能面（issue #7 保持 OPEN），
-  原型仍把超时收到 500 ms 并依赖 8 次失败隔离。
-- **上游 issue（2026-12-08 提报）复测（2026-12-09，zmodu v0.43.12）**：
-  [#5](https://github.com/chy3xyz/zmodu/issues/5) / [#6](https://github.com/chy3xyz/zmodu/issues/6) /
-  [#8](https://github.com/chy3xyz/zmodu/issues/8) **已修复** —— 真实两节点 `setClusterSecret`-only
-  握手 + 投递通过、固定端口 `stop`→`start` 通过、`localhost` 解析通过；
-  [#7](https://github.com/chy3xyz/zmodu/issues/7) **仍开放**（1.1 每 peer 发送队列），复测 8 writers
-  吞吐仍不扩展（7.7k → 9.3k/s），max 延迟 10 ms → 759 ms。
+- **上游进度（2026-12-09，zmodu v0.43.13）**：
+  - [#5](https://github.com/chy3xyz/zmodu/issues/5) / [#6](https://github.com/chy3xyz/zmodu/issues/6) /
+    [#8](https://github.com/chy3xyz/zmodu/issues/8) **已修复（v0.43.12）**：共享密钥派生、`reuse_address`、
+    DNS 拨号/发现。
+  - [#7](https://github.com/chy3xyz/zmodu/issues/7) **Phase A 已落地**：`Node.refs` 快照 + 锁外写；
+    实测 8 writers 7.7k → **12.0k publish/s**，max 延迟 759 ms → **33 ms**。`publish` 仍同步写，
+    完整 per-peer 异步队列见 #11。
+  - [#11](https://github.com/chy3xyz/zmodu/issues/11) **B/C/D 已落地（可选）**：`queue_capacity` 出站有界队列、
+    `drop_oldest`/`drop_newest`/`disconnect`、bus 队列/丢弃 Prometheus 指标、投递语义文档。
+    zim 已启用 `capacity=1024, drop_oldest`；500 条突发全部送达，20k 紧循环按设计丢旧帧。
+  - [#12](https://github.com/chy3xyz/zmodu/issues/12) 官方路径为 **sidecar TLS/mTLS**，内置 TLS 仍 deferred；
+    [#13](https://github.com/chy3xyz/zmodu/issues/13) 拨号重解析已落地，gossip DNS/SRV/成员联动仍未；
+    [#14](https://github.com/chy3xyz/zmodu/issues/14) 容量契约文档已补，10k/50k 全量压测待做。
 - **高并发上游 issue（2026-12-09）**：zmodu
   [#7](https://github.com/chy3xyz/zmodu/issues/7)（publish 全局锁）、
   [#11](https://github.com/chy3xyz/zmodu/issues/11)（per-peer 有界队列/背压/投递语义）、
@@ -177,6 +181,25 @@ bus.deinit();                                // stop() 会等 accept/连接 fibe
 > 口径提醒：数字是 loopback + 无凭据（无 HMAC）。开 HMAC 后每帧多一次 SHA-256（~1 µs/300 B），
 > 跨主机还要加 RTT；结论的量级不变。
 
+### 3.1 v0.43.13 复测：#7 Phase A + #11 outbound queue
+
+3 节点（2 对端），300 B，20,000 events，ReleaseFast：
+
+| 模式 | writers | publish/s | 送达 | max |
+|---|---|---|---|---|
+| sync（默认） | 1 | 7,137 | 20,000/20,000 | 10.2 ms |
+| sync | 8 | 12,038 | 20,000/20,000 | 33.2 ms |
+| sync | 32 | 12,573 | 20,000/20,000 | 46.0 ms |
+| outbox 1024 `drop_oldest` | 1 | 5,113 | 9,187/20,000（紧循环溢出） | 270 ms |
+| outbox | 8 | 14,008 | 2,351/20,000 | 181 ms |
+| outbox | 32 | 17,682 | 1,454/20,000 | 153 ms |
+| outbox，500 条突发 | 1 | 21,810 | 500/500 | 58 ms |
+
+读法：Phase A 后 sync 路径 8 writers 从 7.7k 提升到 **12.0k/s**、max 延迟 **759 → 33 ms**；outbox 让 publish
+进一步解耦（17.7k/s），但**共享 drain 的送达上限约 6k/s/peer**（500 条突发实测），紧循环 20k 会按
+`drop_oldest` 丢帧（设计如此，客户端 `GetMaxSeq` 补齐）。zim 当前 ~1k msg/s 在送达能力内；
+10k msg/s 仍需 per-peer drain / 批量发送（#11/#7 后续）。
+
 ## 4. 换成 zmodu 总线会改变什么
 
 | 维度 | LISTEN/NOTIFY 现状 | zmodu 总线 | 变化 |
@@ -273,7 +296,7 @@ pub fn init() !void {
 | # | 风险 | 影响 | 缓解 |
 |---|------|------|------|
 | R1 | **无 TLS**（明文 + HMAC），且无凭据时任何人可发布 | 集群端口可达即可注入/伪造（`source` 可任意） | 只放在 VPC/可信 L2；配置 `secret`（或 `own_key`/`peer_keys`）；k8s NetworkPolicy；跨域用 sidecar mTLS |
-| R2 | **publish 全局锁跨阻塞写**（#7 仍开放，上游 1.1） | 一个停止读取的对端能把所有发布拖到 `send_timeout`（默认 5 s）；8 writers 吞吐不扩展 | 原型设 500 ms；连续 8 次失败隔离；后续推动上游 per-peer 队列/异步扇出 |
+| R2 | **publish 仍同步写**（#7 Phase A 已锁外扇出；#11 outbox 可选） | 共享 drain 的送达约 6k/s/peer；10k msg/s 紧循环会按 `drop_oldest` 丢帧 | 原型 500 ms 超时 + 8 次隔离；zim 启用 `queue_capacity=1024`；10k 目标等 per-peer drain/批量（#11） |
 | R3 | ~~监听端口无 `SO_REUSEADDR`~~ **已修复 v0.43.12（#6）** | 重启/滚动发布期间不再 `AddressInUse` | 固定端口 `stop`→`start` 实测通过 |
 | R4 | **无自动重连** | 对端断线期间跨副本推送丢失（与 NOTIFY 窗口等价） | supervisor 5 s 重连；客户端 `GetMaxSeq` 补齐 |
 | R5 | **切换不是滚动兼容** | `postgres`/`zmodu` 混跑时，两种传输各推一半，另一半客户端收不到 | 切换 = **全副本协调重启**；或后续加“双发布”过渡模式 |
@@ -283,6 +306,7 @@ pub fn init() !void {
 | R9 | 平台：集群面 POSIX-only | 不能跑 Windows 副本 | zim 生产本就是 Linux |
 | R10 | 框架耦合 6k 行子系统 + 无版本协商 | 升级需全量协调 | 只在触发阈值后启用；保留 `postgres` 回退 |
 | R11 | ~~bus 的共享 secret 模式单独不可用~~ **已修复 v0.43.12（#5）** | `setClusterSecret` 派生 per-node key，`ClusterBootstrap` 始终转发 A-1 | 真实两节点握手 + 投递实测通过；原型继续使用显式派生密钥以保持布局稳定 |
+| R12 | **共享 drain 的送达上限 ~6k/s/peer**（#11 后续） | 10k msg/s 目标下队列会持续溢出/丢帧；只解决 publish 延迟，不解决送达吞吐 | 当前负载 ~1k msg/s 有余量；10k 需 per-peer drain / 批量发送 / 多帧合并 |
 
 资源占用：每对端 1 条长连接（2 副本 → 1 条；3 副本 → 2 条），1 MiB 最大帧缓冲按需增长，
 心跳 5 s/条（~40 B），supervisor 1 线程，publish 零额外线程。

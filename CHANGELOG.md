@@ -10,11 +10,19 @@ compatible with OpenIM.
 
 ### Changed
 
-- **Dependencies**: zmodu `v0.43.11 → v0.43.12` (upstream #5/#6/#8:
-  shared-secret bus keys, `reuse_address`, DNS dial / gossip IP literals) and
-  zent `v0.97.6 → snap-2026-12-09` (#3: mark a connection dead on `PQexec*`
-  NULL and failed `ping`). No zim behavior change beyond zmodu fanout peers now
-  accepting DNS names.
+- **Dependencies**: zmodu `v0.43.11 → v0.43.13` (v0.43.12: #5 shared-secret bus
+  keys, #6 `reuse_address`, #8 DNS dial; v0.43.13: #7 Phase A lock-free fanout,
+  #11 opt-in per-peer outbox + metrics, #13 dial re-resolve) and zent
+  `v0.97.6 → v0.98.0` (#3 dead-connection marking, #4 `ReadWritePool`, #5
+  `StringShardRouter`/`PoolSet`, #6 `productionRecommended` +
+  `sql_pool_metrics.Bridge`). Fanout peers may now be DNS names.
+- **Fanout outbox**: zmodu mode enables a 1024-frame per-peer queue with
+  `drop_oldest`; `/metrics` exports `zim_ws_fanout_dropped_queue_full_total`.
+  Publish is decoupled from socket writes; dropped pushes are gap-filled by the
+  client's `GetMaxSeq` / pull path.
+- **zent metrics**: `/metrics` now exports `zent_pool_in_use/available/waiters/
+  exhausted_total/oldest_borrow_ms` and the borrow-wait histogram via zent's
+  Prometheus bridge.
 - **Connection pool**: `db_postgres.acquire` parks on a futex instead of
   spinning. Same-host A/B at `max_conns: 10`, 30 threads: 14.6 → 1,077.7 ops/s,
   p99 5.97 s → 63 ms.

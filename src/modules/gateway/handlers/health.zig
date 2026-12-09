@@ -12,6 +12,7 @@ const helpers = @import("helpers.zig");
 const db_mod = @import("../../db_postgres.zig");
 const config_mod = @import("../../config.zig");
 const zent_db = @import("../../../zent_db.zig");
+const ws_fanout = @import("../../ws_fanout.zig");
 
 pub fn handleHealth(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const json = try gw_root.healthJson(ctx.arenaAlloc());
@@ -78,10 +79,24 @@ pub fn handlePrometheusMetrics(ctx: *http.Context, _: *GatewayRoutes.State) anye
             return ctx.jsonStruct(401, .{ .errCode = 401, .errMsg = "Unauthorized", .data = null });
         }
     }
-    const body = try core.renderMetrics(ctx.arenaAlloc());
+    const allocator = ctx.arenaAlloc();
+    const body = try core.renderMetrics(allocator);
+    defer allocator.free(body);
     ctx.status_code = 200;
     try ctx.setHeader("Content-Type", "text/plain; version=0.0.4");
-    try ctx.response_body.appendSlice(ctx.arenaAlloc(), body);
+    try ctx.response_body.appendSlice(allocator, body);
+
+    // zent pool and zmodu bus counters live in their own registries; append
+    // their exposition instead of duplicating the counters in core.
+    const fanout_text = ws_fanout.prometheusText(allocator) catch null;
+    if (fanout_text) |text| {
+        defer allocator.free(text);
+        try ctx.response_body.appendSlice(allocator, text);
+    }
+    if (zent_db.getDriver() != null) {
+        const zent_text = try zent_db.prometheusText(allocator);
+        defer allocator.free(zent_text);
+        try ctx.response_body.appendSlice(allocator, zent_text);
+    }
     ctx.responded = true;
-    ctx.arenaAlloc().free(body);
 }

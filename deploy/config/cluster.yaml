@@ -122,6 +122,7 @@ max_size: 67108864
 # Cross-replica WebSocket fanout transport (see docs/zmodu-cluster-evaluation.md).
 #   postgres = LISTEN/NOTIFY (default, no extra ports — the supported topology)
 #   zmodu    = zmodu DistributedEventBus over TCP (body inline, no DB re-read)
+#              + a 1024-frame per-peer outbox (drop_oldest; gaps via GetMaxSeq).
 # Switching transports is a coordinated restart of every replica: the two
 # transports do not bridge, so a mixed fleet drops cross-replica pushes.
 fanout: "postgres"

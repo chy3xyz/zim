@@ -42,6 +42,10 @@ var g_connect_ctx: ?*ConnectCtx = null;
 var g_client: ClientType = undefined;
 var g_allocator: std.mem.Allocator = undefined;
 var g_initialized = false;
+/// zent v0.98.0's Prometheus bridge: borrow-wait histogram + error/queue
+/// counters rendered by `prometheusText`. Global so pool callbacks keep a
+/// stable context pointer.
+var g_pool_metrics: zent.sql_pool_metrics.Bridge = .{};
 
 pub fn init(
     allocator: std.mem.Allocator,
@@ -96,6 +100,7 @@ pub fn init(
         }.f,
         .max_retries = 4,
         .retry_backoff_ms = 5,
+        .metrics = g_pool_metrics.metrics(Pool.Metrics),
     });
     errdefer pool.deinit();
 
@@ -206,7 +211,18 @@ pub fn deinit() void {
     g_allocator.destroy(c);
     g_pool = null;
     g_connect_ctx = null;
+    g_pool_metrics = .{};
     g_initialized = false;
+}
+
+/// Prometheus text for the zent pool (gauges + borrow-wait histogram). Empty
+/// when the ORM layer is not initialized. Caller owns the returned slice.
+pub fn prometheusText(allocator: std.mem.Allocator) ![]u8 {
+    if (!g_initialized) return allocator.dupe(u8, "");
+    var aw: std.Io.Writer.Allocating = .init(allocator);
+    errdefer aw.deinit();
+    try g_pool_metrics.writePrometheus(&aw.writer, "zent", g_pool.?.stats());
+    return aw.toOwnedSlice();
 }
 
 pub fn getClient() ?*ClientType {

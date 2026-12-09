@@ -123,6 +123,8 @@ max_size: 67108864
 # docs/zmodu-cluster-evaluation.md).
 #   postgres = LISTEN/NOTIFY on channel zim_ws_push (default, no new ports)
 #   zmodu    = zmodu DistributedEventBus over TCP (body inline, no DB re-read)
+# zmodu mode enables a 1024-frame per-peer outbox (drop_oldest) at startup:
+# publish only enqueues, and a dropped push is gap-filled by GetMaxSeq/pull.
 fanout: "postgres"
 # Replica id on the zmodu bus. Empty -> [gateway] instance_id -> generated.
 node_id: ""

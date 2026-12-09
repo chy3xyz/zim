@@ -77,6 +77,9 @@ var g_allocator_ready: bool = false;
 var g_node_id: []u8 = &.{};
 var g_peers: std.ArrayList(Peer) = .empty;
 var g_reconnect_ms: u32 = 5000;
+/// Last `droppedQueueFull()` reported by the supervisor; used to log growth
+/// without scraping a metric on every publish.
+var g_dropped_reported: u64 = 0;
 
 /// Set once `init` succeeded. Reads happen on request threads (`publish`) and
 /// on the bus's reader fiber; writes only in `init`/`deinit`.
@@ -115,6 +118,20 @@ const Wire = struct {
 
 pub fn isActive() bool {
     return g_initialized and g_running.load(.acquire);
+}
+
+/// One Prometheus counter for the bus outbox. Empty when the adapter is not
+/// active. Caller owns the returned slice.
+pub fn prometheusText(allocator: std.mem.Allocator) ![]u8 {
+    if (!isActive()) return allocator.dupe(u8, "");
+    const bus = if (g_bus) |*b| b else return allocator.dupe(u8, "");
+    return std.fmt.allocPrint(
+        allocator,
+        "# HELP zim_ws_fanout_dropped_queue_full_total Bus frames dropped or evicted on a full peer outbox\n" ++
+            "# TYPE zim_ws_fanout_dropped_queue_full_total counter\n" ++
+            "zim_ws_fanout_dropped_queue_full_total {d}\n",
+        .{bus.droppedQueueFull()},
+    );
 }
 
 /// Bring the bus up. Returns an error on any failure so the caller
@@ -199,11 +216,26 @@ pub fn init(allocator: std.mem.Allocator, cfg: config_mod.Config) !void {
     }
 
     try g_bus.?.subscribe(topic, onEvent);
-    // The bus holds its peer-registry lock across the whole fan-out; a peer
-    // that stops reading must fail fast instead of parking every publish for
-    // the bus default (5 000 ms). Applied per socket, so set it before start.
+    // v0.43.13 #7 Phase A snapshots peers and writes outside `nodes_lock`, so a
+    // slow peer no longer blocks the registry; each socket write is still
+    // bounded by `outbound_send_timeout_ms`.
     if (cfg.cluster.send_timeout_ms > 0) {
         if (g_bus) |*bus| bus.outbound_send_timeout_ms = cfg.cluster.send_timeout_ms;
+    }
+    // #11 / 1.1-B: publish enqueues into a per-peer bounded outbox (one shared
+    // drain fiber preserves peer FIFO/seq). `drop_oldest` keeps the newest
+    // signals under burst; a dropped push is reconciled by the client's
+    // GetMaxSeq / pull path (at-most-once contract, DISTRIBUTED.md §2.1).
+    if (g_bus) |*bus| {
+        bus.setOutboundConfig(.{ .queue_capacity = 1024, .overflow = .drop_oldest }) catch |err| {
+            core.logJson(.{
+                .event = "ws_fanout_outbound_config_failed",
+                .module = "ws_fanout",
+                .level = "error",
+                .err = @errorName(err),
+            });
+            return err;
+        };
     }
     try g_bus.?.start(cfg.cluster.port);
 
@@ -246,6 +278,7 @@ pub fn deinit() void {
 fn teardown() void {
     g_initialized = false;
     g_running.store(false, .release);
+    g_dropped_reported = 0;
     if (g_thread) |t| {
         t.join();
         g_thread = null;
@@ -359,6 +392,22 @@ fn supervisor() void {
                 bus.connectToNode(peer.id, peer.address) catch {};
             }
         } else |_| {}
+
+        // #11-C: the bus exposes the drop counter without a metrics sink; log
+        // growth from the supervisor so an operator sees queue overflow even
+        // when `/metrics` is not scraped.
+        const dropped = bus.droppedQueueFull();
+        if (dropped != g_dropped_reported) {
+            core.logJson(.{
+                .event = "ws_fanout_dropped_queue_full",
+                .module = "ws_fanout",
+                .level = "warn",
+                .dropped = dropped,
+                .delta = dropped -| g_dropped_reported,
+                .queue_capacity = 1024,
+            });
+            g_dropped_reported = dropped;
+        }
 
         std.Io.sleep(core.getIo(), .{ .nanoseconds = @as(u64, g_reconnect_ms) * 1_000_000 }, .real) catch break;
     }

@@ -117,6 +117,13 @@ pub fn isEnabled() bool {
     return g_enabled;
 }
 
+/// Transport-specific Prometheus text (currently the zmodu outbox drop
+/// counter; the LISTEN/NOTIFY path has no queue). Caller owns the slice.
+pub fn prometheusText(allocator: std.mem.Allocator) ![]u8 {
+    if (g_mode == .zmodu) return zmodu_fanout.prometheusText(allocator);
+    return allocator.dupe(u8, "");
+}
+
 /// Publish to peers. `user_ids` must contain only receivers this replica did
 /// NOT push to locally.
 ///

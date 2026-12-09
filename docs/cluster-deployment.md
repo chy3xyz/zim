@@ -313,10 +313,9 @@ then success**, so the "never recovered" first reading was not reproducible.
 
 The residual failure was fixed upstream in
 [zent#3](https://github.com/chy3xyz/zent/issues/3) (commit `8511655`,
-`snap-2026-12-09`): the four `PQexec*` `NULL` branches and `ping()` now mark the
+`v0.98.0`): the four `PQexec*` `NULL` branches and `ping()` now mark the
 connection `dead`, so the failing call no longer recycles the corpse. zim is on
-that snapshot; a client retry is still good practice one request after a
-failover.
+`v0.98.0`; a client retry is still good practice one request after a failover.
 
 Two zim-side gaps surfaced here: `/ready` now also probes the zent pool with
 `exec` (which runs `ensureAlive`, so a stale connection is evicted by the probe),
@@ -362,7 +361,7 @@ minutes. Acceptable, but worth knowing during incident response.
    `zim_db_query_duration_seconds`), and alert on `PoolExhausted`,
    `zim_ws_connections` drops and PostgreSQL lock waits.
 7. **Keep client retries across a database restart/failover.** `/ready` now
-   covers both pools, and zent#3 is fixed in `snap-2026-12-09` (dead connections
+   covers both pools, and zent#3 is fixed in `v0.98.0` (dead connections
    are evicted on the failing call). See finding 6.
 8. **Raise `ws_handshake_rate` behind an L7 proxy** — every client shares the
    proxy IP unless X-Real-IP is forwarded (nginx does; the cluster config uses
