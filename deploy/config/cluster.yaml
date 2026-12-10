@@ -43,6 +43,9 @@ login_policy: 1
 instance_id: "${?ZIM_INSTANCE_ID}"
 region: "${?ZIM_REGION}"
 ws_handshake_rate: 100
+# Hard cap on concurrent WS connections per replica (LB spreads clients).
+ws_max_connections: 20000
+ws_buffer_pool: 0
 
 [jwt]
 secret: "${ZIM_JWT_SECRET}"

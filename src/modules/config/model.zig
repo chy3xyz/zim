@@ -19,6 +19,18 @@ pub const GatewayConfig = struct {
     /// Per-IP WebSocket handshakes per second. Raise behind a trusted proxy
     /// (or lower it for a public edge); 0 keeps the 30/s default.
     ws_handshake_rate: u32 = 30,
+    /// Hard cap on concurrent WS connections on this replica. 0 = unlimited.
+    /// Over the limit the handshake is answered with HTTP 503 (keeps an accept
+    /// flood from exhausting fds/memory); raise for the 10k/instance shape.
+    ws_max_connections: u32 = 20_000,
+    /// Shared 4 KiB WS read-buffer pool size. Buffers are reused across
+    /// connections, so this bounds per-connection buffer churn instead of
+    /// allocating/freeing 4 KiB per live socket. 0 = per-connection alloc.
+    /// **Default 0**: zmodu's `BufferPool.acquire` uses a cancelable mutex —
+    /// under contention the wait can surface `error.Canceled`, and the WS read
+    /// loop treats any pool error as fatal (closes the connection). Keep 0
+    /// until zmodu makes the acquire non-cancelable.
+    ws_buffer_pool: u32 = 0,
     /// Stable identity for this replica. Auto-generated when empty; used by
     /// cross-replica WebSocket fanout to skip the origin instance.
     instance_id: []const u8 = "",

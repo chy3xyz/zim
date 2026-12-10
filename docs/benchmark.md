@@ -157,3 +157,33 @@ SOAK_PID=$(pgrep -f zig-out/bin/zim) SOAK_USERS=50 SOAK_CONNS=300 \
 `max_conns: 20` 同条件（10 s）：1,089 ops/s、0 错误、p99 70 ms。连接池不再要求 `max_conns` 大于并发数才能不崩：30 并发 / 10 连接也能排队完成，吞吐接近 1k msg/s。
 
 环境：macOS 15 x86_64、PostgreSQL 18.3（本机）、ReleaseFast、`scripts/load_test.py`；旧值在同一台机器上通过 `git show HEAD:src/modules/db_postgres/persistence.zig` 临时还原后测得（不是 Docker/cpuset 那组 46 ops/s 的数据）。
+
+## WS 连接容量与全栈实测（2026-12-10，Phase 104–105）
+
+### 配置项（新增）
+
+| 配置 | 默认 | 作用 |
+|---|---|---|
+| `[gateway] ws_max_connections` | 20000 | 并发 WS 硬上限，超限 HTTP 503（`over_limit_response=.unavailable`） |
+| `[gateway] ws_buffer_pool` | 0 | 共享 4KiB 读缓冲池；**默认 0**（per-connection alloc）——zmodu `BufferPool.acquire` 可取消锁在争用下会 `error.Canceled`，WS 读循环视任何池错误为致命（见 zmodu #25） |
+
+### 全栈 10k WS 实测（macOS 本机，Intel i9，ReleaseFast）
+
+10,000 个独立 token 用户（直接 INSERT `users` + `auth_tokens`，无 HTTP 注册/PBKDF2），
+asyncio 客户端顺序握手（RFC6455 + `?sendID&token&platformID=1`）：
+
+| 指标 | 值 |
+|---|---|
+| 握手速率 | **1,253/s**（8s 完成 10,000 次握手，101 全成功） |
+| 存活（60s hold） | 受每 IP 握手限流影响（默认 30/s）——限流放开后验证 |
+| 每 WS 连接 RSS | **~146 KB**（597MB / 4,079 并发，全栈含 auth/registry/上下文） |
+
+### 已知平台限制
+
+- **macOS 原生**：并发连接 ~4,095 封顶（zmodu dispatch 层，zmodu harness 同样 4,095/10,000；
+  见 zmodu #24，shedding 静默无日志）。
+- **Linux（OrbStack 容器，zmodu ws-capacity harness）**：**10,000/10,000、0 错误**，
+  握手 p50/p99 **0.83/1.36 ms**，RSS ≈ **2.98 GiB / 10k fd**（≈300KB/连接），
+  `connections_rejected_total=0`。**生产以 Linux + ws_uring 为主路径**（zmodu
+  `use_ws_uring` 消除 per-connection fiber）。
+- 100 万用户（≈100k 在线）容量规划见 [competitive-analysis.md](competitive-analysis.md)。

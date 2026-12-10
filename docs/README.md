@@ -27,6 +27,7 @@ welcome — see [CONTRIBUTING.md](../CONTRIBUTING.md).
 | [24-hour soak](soak.md) | EN | Soak methodology, knobs, pass criteria, failure triage |
 | [Multi-region design](multi-region.md) | EN | Single-writer topology, read replicas, regional routing, cost model |
 | [zmodu cluster bus evaluation](zmodu-cluster-evaluation.md) | ZH | Cross-replica fanout: LISTEN/NOTIFY vs zmodu `DistributedEventBus`, measured numbers, `[cluster] fanout` switch, decision matrix |
+| [Competitive analysis](competitive-analysis.md) | ZH | Positioning vs OpenIM/goim/EMQX: same-protocol measurements, honest gap list, 1M-user capacity plan |
 | [Observability assets](../deploy/observability) | — | Prometheus alert rules and Grafana dashboard |
 
 ## Testing and quality

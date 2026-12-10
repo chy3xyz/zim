@@ -127,6 +127,8 @@ pub const ConfigService = struct {
                 .ws_port = 10001,
                 .login_policy = 1,
                 .ws_handshake_rate = 30,
+                .ws_max_connections = 20_000,
+                .ws_buffer_pool = 0,
                 .instance_id = "",
                 .region = "",
             },
@@ -269,6 +271,8 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("gateway.ws_port")) |v| cfg.gateway.ws_port = parseUInt(u16, v, cfg.gateway.ws_port);
     if (map.get("gateway.login_policy")) |v| cfg.gateway.login_policy = parseUInt(u8, v, cfg.gateway.login_policy);
     if (map.get("gateway.ws_handshake_rate")) |v| cfg.gateway.ws_handshake_rate = parseUInt(u32, v, cfg.gateway.ws_handshake_rate);
+    if (map.get("gateway.ws_max_connections")) |v| cfg.gateway.ws_max_connections = parseUInt(u32, v, cfg.gateway.ws_max_connections);
+    if (map.get("gateway.ws_buffer_pool")) |v| cfg.gateway.ws_buffer_pool = parseUInt(u32, v, cfg.gateway.ws_buffer_pool);
     if (map.get("gateway.instance_id")) |v| cfg.gateway.instance_id = try dupeStr(allocator, v);
     if (map.get("gateway.region")) |v| cfg.gateway.region = try dupeStr(allocator, v);
 

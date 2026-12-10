@@ -13,6 +13,13 @@ http_port: 10000
 ws_port: 10001
 login_policy: 1
 ws_handshake_rate: 30
+# Hard cap on concurrent WS connections per replica (HTTP 503 over the limit;
+# 0 = unlimited). 10k/instance measured; raise for the 100k-total shape.
+ws_max_connections: 20000
+# Shared 4 KiB WS read-buffer pool. Default 0 (per-connection alloc): zmodu's
+# BufferPool.acquire is cancelable and the WS read loop treats any pool error
+# as fatal, so pooled mode drops connections under contention until fixed.
+ws_buffer_pool: 0
 # Stable replica identity; empty = generated at startup.
 instance_id: ""
 # Multi-region label (e.g. "eu-west-1"). Empty = single-region. Surfaced in

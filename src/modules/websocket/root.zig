@@ -149,6 +149,8 @@ pub fn deinit() void {
     g_ws_thread = null;
     if (g_ws_server) |*srv| srv.deinit();
     g_ws_server = null;
+    if (g_ws_buffer_pool) |*pool| pool.deinit();
+    g_ws_buffer_pool = null;
 
     lockMutex();
     defer g_clients_mutex.unlock();
@@ -171,10 +173,33 @@ pub fn deinit() void {
 
 var g_ws_server: ?zmodu.http.Server = null;
 var g_ws_thread: ?std.Thread = null;
+/// Shared 4 KiB WS read-buffer pool; must outlive `g_ws_server` (the server
+/// holds a pointer). Initialized before `runInBackground`, freed after `deinit`.
+var g_ws_buffer_pool: ?zmodu.im.BufferPool = null;
 
 pub fn startServer(io: std.Io, allocator: std.mem.Allocator, port: u16) !void {
-    g_ws_server = zmodu.http.Server.init(io, allocator, port);
+    const cfg = @import("../config.zig").getConfig().gateway;
+    // Hard cap + shed: an accept flood must not exhaust fds/memory. `.unavailable`
+    // answers HTTP 503 so clients see an explicit rejection, not a silent close.
+    g_ws_server = zmodu.http.Server.initWithConfig(io, allocator, .{
+        .port = port,
+        .max_connections = cfg.ws_max_connections,
+        .over_limit_response = .unavailable,
+        .header_timeout_ms = 10_000,
+        // WS connections are long-lived; the keep-alive budget must not reap
+        // idle sockets (0 inherits the header budget for HTTP only).
+        .idle_timeout_ms = 0,
+        .ws_write_timeout_ms = 5_000,
+        .socket_buffer_bytes = 2048,
+    });
     var server = &g_ws_server.?;
+    // Shared 4 KiB WS read-buffer pool (#14): buffers are reused across
+    // connections, so per-connection buffer churn is bounded instead of
+    // allocating/freeing 4 KiB per live socket. 0 keeps per-connection alloc.
+    if (cfg.ws_buffer_pool > 0) {
+        g_ws_buffer_pool = zmodu.im.BufferPool.init(allocator, io, cfg.ws_buffer_pool);
+        server.setWsBufferPool(&g_ws_buffer_pool.?);
+    }
     // zmodu v0.40 removed Server.group()/RouteGroup — runtime WS registration
     // now rides the ComptimeRouter Scoped face (catalog unused for ws routes).
     const WsState = struct {};
@@ -183,7 +208,10 @@ pub fn startServer(io: std.Io, allocator: std.mem.Allocator, port: u16) !void {
     var scoped = router.scope("");
     try scoped.ws("", onConnect, onMessage, onClose, null);
     g_ws_thread = try server.runInBackground();
-    std.log.info("WebSocket server started on ws://0.0.0.0:{d} (zmodu ws_routes)", .{port});
+    std.log.info(
+        "WebSocket server started on ws://0.0.0.0:{d} (zmodu ws_routes, max_connections={d}, buffer_pool={d})",
+        .{ port, cfg.ws_max_connections, cfg.ws_buffer_pool },
+    );
 }
 
 /// Handshake credentials. OpenIM clients use three shapes:
