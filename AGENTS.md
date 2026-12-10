@@ -577,6 +577,18 @@ Edit `config/config.yaml`:
   `audit/deadcode` 0。
 - 剩余：#16 Phase 2（持久化 inflight/接收幂等）、#14 10k/50k WS soak、#12 内置 TLS（blocked）。
 
+## Phase 103: 剩余 zmodu 高并发 issue（#21–#23）
+
+- **#21**（at-least-once 混合版本/静默降级）：Phase 1 要求对端同为 at-least-once；老 peer/满窗时帧退回
+  at-most-once，没有 `peer_unsupported`/`inflight_full` 计数，滚动升级会重试到耗尽。要求握手能力位 +
+  立即回退 + 按原因指标。
+- **#22**（per-peer 指标上限 32）：`max_peer_bus_stats=32`，>32 peer 静默省略；要求 top-N（按 oldest/depth/dropped）
+  + `bus_peer_metrics_omitted`，或全量快照 scrape 接口。
+- **#23**（outbox 容量选型）：10k msg/s 下 1024 ≈ 100ms；要求公式 `capacity ≥ rate × backlog_s`、harness
+  `--queue` 对比、告警阈值。zim 当前 1024（1k msg/s 场景够用）。
+- #16 评论 Phase 1 复测（ACK PASS）并把上述 1/2/Phase 2 纳入验收。
+- 无代码改动；`docs/zmodu-cluster-evaluation.md` issue 清单同步。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

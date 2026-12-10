@@ -36,6 +36,9 @@
   官方 harness 20k×300B、queue≥count → **160k delivered/s、dropped=0**，见 §3.3）、
   [#16](https://github.com/chy3xyz/zmodu/issues/16)（v0.43.15 Phase 1 已交付：opt-in at-least-once
   + ack/重试；Phase 2 持久化 inflight + 接收幂等仍 open）、
+  [#21](https://github.com/chy3xyz/zmodu/issues/21)（at-least-once 混合版本/能力协商 + 降级计数）、
+  [#22](https://github.com/chy3xyz/zmodu/issues/22)（per-peer 指标 >32 的 top-N/omitted）、
+  [#23](https://github.com/chy3xyz/zmodu/issues/23)（outbox 容量选型公式/harness `--queue`）、
   [#17](https://github.com/chy3xyz/zmodu/issues/17)（**v0.43.15 关闭**：sidecar Dockerfile 支持
   `zig-offline/` + curl retry，上游 E2E 绿；zim 本机仍受 55MB 下载截断阻塞）；
   #12（内置 TLS，blocked）、#14（10k/50k WS soak）继续打开。
