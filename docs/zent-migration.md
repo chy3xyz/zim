@@ -8,13 +8,13 @@
 > + 切片 A/B（Phase 86-87：核心多语句原子事务迁 TxClient —— LegacyExecAdapter
 > 把 legacy SQL 桥到事务连接，conversation upsert 事务内 typed；核心域数据栈迁移完成）
 > + RTC 事务（Phase 84 起：创建/关闭/取消/结束会议）；
-> 当前 zent `v0.99.0` / zmodu `v0.43.14`，zent 可用时全部多语句事务均运行在
+> 当前 zent `v0.99.1` / zmodu `v0.43.15`，zent 可用时全部多语句事务均运行在
 > `TxClient` 上（legacy `db_postgres.Tx` 作为回退保留）。
 > 本文档记录可行性结论与逐表迁移路线。
 
 ## 背景
 
-[zent](https://github.com/chy3xyz/zent)（当前 `v0.99.0`，本地 `~/zig_ws/zent`）是 Zig 版
+[zent](https://github.com/chy3xyz/zent)（当前 `v0.99.1`，本地 `~/zig_ws/zent`）是 Zig 版
 Entity Framework（对标 Go ent）：Schema as Code、comptime 类型安全查询/变更 builder、
 libpq 直连 PostgreSQL、连接池、事务（TxClient）、拦截器、软删除、raw DTO 扫描
 （`sql_scan.queryAll`）等。
@@ -26,7 +26,7 @@ zim 现状：全部持久化以自研 `db_postgres.zig`（libpq + 参数化 SQL 
 
 - zent 是 **数据层**，zmodu 是 **应用框架**（模块/HTTP/事件总线）——正交组合，
   `zmshop_zent` / `zmcanyin_zent` 已在生产规模验证 zmodu + zent 同进程共存。
-- zmodu v0.43.14 与 zent v0.99.0 同进程共存；zmodu 自 v0.15.31 起官方适配 zent。
+- zmodu v0.43.15 与 zent v0.99.1 同进程共存；zmodu 自 v0.15.31 起官方适配 zent。
 - 本机 libpq 经 `pg_config` 发现（homebrew postgresql@17）；链接复用 zmodu sqlx 已有的
   `-lpq`（同一可执行文件链接一次即可），zent 自身 build 负责头文件 discovery。
 - 真实 PG 双向互通已验证（`tests.zig` "zent: ORM client interops with zim persistence"）：
@@ -45,9 +45,9 @@ zim 现状：全部持久化以自研 `db_postgres.zig`（libpq + 参数化 SQL 
 
 关键经验（源自 zmshop_zent 踩坑，zim 直接继承）：
 - client 必须坐在连接池上——单个共享 `PostgresDriver` 在并发下会撕裂 wire protocol。
-- `health_check_on_borrow=false` 是延迟取舍（不在每次 borrow 时 ping）；损坏连接由失败调用经 `ensureAlive`/`noteError` 标记 `dead` 并在 release 时淘汰（zent #3，`v0.99.0`）。
+- `health_check_on_borrow=false` 是延迟取舍（不在每次 borrow 时 ping）；损坏连接由失败调用经 `ensureAlive`/`noteError` 标记 `dead` 并在 release 时淘汰（zent #3，`v0.99.1`）。
 - `max_wait_ms=2000`：池满时排队而不是立即 `PoolExhausted`（集群测试 30 并发 / 12 槽的 11.3% 错误）；超过 2 s 仍返回 503。高并发扩容路线见 zent #4/#5/#6。
-- **zent v0.99.0**：`sql_pool_metrics.Bridge` 已接到 `/metrics`（`zent_pool_in_use/available/waiters/exhausted_total/oldest_borrow_ms` + borrow wait histogram）；`ReadWritePool`、`StringShardRouter`/`PoolSet` 已随版本可用，zim 仍是单主库，暂未启用。zent [#7](https://github.com/chy3xyz/zent/issues/7) 已交付：`ReadWritePool` 副本 circuit + `on_replica_error`、`PoolSet` 分片 circuit、`writePrometheusLabeled`（role/replica/shard）、PG primary:5434 + replica:5433 E2E；zim 复测 **197 passed / 80 skipped / 0 failed**（含 replica down 的 fallback 断言）。
+- **zent v0.99.1**：`sql_pool_metrics.Bridge` 已接到 `/metrics`（`zent_pool_in_use/available/waiters/exhausted_total/oldest_borrow_ms` + borrow wait histogram）；`ReadWritePool`、`StringShardRouter`/`PoolSet` 已随版本可用，zim 仍是单主库，暂未启用。zent [#7](https://github.com/chy3xyz/zent/issues/7) 已交付：`ReadWritePool` 副本 circuit + `on_replica_error`、`PoolSet` 分片 circuit、`writePrometheusLabeled`（role/replica/shard）、PG primary:5434 + replica:5433 E2E；zim 复测 **197 passed / 80 skipped / 0 failed**（含 replica down 的 fallback 断言）。v0.99.1 增加 `ConnPool.Options.with(.{…})` 叠加 `productionRecommended()`、`ZENT_POOL_*`/`PG_REPLICA_DSN` 互操作文档与 CI `integration-rw` job；zim 仍用自定义 pool 参数（`max_conns/2`、`max_wait_ms=2000`），未改用 preset。
 - zent 的 `entity_info` 是类型级声明，取法：`@TypeOf(client.user).entity_info`（不能经实例访问）。
 - 行内存契约：查询/创建返回 owned Entity，字符串由 client allocator 持有，
   用 `zent_db.deinitRow(user_info, &row)` 释放；`All()` 结果用自带 `.deinit()`。

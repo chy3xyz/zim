@@ -1,7 +1,7 @@
 # zmodu 分布式事件总线 vs PostgreSQL LISTEN/NOTIFY — 跨副本推送评估
 
 > 状态：**评估 + 可编译原型**（默认行为不变，`[cluster] fanout = "postgres"`）。
-> 版本口径：zmodu `v0.43.14`（本地 `~/zig_ws/zigmodu`）/ zent `v0.99.0` / Zig `0.17.1` / zim Phase 101（2026-12-09 复测）。
+> 版本口径：zmodu `v0.43.15`（本地 `~/zig_ws/zigmodu`）/ zent `v0.99.1` / Zig `0.17.1` / zim Phase 102（2026-12-10 复测）。
 > 相关代码：`src/modules/ws_fanout.zig`（现状 + 调度）、`src/modules/ws_fanout_zmodu.zig`（新适配器）、
 > `src/modules/config/model.zig` 的 `ClusterConfig`。
 > 相关文档：[cluster-deployment.md](cluster-deployment.md)、[multi-region.md](multi-region.md)。
@@ -32,12 +32,13 @@
     [#13](https://github.com/chy3xyz/zmodu/issues/13) 拨号重解析已落地，gossip DNS/SRV/成员联动仍未；
     [#14](https://github.com/chy3xyz/zmodu/issues/14) 容量契约文档已补，10k/50k 全量压测待做。
 - **剩余上游 issue（2026-12-09 提报，承接已关闭的 #7/#11/#13）**：
-  zmodu [#15](https://github.com/chy3xyz/zmodu/issues/15)（v0.43.14 已交付 `drain_batch` +
-  `snapshotPeerOutboxes` + per-peer 指标；但 zim 复测送达仍约 6k/s，10k 目标未复现，见 §3.2）、
-  [#16](https://github.com/chy3xyz/zmodu/issues/16)（1.2 可选 at-least-once：ack/重试/重放/幂等）、
-  [#17](https://github.com/chy3xyz/zmodu/issues/17)（v0.43.14 交付 sidecar `run.sh`/rotate/probe 工具；
-  zim 本机 E2E 被 Docker build 的 Zig 55MB 下载截断阻塞，见 #17 评论）；#12（内置 TLS）、
-  #14（10k/50k soak）继续打开。
+  zmodu [#15](https://github.com/chy3xyz/zmodu/issues/15)（**v0.43.15 关闭**：`sendFramedBatch` 合并写，
+  官方 harness 20k×300B、queue≥count → **160k delivered/s、dropped=0**，见 §3.3）、
+  [#16](https://github.com/chy3xyz/zmodu/issues/16)（v0.43.15 Phase 1 已交付：opt-in at-least-once
+  + ack/重试；Phase 2 持久化 inflight + 接收幂等仍 open）、
+  [#17](https://github.com/chy3xyz/zmodu/issues/17)（**v0.43.15 关闭**：sidecar Dockerfile 支持
+  `zig-offline/` + curl retry，上游 E2E 绿；zim 本机仍受 55MB 下载截断阻塞）；
+  #12（内置 TLS，blocked）、#14（10k/50k WS soak）继续打开。
   zent [#7](https://github.com/chy3xyz/zent/issues/7)（**v0.99.0 已交付**：ReadWritePool/PoolSet
   副本/分片 circuit + 标签指标 + PG primary/replica E2E；zim 复测 197 passed / 80 skipped / 0 failed，
   含 replica-down fallback；issue 待维护者关闭）。
@@ -212,13 +213,31 @@ zmodu fanout 启用 `queue_capacity=1024, drop_oldest, drain_batch=64`。但 loo
 | outbox b=64 | 2 | 1/8/32 | 3,499 / 11,158 / 13,701 | 9,600 / 2,560 / 1,536 | 紧循环，队列 1024 |
 | outbox b=64 | 1 | 1 | 10,308 | 9,771/20,000 | 单 peer 也约 6k/s |
 
-读法：`drain_batch` 减少了 pass 次数，但每帧仍走一次 `sendFramed`/接收分发，**送达上限仍约
-6k/s/peer**；10k delivered/s 的目标在这个微基准里未复现。`snapshotPeerOutboxes` / per-peer
-Prometheus 指标的单元专测通过，zim `/metrics` 已输出 `zim_ws_fanout_peer_*`（等待真机验证）。
+读法：当时看到的“约 6k/s”其实是 **1024 队列在 20k 紧循环下持续丢帧**后的**送达**吞吐，不是 drain
+的物理上限；v0.43.15 的批量写 + queue≥count harness 已澄清（§3.3）。`snapshotPeerOutboxes` /
+per-peer Prometheus 指标的单元专测通过，zim `/metrics` 已输出 `zim_ws_fanout_peer_*`。
 
-注意：共享 drain + `drain_batch=64` 会把慢 peer 的队头延迟放大到最多 `64 × outbound_send_timeout`
-（500 ms → 32 s）。生产必须监控 per-peer `oldest_queued_ms`/`dropped`，或等 per-peer fiber。#15
-仍未满足“10k delivered/s + 慢 peer 隔离”的验收。
+### 3.3 v0.43.15 批量写 + #16 可靠投递复测
+
+**#15 官方 harness**（`zig build bench-bus-fanout -Doptimize=ReleaseFast -- --batch 64 --count 20000`，
+2 loopback peers，300 B，outbox 自动 ≥ count）：
+
+| 模式 | published | delivered | dropped | delivered/s |
+|---|---|---|---|---|
+| batch=1 | 20,000（11 ms） | 20,000/20,000 | 0 | **160,000/s** |
+| batch=64 | 20,000（10 ms） | 20,000/20,000 | 0 | **161,290/s** |
+
+即 #15 的 ≥9.5k delivered/s 门槛已过（**160k/s**），且 `sendFramedBatch` 把多帧合并成一次 `writeFull`；
+慢 peer 发送失败即结束本轮 batch，不再放大到 `batch × send_timeout`。zim 仍用 `queue_capacity=1024`
+（1k msg/s ≈ 1s 缓冲）；20k 紧循环会丢帧是队列容量设计，不是 drain 上限。
+
+**#16 at-least-once Phase 1**：`OutboundConfig.delivery = .at_least_once` + `ack_timeout_ms` /
+`max_inflight` / `max_retries`；独立两节点检查（真实 TCP + 密钥）`RELIABLE ACK PASS hits=1 inflight=0`，
+框架 `at_least_once` 专测 2/2 通过。默认仍 `at_most_once`；zim 未启用（IM 推送用 GetMaxSeq 补齐），
+保留为需要强提醒时的 opt-in。
+
+**#17 sidecar**：v0.43.15 Dockerfile 支持 `zig-offline/` tarball 与 curl retry，上游 E2E 已绿；本机
+Docker build 的 55MB Zig 下载仍被网络截断，未能独立复跑（环境限制）。
 
 ## 4. 换成 zmodu 总线会改变什么
 
@@ -316,7 +335,7 @@ pub fn init() !void {
 | # | 风险 | 影响 | 缓解 |
 |---|------|------|------|
 | R1 | **无 TLS**（明文 + HMAC），且无凭据时任何人可发布 | 集群端口可达即可注入/伪造（`source` 可任意） | 只放在 VPC/可信 L2；配置 `secret`（或 `own_key`/`peer_keys`）；k8s NetworkPolicy；跨域用 sidecar mTLS |
-| R2 | **publish 仍同步写**（#7 Phase A 已锁外扇出；#11 outbox 可选） | 共享 drain 的送达约 6k/s/peer；10k msg/s 紧循环会按 `drop_oldest` 丢帧 | 原型 500 ms 超时 + 8 次隔离；zim 启用 `queue_capacity=1024`；10k 目标等 per-peer drain/批量（#11） |
+| R2 | **publish 仍同步写**（#7 Phase A 已锁外扇出；#11 outbox 可选） | 默认同步路径下 publish 与 socket 写耦合；outbox 模式已解耦 | 原型 500 ms 超时 + 8 次隔离；zim 启用 `queue_capacity=1024, drain_batch=64`；v0.43.15 批量写 160k delivered/s |
 | R3 | ~~监听端口无 `SO_REUSEADDR`~~ **已修复 v0.43.12（#6）** | 重启/滚动发布期间不再 `AddressInUse` | 固定端口 `stop`→`start` 实测通过 |
 | R4 | **无自动重连** | 对端断线期间跨副本推送丢失（与 NOTIFY 窗口等价） | supervisor 5 s 重连；客户端 `GetMaxSeq` 补齐 |
 | R5 | **切换不是滚动兼容** | `postgres`/`zmodu` 混跑时，两种传输各推一半，另一半客户端收不到 | 切换 = **全副本协调重启**；或后续加“双发布”过渡模式 |
@@ -326,7 +345,7 @@ pub fn init() !void {
 | R9 | 平台：集群面 POSIX-only | 不能跑 Windows 副本 | zim 生产本就是 Linux |
 | R10 | 框架耦合 6k 行子系统 + 无版本协商 | 升级需全量协调 | 只在触发阈值后启用；保留 `postgres` 回退 |
 | R11 | ~~bus 的共享 secret 模式单独不可用~~ **已修复 v0.43.12（#5）** | `setClusterSecret` 派生 per-node key，`ClusterBootstrap` 始终转发 A-1 | 真实两节点握手 + 投递实测通过；原型继续使用显式派生密钥以保持布局稳定 |
-| R12 | **共享 drain 的送达上限 ~6k/s/peer**（#15；`drain_batch=64` 未改变） | 10k msg/s 目标下队列会持续溢出/丢帧；只解决 publish 延迟，不解决送达吞吐 | 当前负载 ~1k msg/s 有余量；10k 需 per-peer fiber / writev 批量写 / 接收端分发优化 |
+| R12 | ~~共享 drain 送达上限~~ **已修复 v0.43.15（#15）** | `sendFramedBatch` 合并写，官方 harness 160k delivered/s、dropped=0；慢 peer 发送失败即结束本轮 batch | zim 仍用 `queue_capacity=1024`（~1k msg/s 足够）；20k 紧循环的丢帧是队列容量设计 |
 
 资源占用：每对端 1 条长连接（2 副本 → 1 条；3 副本 → 2 条），1 MiB 最大帧缓冲按需增长，
 心跳 5 s/条（~40 B），supervisor 1 线程，publish 零额外线程。

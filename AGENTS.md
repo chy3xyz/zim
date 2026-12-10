@@ -563,6 +563,20 @@ Edit `config/config.yaml`:
 - **#14**：10k/50k WS soak 仍未跑；#16 at-least-once 仍 1.2。
 - 版本引用：main/CI/Dockerfile/compose/README/docs 同步 zmodu `v0.43.14`、zent `v0.99.0`。
 
+## Phase 102: zmodu v0.43.15 + zent v0.99.1 复测
+
+- **zmodu v0.43.15**：
+  - #15 **关闭**：`sendFramedBatch` 多帧合并一次 `writeFull`；官方 harness（20k×300B，queue≥count）
+    `batch=1/64` 均 **160k delivered/s、dropped=0**；zim 的 `queue_capacity=1024` 在 20k 紧循环下丢帧是容量设计，非 drain 上限。
+  - #16 **Phase 1**：`OutboundConfig.delivery = .at_least_once` + ack/重试/inflight；独立两节点检查
+    `RELIABLE ACK PASS hits=1 inflight=0`；默认仍 at-most-once，zim 未启用。
+  - #17 **关闭**：sidecar Dockerfile 支持 `zig-offline/` + curl retry，上游 E2E 绿；zim 本机仍受 55MB 下载截断阻塞。
+  - 修复 `sendFramedWithSeq` 的 seq 锁外回归（并发 publish 乱序丢帧）。
+- **zent v0.99.1**：`Options.with` / `ZENT_POOL_*` 文档 + CI `integration-rw` 主从 job；zim build 零改动。
+- **zim 验证**：`zig build test` 0（110 tests）；2 实例 zmodu fanout 2001 PASS；`/metrics` per-peer 指标正常；
+  `audit/deadcode` 0。
+- 剩余：#16 Phase 2（持久化 inflight/接收幂等）、#14 10k/50k WS soak、#12 内置 TLS（blocked）。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -713,7 +727,7 @@ cd src && zig build run
 
 ## Framework
 
-[zmodu](https://github.com/chy3xyz/zmodu) v0.43.14 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 修复 #5/#6/#8；v0.43.13 落地 #7 Phase A 锁外扇出、#11 可选 per-peer 出站队列+指标、#13 拨号重解析；v0.43.14 增加 outbox `drain_batch` + `snapshotPeerOutboxes`/per-peer 指标 + sidecar E2E 工具；Zig toolchain 0.17.1) provides:
+[zmodu](https://github.com/chy3xyz/zmodu) v0.43.15 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 #5/#6/#8；v0.43.13 #7 Phase A/#11/#13；v0.43.14 `drain_batch` + per-peer 指标 + sidecar 工具；v0.43.15 批量写 160k delivered/s、#16 at-least-once Phase 1、#17 sidecar 离线构建；Zig toolchain 0.17.1) provides:
 - Module system with lifecycle (init/deinit)
 - Dependency validation at startup
 - Event bus (`TypedEventBus`, `ThreadSafeEventBus`) for decoupled communication
@@ -733,7 +747,7 @@ cd src && zig build run
 
 ## ORM (zent)
 
-[zent](https://github.com/chy3xyz/zent) v0.99.0 (local source `~/zig_ws/zent`; v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认；v0.98.0 含 #3 死连接标记、#4 `ReadWritePool`、#5 `StringShardRouter`/`PoolSet`、#6 `productionRecommended` + `sql_pool_metrics.Bridge`；v0.99.0 含 #7 副本/分片 circuit、metrics labels、PG 主从 E2E) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
+[zent](https://github.com/chy3xyz/zent) v0.99.1 (local source `~/zig_ws/zent`; v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认；v0.98.0 含 #3 死连接标记、#4 `ReadWritePool`、#5 `StringShardRouter`/`PoolSet`、#6 `productionRecommended` + `sql_pool_metrics.Bridge`；v0.99.0 含 #7 副本/分片 circuit、metrics labels、PG 主从 E2E；v0.99.1 含 `Options.with`/`ZENT_POOL_*` 互操作 + CI 主从 job) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
 
 - `src/zent_schemas.zig` — Schema-as-Code mirrors of existing tables (User, Collect; SELECT is column-list based; undeclared DB columns are never touched; migrations stay the DDL source of truth)
 - `src/zent_db.zig` — `ConnPool(PostgresDriver)` + typed client holder (`getClient()`) + pooled driver view (`getDriver()`, for `sql_scan` raw-DTO queries), config strings duped for hot-reload safety
