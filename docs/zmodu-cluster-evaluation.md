@@ -1,7 +1,7 @@
 # zmodu 分布式事件总线 vs PostgreSQL LISTEN/NOTIFY — 跨副本推送评估
 
 > 状态：**评估 + 可编译原型**（默认行为不变，`[cluster] fanout = "postgres"`）。
-> 版本口径：zmodu `v0.43.15`（本地 `~/zig_ws/zigmodu`）/ zent `v0.99.1` / Zig `0.17.1` / zim Phase 102（2026-12-10 复测）。
+> 版本口径：zmodu `v0.43.16`（本地 `~/zig_ws/zigmodu`）/ zent `v0.99.1` / Zig `0.17.1` / zim Phase 104（2026-12-10 复测）。
 > 相关代码：`src/modules/ws_fanout.zig`（现状 + 调度）、`src/modules/ws_fanout_zmodu.zig`（新适配器）、
 > `src/modules/config/model.zig` 的 `ClusterConfig`。
 > 相关文档：[cluster-deployment.md](cluster-deployment.md)、[multi-region.md](multi-region.md)。
@@ -31,20 +31,23 @@
   - [#12](https://github.com/chy3xyz/zmodu/issues/12) 官方路径为 **sidecar TLS/mTLS**，内置 TLS 仍 deferred；
     [#13](https://github.com/chy3xyz/zmodu/issues/13) 拨号重解析已落地，gossip DNS/SRV/成员联动仍未；
     [#14](https://github.com/chy3xyz/zmodu/issues/14) 容量契约文档已补，10k/50k 全量压测待做。
-- **剩余上游 issue（2026-12-09 提报，承接已关闭的 #7/#11/#13）**：
-  zmodu [#15](https://github.com/chy3xyz/zmodu/issues/15)（**v0.43.15 关闭**：`sendFramedBatch` 合并写，
-  官方 harness 20k×300B、queue≥count → **160k delivered/s、dropped=0**，见 §3.3）、
-  [#16](https://github.com/chy3xyz/zmodu/issues/16)（v0.43.15 Phase 1 已交付：opt-in at-least-once
-  + ack/重试；Phase 2 持久化 inflight + 接收幂等仍 open）、
-  [#21](https://github.com/chy3xyz/zmodu/issues/21)（at-least-once 混合版本/能力协商 + 降级计数）、
-  [#22](https://github.com/chy3xyz/zmodu/issues/22)（per-peer 指标 >32 的 top-N/omitted）、
-  [#23](https://github.com/chy3xyz/zmodu/issues/23)（outbox 容量选型公式/harness `--queue`）、
-  [#17](https://github.com/chy3xyz/zmodu/issues/17)（**v0.43.15 关闭**：sidecar Dockerfile 支持
-  `zig-offline/` + curl retry，上游 E2E 绿；zim 本机仍受 55MB 下载截断阻塞）；
-  #12（内置 TLS，blocked）、#14（10k/50k WS soak）继续打开。
+- **上游 issue 收官（2026-12-10，v0.43.16）**：
+  zmodu [#15](https://github.com/chy3xyz/zmodu/issues/15)/[#17](https://github.com/chy3xyz/zmodu/issues/17)
+  **v0.43.15 关闭**（`sendFramedBatch` 合并写 → 官方 harness 20k×300B、queue≥count **160k delivered/s、dropped=0**；
+  sidecar `zig-offline/` + curl retry，上游 E2E 绿）；
+  [#16](https://github.com/chy3xyz/zmodu/issues/16)/**[#21](https://github.com/chy3xyz/zmodu/issues/21)**
+  **v0.43.16 关闭**（Phase 2：`durable_inflight_path` 持久化 inflight + `zmodu.SourceSeqGate` 接收幂等；
+  `ack_v1` 能力协商 + 降级计数——zim 复测 mixed mesh “no ack_v1 → 立即 at-most-once、inflight=0”）；
+  [#22](https://github.com/chy3xyz/zmodu/issues/22)/[#23](https://github.com/chy3xyz/zmodu/issues/23)
+  **v0.43.16 关闭**（per-peer 指标 top-N by pressure + `bus_peer_metrics_omitted`；
+  容量公式 `queue_capacity ≥ msg/s × backlog_s` + harness `--queue`/`QUEUE_MATRIX`——
+  本机 matrix：queue 1024/4096/16384 在 20k 紧循环下按容量丢帧，queue=0 auto-size 160k/s）；
+  **[#14](https://github.com/chy3xyz/zmodu/issues/14) 关闭**（10k WS：OrbStack 容器内
+  **10,000/10,000 握手 + 1,060,000 帧 @1 msg/s×120s，0 错误**，握手 p99 **1.36ms**，
+  RSS ≈ **2.98 GiB** / 10k fd，`connections_rejected_total=0`——zim x86_64 复现）。
+  仅 #12（内置 TLS）保持 blocked（sidecar 为官方路径 + `allow_plaintext_cluster` 闸门）。
   zent [#7](https://github.com/chy3xyz/zent/issues/7)（**v0.99.0 已交付**：ReadWritePool/PoolSet
-  副本/分片 circuit + 标签指标 + PG primary/replica E2E；zim 复测 197 passed / 80 skipped / 0 failed，
-  含 replica-down fallback；issue 待维护者关闭）。
+  副本/分片 circuit + 标签指标 + PG primary/replica E2E；zim 复测 197 passed / 80 skipped / 0 failed）。
 
 ## 1. 现状：`ws_fanout.zig` 的 LISTEN/NOTIFY 路径
 

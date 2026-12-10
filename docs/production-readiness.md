@@ -1,7 +1,7 @@
 # 生产就绪评估（v0.4.0 + 生产加固）
 
 > 评估口径：代码结构、测试与 CI、真实协议互通、故障模型、部署交付物。
-> 版本：zmodu `v0.43.15` / zent `v0.99.1` / Zig `0.17.1`（评分时基线为 `v0.43.11` / `v0.97.6`）。
+> 版本：zmodu `v0.43.16` / zent `v0.99.1` / Zig `0.17.1`（评分时基线为 `v0.43.11` / `v0.97.6`）。
 
 ## 总评：**9.5 / 10（单区域生产级；性能单项 9.0，综合加权 9.45 取整）**
 
@@ -29,6 +29,7 @@
 - 后续：zent `v0.98.0 → v0.99.0`（ReadWritePool/PoolSet 故障电路 + PG 主从 E2E，zent #7），197 passed / 80 skipped / 0 failed。
 - 后续：zmodu `v0.43.13 → v0.43.14`（outbox `drain_batch` + per-peer 指标 + sidecar E2E 工具），110 项测试通过。
 - 后续：zmodu `v0.43.14 → v0.43.15`（批量写 160k delivered/s、#16 at-least-once Phase 1）、zent `v0.99.0 → v0.99.1`（`Options.with` + CI 主从 job），110 项测试通过。
+- 后续：zmodu `v0.43.15 → v0.43.16`（#14 10k WS 证据、#16 Phase 2 持久化 inflight、#21 ack_v1、#22 top-N、#23 容量公式），110 项测试通过。
 
 ### 跨副本扩展（最大短板）
 - `src/modules/ws_fanout.zig`：PostgreSQL `LISTEN/NOTIFY`。

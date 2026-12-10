@@ -589,6 +589,21 @@ Edit `config/config.yaml`:
 - #16 评论 Phase 1 复测（ACK PASS）并把上述 1/2/Phase 2 纳入验收。
 - 无代码改动；`docs/zmodu-cluster-evaluation.md` issue 清单同步。
 
+## Phase 104: zmodu v0.43.16 复测（#14/#16/#21/#22/#23 收官）
+
+- **#14 10k WS 复现**（zmodu `zig build ws-capacity` + `scripts/ws-capacity-orbstack.sh`，OrbStack Linux x86_64 容器）：
+  **10,000/10,000** 握手 + `1 msg/s × 120s`（**1,060,000 帧、0 错误**），握手 p50/p99 **0.83/1.36 ms**，
+  RSS ≈ **2.98 GiB** / **10k fd**，`http_connections_rejected_total=0`；结果已回帖 zmodu #14。
+- **#21 ack_v1**：mixed mesh（sender at-least-once、receiver at-most-once）实测
+  `at-least-once degraded for peer 'rel-a': no ack_v1` → 立即 at-most-once、inflight=0；框架专测通过。
+- **#16 Phase 2**：`durable_inflight_path` + `zmodu.DurableInflight` / `zmodu.SourceSeqGate`；
+  专测 `recovers unacked frames across setOutboundConfig` 通过（默认关）。
+- **#22 top-N**：per-peer gauges 按 depth 取 top-32 + `bus_peer_metrics_omitted`；专测通过。
+- **#23 容量公式**：harness `--queue`/`QUEUE_MATRIX`（本机 queue 1024/4096/16384 在 20k 紧循环按容量丢帧，
+  queue=0 auto-size 160k/s）；zim 1024 对 1k msg/s 保持不变。
+- 版本引用：main/CI/Dockerfile/compose/README/docs 同步 zmodu `v0.43.16`、zent `v0.99.1`。
+- 验证：`zig build test` 0（110 tests）；`audit/deadcode` 0；fmt 干净。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -739,7 +754,7 @@ cd src && zig build run
 
 ## Framework
 
-[zmodu](https://github.com/chy3xyz/zmodu) v0.43.15 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 #5/#6/#8；v0.43.13 #7 Phase A/#11/#13；v0.43.14 `drain_batch` + per-peer 指标 + sidecar 工具；v0.43.15 批量写 160k delivered/s、#16 at-least-once Phase 1、#17 sidecar 离线构建；Zig toolchain 0.17.1) provides:
+[zmodu](https://github.com/chy3xyz/zmodu) v0.43.16 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 #5/#6/#8；v0.43.13 #7 Phase A/#11/#13；v0.43.14 `drain_batch` + per-peer 指标 + sidecar 工具；v0.43.15 批量写 160k delivered/s、#16 at-least-once Phase 1、#17 sidecar 离线构建；v0.43.16 #14 10k WS 证据、#16 Phase 2 持久化 inflight、#21 ack_v1、#22 top-N、#23 容量公式；Zig toolchain 0.17.1) provides:
 - Module system with lifecycle (init/deinit)
 - Dependency validation at startup
 - Event bus (`TypedEventBus`, `ThreadSafeEventBus`) for decoupled communication

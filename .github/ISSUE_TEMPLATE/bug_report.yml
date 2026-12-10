@@ -69,7 +69,7 @@ body:
     attributes:
       label: Environment
       description: OS/arch, Zig version, PostgreSQL version, zmodu/zent refs.
-      placeholder: "macOS 15 arm64, Zig 0.17.1, PostgreSQL 17, zmodu v0.43.15, zent v0.99.1"
+      placeholder: "macOS 15 arm64, Zig 0.17.1, PostgreSQL 17, zmodu v0.43.16, zent v0.99.1"
     validations:
       required: true
 

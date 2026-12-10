@@ -10,12 +10,12 @@ compatible with OpenIM.
 
 ### Changed
 
-- **Dependencies**: zmodu `v0.43.11 → v0.43.15` (v0.43.12: #5 shared-secret
+- **Dependencies**: zmodu `v0.43.11 → v0.43.16` (v0.43.12: #5 shared-secret
   bus keys, #6 `reuse_address`, #8 DNS dial; v0.43.13: #7 Phase A lock-free
   fanout, #11 opt-in per-peer outbox + metrics, #13 dial re-resolve; v0.43.14:
   `drain_batch`, `snapshotPeerOutboxes`/per-peer metrics, sidecar E2E tooling;
   v0.43.15: `sendFramedBatch` coalesced writes, #16 opt-in at-least-once
-  Phase 1, #17 sidecar offline build) and zent `v0.97.6 → v0.99.1` (#3
+  Phase 1, #17 sidecar offline build; v0.43.16: 10k WS evidence, #16 Phase 2 durable inflight, #21 ack_v1, #22 top-N peer metrics, #23 queue sizing) and zent `v0.97.6 → v0.99.1` (#3
   dead-connection marking, #4 `ReadWritePool`, #5
   `StringShardRouter`/`PoolSet`, #6 `productionRecommended` +
   `sql_pool_metrics.Bridge`, #7 replica/shard circuits + PG primary/replica
@@ -29,6 +29,10 @@ compatible with OpenIM.
   (queue ≥ count, 0 drops); dropped pushes are gap-filled by the client's
   `GetMaxSeq` / pull path. Opt-in at-least-once was verified with a two-node
   ack check but zim keeps at-most-once.
+- **10k WebSocket evidence (zmodu v0.43.16, #14)**: reproduced with zmodu's
+  `ws-capacity` harness in an OrbStack Linux container — **10,000/10,000**
+  handshakes, 1 msg/s × 120 s (**1.06M frames, 0 errors**), handshake p99
+  **1.36 ms**, RSS ≈ **2.98 GiB** / 10k fd, `connections_rejected_total=0`.
 - **zent metrics**: `/metrics` now exports `zent_pool_in_use/available/waiters/
   exhausted_total/oldest_borrow_ms` and the borrow-wait histogram via zent's
   Prometheus bridge.
