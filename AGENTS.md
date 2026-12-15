@@ -604,6 +604,50 @@ Edit `config/config.yaml`:
 - 版本引用：main/CI/Dockerfile/compose/README/docs 同步 zmodu `v0.43.16`、zent `v0.99.1`。
 - 验证：`zig build test` 0（110 tests）；`audit/deadcode` 0；fmt 干净。
 
+## Phase 105: WS 服务器加固 + 全栈 WS 容量实测 + zmodu #24
+
+- **WS 服务器加固**（`websocket/ws_conn.zig` 前身逻辑，`[gateway]` 新增配置）：
+  `ws_max_connections=20000`（满载返回 1011 unavailable，`over_limit_response` 可配）、
+  握手/读空闲超时；`ws_buffer_pool` 默认 0（per-connection alloc）—— zmodu
+  `BufferPool.acquire` 用 cancelable mutex，争用下 `error.Canceled` 会被 WS 读循环
+  当作致命错误断连（`Server.zig:3434` 把任意 pool error 视为 fatal），开池前需先给
+  zmodu 提 issue 修复错误语义。
+- **全栈 WS 实测**（zim 完整栈，非框架 harness）：**1,253 握手/s**（10k 尝试全部 101）；
+  4,079 并发时 per-WS-conn RSS ~146 KB；macOS 进程初始化 `std.Io.Threaded` 使并发
+  dispatch 上限 ~4,095（超限静默 shed）—— 提报 **zmodu #24**；生产路径为 Linux +
+  `use_ws_uring`（OrbStack x86_64 已验 10k/10k）。写入 `docs/benchmark.md` WS 节。
+- **docs/competitive-analysis.md**：对齐 OpenIM/goim/EMQX 同协议对比 + 1M 用户容量方案
+  （12 gateway 8/16GB + 3–5 PG shard 16/64GB + PgBouncer；12 实例 × 30 DB 连接 →
+  PgBouncer / max_connections ≥ 800）。
+
+## Phase 106: 连接/业务分层 Phase 1（goim 式接口分离，零行为变化）
+
+- **ws_conn.zig 新建**（~970 行，连接层）：WS 服务器生命周期、握手鉴权（`?v=` +
+  legacy 双形态 + JWT 身份校验）、per-IP 握手限流、客户端注册表（登录策略踢线/
+  kick/在线计数/hasLocalClient）、帧编解码路由（text JSON / binary GOB、gzip、
+  ping/pong、bulkhead 准入、2100 配置下发）、全部 push 投递函数（pushToUser/
+  broadcast/pushMsgProtobuf/pushNotificationProtobuf/pushSignalToUsers/
+  pushOnlineStatusChange/markLoggedOut/sendToAuthenticatedPeers/kickUser/
+  handleLogin/handleWSSubUserOnlineStatus）。**禁止 import 业务模块**
+  （message/friend/group/conversation/service/rtc_persistence），由 `zmodu audit`
+  把守（0 违规）。例外（审计合法 barrel import）：`user_mod.setOnline`（连接
+  生命周期内的在线状态翻转）、`auth_mod.parseToken`（握手鉴权属传输层）。
+- **root.zig 重写为业务编排器**（1117 → 258 行）：保留业务帧分发（legacy JSON /
+  GOB / reqIdentifier switch → service.zig 各 handler）、handleWSSendSignalMsg
+  （rtc_persistence 参与者收窄 + conn.sendToAuthenticatedPeers）、handleWSLogout
+  （conn.markLoggedOut）；`init()` 里 `conn.setClientMessageHandler` 注册分发入口；
+  **re-export 连接层全部公开 API** —— gateway/push/ws_fanout/main.zig 等所有调用方
+  继续用 `websocket.zig`，零改动。
+- **`isTextPing` 从 service.zig 移到 ws_conn.zig**（帧级关注点）。
+- 逐字搬迁：parseHandshake、onMessage 帧级逻辑、push/broadcast 函数体（防行为漂移）。
+- 设计文档 **docs/architecture-split.md**：4 阶段路线（P1 进程内接口分离 →
+  P2 客户端帧走 zmodu bus（`zim_req`/`zim_resp_{node}` + msgIncr 关联）→
+  P3 独立 zim-comet 二进制 → P4 多 comet 横向 50k+ 验证），含接口契约与回退约束。
+- **验证（零行为变化实证）**：`zig build test` 110 全过、`zmodu audit/deadcode` 0、
+  `scripts/ci.sh` 全门禁绿（sdk_smoke/ws_smoke/signal_smoke/双实例 fanout 全 PASS）。
+- 踩坑：`zig build test` 不安装 exe —— 冒烟前必须 `zig build` 重装，否则旧二进制
+  掩盖新代码（本次 signal_smoke 假失败根因：旧二进制 reqIdentifier 硬编码 0）。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

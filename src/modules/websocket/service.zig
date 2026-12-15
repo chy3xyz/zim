@@ -426,12 +426,6 @@ pub fn handleWSPullConvLastMessage(client: *WSClient, req_id: i32, msg_incr: []c
     }
 }
 
-pub fn isTextPing(payload: []const u8) bool {
-    if (payload.len < 15) return false;
-    const ping_pat = "{\"type\":\"ping\"}";
-    return std.mem.eql(u8, payload[0..ping_pat.len], ping_pat);
-}
-
 // Legacy handlers
 
 pub fn handleSendMsg(client: *WSClient, params: std.json.ObjectMap) void {
