@@ -1,6 +1,6 @@
 # Connection / Business Layer Split (goim-style) — Design & Progress
 
-Status: **Phase 1 complete** (in-process interface separation, zero behavior change).
+Status: **Phase 1 + Phase 2 complete** (interface separation + bus dispatch; inline remains the default).
 
 ## Motivation
 
@@ -23,7 +23,7 @@ incrementally, in four phases, each individually shippable and rollback-able.
 | Phase | Scope | State |
 |-------|-------|-------|
 | P1 | In-process interface separation: `ws_conn.zig` (connection layer) + handler seam in `websocket.zig`. Zero behavior change. | **Done** |
-| P2 | Client frames over the zmodu bus: `zim_req` / `zim_resp_{node}` topics + msgIncr correlation. | Planned |
+| P2 | Client frames over the zmodu bus: `zim_req` / `zim_resp_{node}` topics + conn_id correlation. | **Done** |
 | P3 | Standalone `zim-comet` binary reusing `ws_conn` (comet ↔ logic over bus). | Planned |
 | P4 | Horizontal validation: 50k+ WS connections across multiple comets. | Planned |
 
@@ -100,23 +100,77 @@ admission. `kind` is `.text` (legacy JSON envelope) or `.binary` (GOB).
 - Line-for-line moves: `parseHandshake`, `onMessage` frame logic,
   push/broadcast bodies were moved verbatim.
 
-## Phase 2 (planned) — client frames over the zmodu bus
+## Phase 2 — client frames over the zmodu bus (complete)
 
 Goal: decouple the *process* that terminates WS from the *process* that runs
 business logic, without changing client-visible behavior.
 
-- New topics on the zmodu event bus:
-  - `zim_req` — comet → logic: `{node_id, conn_id, user_id, req_identifier,
-    msg_incr, operation_id, payload}`.
-  - `zim_resp_{node}` — logic → comet (per-node response topic; the logic
-    node reads the reply target from the request envelope).
-- Correlation: `msgIncr` already flows through the protocol; the comet keeps
-  `conn_id → WSClient` and matches responses by request id + msgIncr.
-- Push path: logic publishes `zim_push` with target user IDs; every comet
-  filters for locally-held connections (today: in-process push +
-  `ws_fanout` LISTEN/NOTIFY — same shape, one more hop).
-- Rollout: env/config flag `[gateway] ws_dispatch = "inline" | "bus"`;
-  inline stays the default until P3.
+### Implementation (`src/modules/ws_bus.zig`, new)
+
+- Opt-in via `[gateway] ws_dispatch = "bus"` (default `"inline"`); requires
+  `[cluster] fanout = "zmodu"` — without a registered bus transport it logs
+  `ws_bus_unavailable` and stays inline (availability first). Any per-frame
+  publish failure (bus down, envelope > 900 KB) also falls back inline.
+- Topics on the same authenticated zmodu `DistributedEventBus` the fanout
+  uses (`ws_fanout_zmodu` registers publish/subscribe/node-id into ws_bus —
+  dependency-inverted, ws_bus imports no cluster implementation):
+  - `zim_req` — comet → logic: `{o: origin, l: logic target, cid, uid, rid,
+    mi: msgIncr, op: operationID, d: base64(protobuf), gob/gz/bg/pf: client
+    flags}`.
+  - `zim_resp_<origin>` — logic → comet: captured wire frames, captured
+    peer frames (signals), state patches (background/logout).
+- **Virtual client capture**: the logic worker builds a `WSClient` from the
+  envelope flags with a `CaptureBuffer` attached; the existing
+  reqIdentifier switch (root.zig, unchanged) runs against it and every
+  `sendFrame` records post-gzip wire bytes. `sendToAuthenticatedPeers`
+  records `PeerFrame`s into a thread-local capture instead of writing
+  sockets. The comet replays frames verbatim (`sendRawFrame`), so
+  GOB/gzip encoding is decided exactly once.
+- **Routing**: `zim_req` is a broadcast — the envelope target `l` must match
+  the receiving node's *identity* (not its configured `ws_logic_node`, which
+  is where its comet sends; confusing the two makes a comet handle its own
+  frames locally — caught by the cluster smoke log assertion).
+  `[gateway] ws_logic_node` selects the target for this replica's comet
+  (empty = self).
+- **Workers**: the bus handler only parses + enqueues (publish dispatches
+  local subscribers synchronously on the publisher thread, so business
+  work must not run there). Requests shard by `conn_id` onto 4
+  single-threaded workers, preserving per-connection order.
+- **Correlation**: frames are addressed by `conn_id` (assigned in ws_conn
+  at connect) + origin node in the resp topic; `msgIncr`/`operationID`
+  echo through for client-side matching, unchanged.
+- **State patches**: background-flag flips and logout (auth → false) made
+  on the virtual client are applied to the real connection on resp
+  delivery — logout last, after the echo frame (registry removal would
+  hide the conn). `SubUserOnlineStatus` (2005) stays inline: it queries
+  the comet's connection registry by definition.
+- **Push path unchanged**: the logic node's `message_sent` handler pushes
+  locally / publishes fanout exactly as before (verified end-to-end in
+  the remote-logic smoke: B's logic emits, B's comet delivers to B).
+
+### Known limitations (P3 concerns)
+
+- Signal peer frames are replayed by the *origin* comet; a peer connected
+  to a third comet does not receive 1004 (same as today's inline behavior
+  — signals were always replica-local). Cross-comet signal delivery rides
+  the `zim_push` fanout in P3.
+- Bus-mode `handleWSSetBackgroundStatus`/logout patches cover the states
+  the handlers actually mutate; `user_id` rebinding (legacy `Login`) is
+  not bus-dispatched (legacy `reqFuncName` frames stay inline).
+- At-most-once remains the contract: dropped requests reconcile via the
+  SDK GetMaxSeq/pull resync.
+
+### Verification
+
+- Unit: ws_bus wire round-trip + virtual-client capture tests (114 total).
+- `scripts/bus_smoke.sh`: single-instance loopback — sdk_smoke (GOB
+  1001/1003/2001/NOTIFY), ws_smoke (text 1001), signal_smoke (1004
+  scoping) all pass **through logic workers** (log-asserted
+  `ws_bus_handled`, so a silent inline fallback fails the gate).
+- `scripts/bus_cluster_smoke.sh`: two instances, A's comet →
+  `ws_logic_node="zim-b"`; B's workers handle A's 1003, the 2001 push
+  reaches B, and A's log proves zero local handling. Both scripts are
+  CI gates now (`scripts/ci.sh` [7/7], workflow test job).
 
 ## Phase 3 (planned) — standalone comet binary
 

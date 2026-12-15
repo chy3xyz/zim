@@ -41,6 +41,16 @@ pub const WSClient = struct {
     is_background: bool = false,
     is_gob_client: bool = false,
     compression_gzip: bool = false,
+    /// Stable per-process connection id (Phase 106 P2): assigned by ws_conn
+    /// at connect time and carried in bus envelopes so a logic node can
+    /// address its captured frames back to the owning comet connection.
+    /// 0 = unassigned (tests, pre-connect legacy login path).
+    conn_id: u64 = 0,
+    /// Phase 2 bus dispatch: when set, `sendFrame` records the final wire
+    /// bytes (opcode + payload, post-gzip) instead of writing a socket.
+    /// Only the logic-side virtual client carries a capture buffer; the
+    /// comet-side real client always writes through the framer/stream.
+    capture: ?*CaptureBuffer = null,
 
     pub fn sendText(self: *WSClient, payload: []const u8) !void {
         try self.sendFrame(0x1, payload);
@@ -64,32 +74,49 @@ pub const WSClient = struct {
             send_opcode = 0x2;
         }
 
+        // Phase 2 bus dispatch: a virtual (logic-side) client records the
+        // final wire bytes for the resp envelope instead of touching a
+        // socket. The comet replays them verbatim via `sendRawFrame`, so
+        // gzip/GOB encoding is decided exactly once — here, from the flags
+        // copied into the envelope.
+        if (self.capture) |cap| {
+            try cap.appendFrame(send_opcode, send_payload);
+            return;
+        }
+
+        try self.sendRawFrame(send_opcode, send_payload);
+    }
+
+    /// Write already-encoded wire bytes (no gzip re-compression). Used by
+    /// `sendFrame` for live clients and by the bus resp path to replay
+    /// frames captured on the logic node.
+    pub fn sendRawFrame(self: *WSClient, opcode: u8, payload: []const u8) !void {
         if (self.framer) |f| {
             const framer: *@import("zmodu").im.WsFramer = @ptrCast(@alignCast(f));
-            if (send_opcode == 0x2) return framer.writeBinary(send_payload);
-            return framer.writeText(send_payload);
+            if (opcode == 0x2) return framer.writeBinary(payload);
+            return framer.writeText(payload);
         }
         var header_buf: [14]u8 = undefined;
         var header_len: usize = 2;
 
-        header_buf[0] = 0x80 | send_opcode; // FIN = 1
+        header_buf[0] = 0x80 | opcode; // FIN = 1
 
-        if (send_payload.len < 126) {
-            header_buf[1] = @intCast(send_payload.len);
-        } else if (send_payload.len < 65536) {
+        if (payload.len < 126) {
+            header_buf[1] = @intCast(payload.len);
+        } else if (payload.len < 65536) {
             header_buf[1] = 126;
-            std.mem.writeInt(u16, header_buf[2..4], @intCast(send_payload.len), .big);
+            std.mem.writeInt(u16, header_buf[2..4], @intCast(payload.len), .big);
             header_len = 4;
         } else {
             header_buf[1] = 127;
-            std.mem.writeInt(u64, header_buf[2..10], send_payload.len, .big);
+            std.mem.writeInt(u64, header_buf[2..10], @intCast(payload.len), .big);
             header_len = 10;
         }
 
         var write_buf: [4096]u8 = undefined;
         var w = self.stream.writer(g_io, &write_buf);
         try w.interface.writeAll(header_buf[0..header_len]);
-        try w.interface.writeAll(send_payload);
+        try w.interface.writeAll(payload);
     }
 
     pub fn close(self: *WSClient) void {
@@ -98,6 +125,67 @@ pub const WSClient = struct {
         self.stream.close(g_io);
     }
 };
+
+/// One captured wire frame from a virtual (bus-dispatched) client: final
+/// opcode + payload bytes exactly as `sendFrame` would have written them.
+pub const CapturedFrame = struct {
+    opcode: u8,
+    payload: []const u8,
+};
+
+/// Records every frame a virtual client "sends". Allocated strings are
+/// duped into the buffer's allocator (a per-request arena on the logic
+/// worker), so the buffer is valid until that arena is torn down.
+pub const CaptureBuffer = struct {
+    allocator: std.mem.Allocator,
+    frames: std.ArrayList(CapturedFrame) = .empty,
+
+    pub fn appendFrame(self: *CaptureBuffer, opcode: u8, payload: []const u8) !void {
+        try self.frames.append(self.allocator, .{
+            .opcode = opcode,
+            .payload = try self.allocator.dupe(u8, payload),
+        });
+    }
+};
+
+/// One peer-delivery a business handler requested through
+/// `sendToAuthenticatedPeers` while a capture was active (Phase 2). When
+/// `user_id` is empty the frame is a broadcast to every authenticated
+/// client except `except_user_id` (the legacy null-participants path).
+pub const PeerFrame = struct {
+    user_id: []const u8 = "",
+    except_user_id: []const u8 = "",
+    req_id: i32 = 0,
+    payload: []const u8 = "",
+};
+
+/// Thread-local peer-frame sink, set by the bus logic worker around the
+/// business handler invocation. `sendToAuthenticatedPeers` checks it: with
+/// a sink active it records peer frames instead of writing sockets the
+/// logic node may not even hold.
+pub const PeerCapture = struct {
+    allocator: std.mem.Allocator,
+    frames: std.ArrayList(PeerFrame) = .empty,
+
+    pub fn appendPeer(self: *PeerCapture, user_id: []const u8, except_user_id: []const u8, req_id: i32, payload: []const u8) !void {
+        try self.frames.append(self.allocator, .{
+            .user_id = try self.allocator.dupe(u8, user_id),
+            .except_user_id = try self.allocator.dupe(u8, except_user_id),
+            .req_id = req_id,
+            .payload = try self.allocator.dupe(u8, payload),
+        });
+    }
+};
+
+threadlocal var g_peer_capture: ?*PeerCapture = null;
+
+pub fn getPeerCapture() ?*PeerCapture {
+    return g_peer_capture;
+}
+
+pub fn setPeerCapture(cap: ?*PeerCapture) void {
+    g_peer_capture = cap;
+}
 
 pub const Frame = struct {
     opcode: u8,

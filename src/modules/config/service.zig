@@ -131,6 +131,8 @@ pub const ConfigService = struct {
                 .ws_buffer_pool = 0,
                 .instance_id = "",
                 .region = "",
+                .ws_dispatch = "inline",
+                .ws_logic_node = "",
             },
             .jwt = .{
                 .secret = "zim-secret-change-in-production",
@@ -275,6 +277,8 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("gateway.ws_buffer_pool")) |v| cfg.gateway.ws_buffer_pool = parseUInt(u32, v, cfg.gateway.ws_buffer_pool);
     if (map.get("gateway.instance_id")) |v| cfg.gateway.instance_id = try dupeStr(allocator, v);
     if (map.get("gateway.region")) |v| cfg.gateway.region = try dupeStr(allocator, v);
+    if (map.get("gateway.ws_dispatch")) |v| cfg.gateway.ws_dispatch = try dupeStr(allocator, v);
+    if (map.get("gateway.ws_logic_node")) |v| cfg.gateway.ws_logic_node = try dupeStr(allocator, v);
 
     if (map.get("jwt.secret")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
     if (map.get("jwt.expiry_hours")) |v| cfg.jwt.expiry_hours = parseUInt(u32, v, cfg.jwt.expiry_hours);
@@ -374,6 +378,8 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
         cfg.gateway.login_policy = std.fmt.parseInt(u8, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.gateway.login_policy;
     }
     if (parseString(c, "region:", "gateway")) |v| cfg.gateway.region = try dupeStr(allocator, v);
+    if (parseString(c, "ws_dispatch:", "gateway")) |v| cfg.gateway.ws_dispatch = try dupeStr(allocator, v);
+    if (parseString(c, "ws_logic_node:", "gateway")) |v| cfg.gateway.ws_logic_node = try dupeStr(allocator, v);
 
     if (parseString(c, "secret:", "jwt")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
     if (parseString(c, "secret:", "admin")) |v| cfg.admin.secret = try dupeStr(allocator, v);

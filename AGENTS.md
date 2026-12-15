@@ -648,6 +648,35 @@ Edit `config/config.yaml`:
 - 踩坑：`zig build test` 不安装 exe —— 冒烟前必须 `zig build` 重装，否则旧二进制
   掩盖新代码（本次 signal_smoke 假失败根因：旧二进制 reqIdentifier 硬编码 0）。
 
+## Phase 107: 连接/业务分层 Phase 2（客户端帧走 zmodu bus，zim_req/zim_resp_<node>）
+
+- **ws_bus.zig 新建**（comet/logic 解耦，`[gateway] ws_dispatch="bus"` 启用，默认 inline）：
+  reqIdentifier 帧经同一条 zmodu cluster bus 发到 `zim_req`，logic worker 处理后经
+  `zim_resp_<origin>` 回帧；需 `[cluster] fanout="zmodu"`，无 transport 时告警保持 inline 不降级
+- **虚拟客户端捕获**：logic 侧按信封 flags（gob/gz/bg/pf/user) 构造 WSClient + CaptureBuffer，
+  既有 reqIdentifier switch 原样运行、零改动；`sendFrame` 记录 post-gzip 线缆字节，
+  `sendToAuthenticatedPeers` 经 threadlocal PeerCapture 记录 peer 帧；comet 逐帧重放（sendRawFrame），
+  GOB/gzip 编码只决定一次；conn_id 由 ws_conn 连接时原子分配做关联键（msgIncr/op 照常回显）
+- **路由语义**：信封目标 `l` 必须匹配接收节点**自身身份**（不是其 ws_logic_node 配置——那是"本节点
+  comet 发往哪"，混淆会让 comet 误处理自家帧；`ws_logic_node` 空=自身）；发布失败/超 900KB/
+  bus 未就绪一律回落 inline（可用性优先）
+- **Worker**：bus handler 只解析+入队（zmodu publish 同步本地分发，业务不得在其栈上跑）；
+  按 conn_id 分片到 4 个单线程 worker 保持同连接顺序
+- **状态补丁**：虚拟客户端上的 background/auth 翻转随 resp 回放（logout 必须最后应用，
+  registry 删除会让连接不可达）；2005 SubUserOnlineStatus 保持 inline（查 comet 注册表）
+- **Transport 倒置注册**：ws_fanout_zmodu 持有 bus，init 时把 publish/subscribe/node_id 注册进
+  ws_bus（单 routeTopicEvent + topic 表路由，防重复订阅双投）；ws_fanout postgres 模式不注册 → inline
+- **踩坑**：①首版 onReq 拿 g_logic_node 比目标导致 A（目标=zim-b）自处理——bus_cluster_smoke
+  日志断言（A 不得出现 rid=1003 的 ws_bus_handled）抓获，改为与节点身份匹配；②zig 数组重复语法
+  `[_]T{.{}} ** n` 被解析器误读，改显式初始化；③Encoder.encode 返回 const 切片，b64Encode 返回 buf 本体
+- **验证**：114/114 测试（新增 ws_bus 信封往返+虚拟客户端捕获 2 测），audit/deadcode 0；
+  新增双脚本进 CI 门禁（ci.sh [7/7] + workflow test job）：`bus_smoke.sh` 单实例回环
+  （sdk GOB 1001/1003/2001/NOTIFY + ws 文本 1001 + signal 1004 全过，日志断言 ws_bus_handled
+  防静默 inline 回落）；`bus_cluster_smoke.sh` 双实例远程 logic（A comet→zim-b 处理 1003→
+  2001 推达 B，A 侧 handled=0 实证）
+- 已知限制（P3 承接）：1004 peer 帧由 origin comet 回放，第三方 comet 上的 peer 收不到
+  （与今日 inline 同行为）；legacy reqFuncName/Login 帧保持 inline；至多一次语义不变
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

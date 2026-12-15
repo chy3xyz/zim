@@ -84,6 +84,11 @@ const HandshakeWindow = struct { count: u32, window: i64 };
 var g_hs_windows: std.StringHashMap(HandshakeWindow) = undefined;
 var g_hs_init = false;
 
+/// Monotonic connection-id source (Phase 2 bus dispatch). Ids only need to
+/// be unique within this process — bus envelopes carry the origin node id
+/// alongside, so collisions across replicas are impossible by construction.
+var g_conn_counter = std.atomic.Value(u64).init(1);
+
 pub fn allowHandshake(ip: []const u8) bool {
     lockMutex();
     defer g_clients_mutex.unlock();
@@ -334,6 +339,7 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
         // first binary request — a passive connection must still get GOB.
         .is_gob_client = std.mem.eql(u8, compression, "gzip"),
     };
+    client.conn_id = g_conn_counter.fetchAdd(1, .monotonic);
 
     // The registry key and the client's own copy must be separate allocations:
     // onClose frees `client.user_id`, and the map key must outlive the socket.
@@ -520,6 +526,20 @@ pub fn sendToAuthenticatedPeers(
     req_id: i32,
     payload: []const u8,
 ) void {
+    // Phase 2 bus dispatch: on a logic worker with a peer capture active,
+    // record the peer frames for the resp envelope instead of writing
+    // sockets this process may not hold (the comet replays them).
+    if (model.getPeerCapture()) |cap| {
+        if (participants) |ids| {
+            for (ids) |uid| {
+                if (std.mem.eql(u8, uid, except_user_id)) continue;
+                cap.appendPeer(uid, except_user_id, req_id, payload) catch {};
+            }
+        } else {
+            cap.appendPeer("", except_user_id, req_id, payload) catch {};
+        }
+        return;
+    }
     lockMutex();
     defer g_clients_mutex.unlock();
     var it = g_clients.iterator();
@@ -540,6 +560,77 @@ pub fn sendToAuthenticatedPeers(
             model.sendWSResponse(other, req_id, "", "", 0, "", payload);
         }
     }
+}
+
+/// Registry scan by connection id. Caller must hold `g_clients_mutex`.
+fn findClientByConnIdLocked(conn_id: u64) ?*WSClient {
+    var it = g_clients.iterator();
+    while (it.next()) |entry| {
+        for (entry.value_ptr.items) |c| {
+            if (c.conn_id == conn_id and conn_id != 0) return c;
+        }
+    }
+    return null;
+}
+
+/// Phase 2 bus resp path: replay one captured wire frame to the connection
+/// that originated the request. Returns false when the connection is gone
+/// (client disconnected while the logic node was working — the frame is
+/// dropped, matching the inline path's best-effort write).
+pub fn deliverRawToConn(conn_id: u64, opcode: u8, payload: []const u8) bool {
+    if (!g_initialized or conn_id == 0) return false;
+    lockMutex();
+    defer g_clients_mutex.unlock();
+    const client = findClientByConnIdLocked(conn_id) orelse return false;
+    client.sendRawFrame(opcode, payload) catch return false;
+    return true;
+}
+
+/// Phase 2 bus resp path: deliver one captured peer payload (e.g. an RTC
+/// SignalResp) to every local connection of `user_id`.
+pub fn pushBusPayloadToUser(user_id: []const u8, req_id: i32, payload: []const u8) void {
+    if (!g_initialized) return;
+    lockMutex();
+    defer g_clients_mutex.unlock();
+    if (g_clients.get(user_id)) |clients| {
+        for (clients.items) |client| {
+            model.sendWSResponse(client, req_id, "", "", 0, "", payload);
+        }
+    }
+}
+
+/// Phase 2 state patch: apply a background-status change the logic node
+/// made on its virtual client to the real connection.
+pub fn applyBackgroundByConnId(conn_id: u64, background: bool) bool {
+    if (!g_initialized) return false;
+    lockMutex();
+    defer g_clients_mutex.unlock();
+    const client = findClientByConnIdLocked(conn_id) orelse return false;
+    client.is_background = background;
+    return true;
+}
+
+pub const LogoutApplyResult = struct {
+    found: bool = false,
+    last_connection: bool = false,
+    /// Borrowed from the (still-live) client struct; valid for the
+    /// synchronous callback that follows — `markLoggedOut` only removes the
+    /// registry entry, it never frees `user_id`.
+    user_id: []const u8 = "",
+};
+
+/// Phase 2 state patch: apply a logout the logic node performed on its
+/// virtual client. Must run AFTER the captured response frames were
+/// delivered — removal from the registry would make the conn unfindable.
+pub fn applyLogoutByConnId(conn_id: u64) LogoutApplyResult {
+    if (!g_initialized) return .{};
+    const client = blk: {
+        lockMutex();
+        defer g_clients_mutex.unlock();
+        break :blk findClientByConnIdLocked(conn_id) orelse return .{};
+    };
+    const last = markLoggedOut(client);
+    return .{ .found = true, .last_connection = last, .user_id = client.user_id };
 }
 
 fn sendServerConfig(client: *WSClient) void {

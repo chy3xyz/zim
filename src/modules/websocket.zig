@@ -24,6 +24,14 @@ pub fn startServer(io: std.Io, allocator: std.mem.Allocator, port: u16) !void {
     return root.startServer(io, allocator, port);
 }
 
+pub fn initBusDispatch() !void {
+    return root.initBusDispatch();
+}
+
+pub fn deinitBusDispatch() void {
+    root.deinitBusDispatch();
+}
+
 pub fn pushToUser(user_id: []const u8, message: []const u8) void {
     root.pushToUser(user_id, message);
 }

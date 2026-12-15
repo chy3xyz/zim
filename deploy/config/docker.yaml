@@ -18,6 +18,10 @@ ws_port: 10001
 login_policy: 1
 instance_id: "${?ZIM_INSTANCE_ID}"
 region: "${?ZIM_REGION}"
+# Phase 2 bus dispatch (docs/architecture-split.md): "inline" (default) or
+# "bus" (requires [cluster] fanout="zmodu"); logic_node empty = self.
+ws_dispatch: "inline"
+ws_logic_node: ""
 
 [jwt]
 secret: "${ZIM_JWT_SECRET}"

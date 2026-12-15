@@ -34,6 +34,18 @@ pub const GatewayConfig = struct {
     /// Stable identity for this replica. Auto-generated when empty; used by
     /// cross-replica WebSocket fanout to skip the origin instance.
     instance_id: []const u8 = "",
+    /// WS client-frame dispatch path (Phase 2 of the connection/business
+    /// split, see docs/architecture-split.md):
+    ///   `"inline"` (default) — frames run the business handler in-process.
+    ///   `"bus"` — reqIdentifier frames are published to the zmodu cluster
+    ///   bus (`zim_req`) and answered via `zim_resp_<origin>`; requires
+    ///   `[cluster] fanout = "zmodu"` (anything else falls back to inline
+    ///   with a startup warning).
+    ws_dispatch: []const u8 = "inline",
+    /// Bus-mode logic target: the cluster node id whose logic workers run
+    /// this replica's client frames. Empty = this replica itself. Set it on
+    /// a pure comet to route frames to a dedicated logic node.
+    ws_logic_node: []const u8 = "",
     /// Deployment region label (e.g. "eu-west-1"). Empty by default; surfaced
     /// in the startup log and /health so multi-region routing can be verified.
     region: []const u8 = "",

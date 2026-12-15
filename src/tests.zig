@@ -11,6 +11,7 @@ const auth_svc = @import("modules/auth/service.zig");
 test {
     _ = @import("modules/ws_fanout_zmodu.zig");
     _ = @import("modules/ws_fanout.zig");
+    _ = @import("modules/ws_bus.zig");
 }
 
 // ============================================================

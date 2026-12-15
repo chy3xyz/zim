@@ -8,9 +8,9 @@
 //! connection-layer API so gateway/push/fanout callers keep importing
 //! `websocket.zig` unchanged.
 //!
-//! Phase 2/3 (see docs/architecture-split.md): client frames travel over the
-//! zmodu bus and `ws_conn` moves into a standalone comet binary — this file
-//! is the only place that changes.
+//! Phase 2 (ws_dispatch="bus", see docs/architecture-split.md): frames
+//! travel over the zmodu bus (zim_req -> logic worker -> zim_resp_<node>)
+//! and this switch runs against a virtual capture client on the logic node.
 
 const std = @import("std");
 const zmodu = @import("zmodu");
@@ -21,6 +21,7 @@ const model = @import("model.zig");
 const service = @import("service.zig");
 const conn = @import("ws_conn.zig");
 const user_mod = @import("../user.zig");
+const ws_bus = @import("../ws_bus.zig");
 
 const WSClient = conn.WSClient;
 
@@ -55,14 +56,42 @@ pub const kickUser = conn.kickUser;
 pub const handleLogin = conn.handleLogin;
 pub const handleWSSubUserOnlineStatus = conn.handleWSSubUserOnlineStatus;
 pub const sendToAuthenticatedPeers = conn.sendToAuthenticatedPeers;
+pub const markLoggedOut = conn.markLoggedOut;
 
 pub fn init() !void {
     try conn.init();
     conn.setClientMessageHandler(&handleClientMessageDispatch);
+    // Phase 2 bus dispatch: this file's reqIdentifier switch is the logic
+    // handler the ws_bus workers invoke against virtual clients.
+    ws_bus.setLogicHandler(&logicDispatchAdapter);
+    ws_bus.setLogoutHandler(&onBusRemoteLogout);
+}
+
+fn onBusRemoteLogout(user_id: []const u8) void {
+    user_mod.setOnline(user_id, false);
+}
+
+/// ws_bus LogicHandler shape (client, reqId, msgIncr, operationID, data)
+/// adapted to the internal 7-arg dispatch (token/sendID are unused there —
+/// the connection identity already traveled in the bus envelope).
+fn logicDispatchAdapter(client: *WSClient, req_id: i32, msg_incr: []const u8, operation_id: []const u8, data_bytes: []const u8) void {
+    handleReqMessageDirect(client, req_id, "", "", operation_id, msg_incr, data_bytes);
 }
 
 pub fn deinit() void {
+    ws_bus.deinit();
     conn.deinit();
+}
+
+/// Start Phase 2 bus dispatch. Must run after ws_fanout has registered the
+/// cluster-bus transport (main.zig calls this after `app.start()`); stays
+/// a logged no-op in inline/postgres configurations.
+pub fn initBusDispatch() !void {
+    try ws_bus.init();
+}
+
+pub fn deinitBusDispatch() void {
+    ws_bus.deinit();
 }
 
 pub fn setIo(io: std.Io) void {
@@ -187,6 +216,19 @@ fn handleReqMessage(client: *WSClient, req_id: i32, token: []const u8, send_id: 
 fn handleReqMessageDirect(client: *WSClient, req_id: i32, token: []const u8, send_id: []const u8, operation_id: []const u8, msg_incr: []const u8, data_bytes: []const u8) void {
     _ = token;
     _ = send_id;
+
+    // Phase 2 bus dispatch (docs/architecture-split.md): publish the frame
+    // to the logic node and let its worker run this same switch against a
+    // virtual client; captured frames return over `zim_resp_<origin>`.
+    // Excluded here:
+    //   * virtual clients (capture != null) — already on the logic node;
+    //   * WsSubUserOnlineStatus (2005) — a pure connection-registry query
+    //     (online platform ids live on the comet), answered inline;
+    //   * legacy reqFuncName frames — they never reach this switch.
+    // Any publish failure falls through to the inline switch below.
+    if (client.capture == null and client.conn_id != 0 and req_id != model.WsSubUserOnlineStatus) {
+        if (ws_bus.publishRequest(client, req_id, msg_incr, operation_id, data_bytes)) return;
+    }
 
     switch (req_id) {
         model.WSGetNewestSeq => service.handleWSGetMaxSeq(client, req_id, msg_incr, operation_id, data_bytes),

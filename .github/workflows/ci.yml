@@ -127,6 +127,10 @@ jobs:
           python3 ../scripts/signal_smoke.py
           pkill -f zig-out/bin/zim || true
           bash ../scripts/cluster_smoke.sh
+          # Phase 2 bus dispatch parity: loopback logic + remote-logic
+          # two-instance proof (A comet -> B logic over zim_req/zim_resp).
+          bash ../scripts/bus_smoke.sh
+          bash ../scripts/bus_cluster_smoke.sh
 
   docker:
     runs-on: ubuntu-latest

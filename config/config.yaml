@@ -22,6 +22,14 @@ ws_max_connections: 20000
 ws_buffer_pool: 0
 # Stable replica identity; empty = generated at startup.
 instance_id: ""
+# Client-frame dispatch (Phase 2 split, docs/architecture-split.md):
+#   inline = business handlers run in-process (default)
+#   bus    = reqIdentifier frames travel over the zmodu cluster bus
+#            (zim_req -> zim_resp_<origin>); requires fanout="zmodu" below.
+ws_dispatch: "inline"
+# Bus mode only: cluster node id of the logic node that runs this replica's
+# frames. Empty = this replica itself; set on a pure comet to offload.
+ws_logic_node: ""
 # Multi-region label (e.g. "eu-west-1"). Empty = single-region. Surfaced in
 # the startup log and /health for GeoDNS / region-affine routing checks.
 region: ""

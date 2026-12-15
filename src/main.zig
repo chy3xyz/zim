@@ -586,6 +586,15 @@ pub fn main(init: std.process.Init) !void {
     // Declared after the app/core defer so the zent pool closes first (LIFO).
     defer @import("zent_db.zig").deinit();
 
+    // Phase 2 bus dispatch (docs/architecture-split.md): needs the cluster
+    // bus that ws_fanout started during app.start(). Its deinit defer is
+    // declared after the zent one so LIFO stops the logic workers before
+    // the zent pool closes. Non-fatal — ws_bus falls back to inline.
+    ws_module.initBusDispatch() catch |err| {
+        core.logJson(.{ .event = "ws_bus_init_failed", .err = @errorName(err) });
+    };
+    defer ws_module.deinitBusDispatch();
+
     // Admin seed uses the zent-backed persistence layer, so it must run after
     // zent_db.init() above. Weak/default secrets intentionally skip seeding.
     admin.ensureAdminSeed() catch |err| {

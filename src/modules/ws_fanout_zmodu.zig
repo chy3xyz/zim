@@ -50,6 +50,7 @@ const zmodu = @import("zmodu");
 const config_mod = @import("config.zig");
 const ws = @import("websocket.zig");
 const sdkws = @import("sdkws");
+const ws_bus = @import("ws_bus.zig");
 
 /// One topic for both message and notification pushes; `n` discriminates the
 /// client-side envelope (`msgs` vs `notificationMsgs`), exactly like the
@@ -84,6 +85,14 @@ var g_dropped_reported: u64 = 0;
 /// Set once `init` succeeded. Reads happen on request threads (`publish`) and
 /// on the bus's reader fiber; writes only in `init`/`deinit`.
 var g_initialized: bool = false;
+
+/// Phase 2 bus-dispatch topics (`zim_req` / `zim_resp_<node>`, owned by
+/// ws_bus.zig): topic → ws_bus handler. The bus subscription itself is the
+/// single `routeTopicEvent` callback registered per topic; this map routes
+/// the event to the owning handler. Guarded by init-time-only writes and
+/// read-only afterwards (bus fibers + publisher threads read concurrently).
+var g_topic_handlers: std.StringHashMap(ws_bus.EventHandler) = undefined;
+var g_topic_handlers_init: bool = false;
 
 /// The JSON document an event carries. Short keys keep a fan-out frame small;
 /// `m` is absent when the caller had no body to hand (then the receiver falls
@@ -245,6 +254,12 @@ pub fn init(allocator: std.mem.Allocator, cfg: config_mod.Config) !void {
     }
 
     try g_bus.?.subscribe(topic, onEvent);
+    // Phase 2 (docs/architecture-split.md): hand the live bus to ws_bus so
+    // client frames can travel `zim_req`/`zim_resp_<node>` over the same
+    // authenticated connection this fanout already maintains. ws_bus reads
+    // the registration at its own init (after app.start) and stays inline
+    // when it never happens (postgres fanout mode).
+    ws_bus.registerTransport(&publishTopicAdapter, &subscribeTopicAdapter, &nodeIdAdapter);
     // v0.43.13 #7 Phase A snapshots peers and writes outside `nodes_lock`, so a
     // slow peer no longer blocks the registry; each socket write is still
     // bounded by `outbound_send_timeout_ms`.
@@ -312,6 +327,12 @@ fn teardown() void {
     g_initialized = false;
     g_running.store(false, .release);
     g_dropped_reported = 0;
+    if (g_topic_handlers_init) {
+        var hit = g_topic_handlers.iterator();
+        while (hit.next()) |entry| g_allocator.free(entry.key_ptr.*);
+        g_topic_handlers.deinit();
+        g_topic_handlers_init = false;
+    }
     if (g_thread) |t| {
         t.join();
         g_thread = null;
@@ -444,6 +465,39 @@ fn supervisor() void {
 
         std.Io.sleep(core.getIo(), .{ .nanoseconds = @as(u64, g_reconnect_ms) * 1_000_000 }, .real) catch break;
     }
+}
+
+// ── ws_bus transport registration (Phase 2 dispatch) ─────────────────────
+
+fn publishTopicAdapter(topic_name: []const u8, payload: []const u8) !void {
+    if (!isActive()) return error.BusInactive;
+    if (g_bus) |*bus| try bus.publish(topic_name, payload);
+}
+
+fn subscribeTopicAdapter(topic_name: []const u8, handler: ws_bus.EventHandler) !void {
+    if (!g_topic_handlers_init) {
+        g_topic_handlers = std.StringHashMap(ws_bus.EventHandler).init(g_allocator);
+        g_topic_handlers_init = true;
+    }
+    // One bus subscription per topic: `routeTopicEvent` is appended once
+    // and dispatch is table-driven, so a repeat subscribe must not stack
+    // a second callback (which would double-deliver every event).
+    if (g_topic_handlers.contains(topic_name)) return;
+    if (g_bus) |*bus| try bus.subscribe(topic_name, &routeTopicEvent);
+    const key = try g_allocator.dupe(u8, topic_name);
+    errdefer g_allocator.free(key);
+    try g_topic_handlers.put(key, handler);
+}
+
+fn routeTopicEvent(event: zmodu.DistributedEventBus.NetworkEvent) void {
+    if (!g_topic_handlers_init) return;
+    if (g_topic_handlers.get(event.topic)) |handler| {
+        handler(event.topic, event.source_node, event.payload);
+    }
+}
+
+fn nodeIdAdapter() []const u8 {
+    return g_node_id;
 }
 
 // ── publishing ─────────────────────────────────────────────────────────────

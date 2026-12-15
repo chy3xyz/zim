@@ -111,4 +111,16 @@ if ! bash ../scripts/cluster_smoke.sh > /tmp/zim-cluster-smoke.log 2>&1; then
   exit 1
 fi
 
+echo "== [7/7] bus dispatch Phase 2 (loopback + remote logic, two instances)"
+if ! bash ../scripts/bus_smoke.sh > /tmp/zim-bus-smoke.log 2>&1; then
+  echo "Bus smoke failed — see /tmp/zim-bus-smoke.log"
+  tail -40 /tmp/zim-bus-smoke.log
+  exit 1
+fi
+if ! bash ../scripts/bus_cluster_smoke.sh > /tmp/zim-bus-cluster-smoke.log 2>&1; then
+  echo "Bus cluster smoke failed — see /tmp/zim-bus-cluster-smoke.log"
+  tail -40 /tmp/zim-bus-cluster-smoke.log
+  exit 1
+fi
+
 echo "== CI PASS (all gates green)"
