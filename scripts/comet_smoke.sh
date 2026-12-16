@@ -44,6 +44,7 @@ tail = tail.replace('node_id: ""', f'node_id: "{node}"', 1)
 tail = tail.replace("port: 17000", f"port: {bus_port}", 1)
 tail = tail.replace('peers: ""', f'peers: "{peers}"', 1)
 tail = tail.replace('secret: ""', f'secret: "{secret}"', 1)
+tail = tail.replace("reconnect_ms: 5000", "reconnect_ms: 500", 1)
 pathlib.Path(dst).write_text(head + "[cluster]" + tail)
 PY
 }
@@ -99,14 +100,43 @@ grep -q '"event":"zim_comet_ready"' "$LOG_COMET" || {
 grep -q '"role":"comet"' "$LOG_COMET" || { echo "comet did not take the comet role"; grep ws_bus "$LOG_COMET" || true; exit 1; }
 grep -q '"role":"logic"' "$LOG_LOGIC" || { echo "logic did not take the logic role"; grep ws_bus "$LOG_LOGIC" || true; exit 1; }
 
+# Same pre-registration publish race as bus_cluster_smoke: wait until the
+# logic node's bus registry holds the comet's outbox (visible in its
+# /metrics) before client traffic. The comet has no HTTP surface, so the
+# logic-side view is the convergence signal; sdk_smoke retries below
+# absorb any residual first-contact timing.
+for _ in $(seq 1 60); do
+  if curl -sf http://127.0.0.1:10000/metrics 2>/dev/null | grep -q 'zim_ws_fanout_peer_queue_depth{peer="zim-comet"}'; then
+    break
+  fi
+  sleep 0.5
+done
+curl -sf http://127.0.0.1:10000/metrics 2>/dev/null | grep -q 'zim_ws_fanout_peer_queue_depth{peer="zim-comet"}' || {
+  echo "comet peer never appeared in logic /metrics (outbox not registered)"
+  grep -E "ws_fanout|ws_bus" "$LOG_LOGIC" "$LOG_COMET" | tail -10 || true
+  exit 1
+}
+
 run_bounded() {
   local secs="$1"; shift
   if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@";
   else perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; fi
 }
 
-# Full protocol chain against the comet's WS port.
-run_bounded 90 ./zig-out/bin/sdk_smoke 10000 10001
+# Full protocol chain against the comet's WS port. The first attempt
+# absorbs any residual bus-link convergence timing (a publish that raced
+# peer registration now fails fast with 3001 instead of hanging, so a
+# retry is cheap); later attempts run on a long-established link.
+sdk_ok=0
+for attempt in 1 2 3; do
+  if run_bounded 60 ./zig-out/bin/sdk_smoke 10000 10001; then
+    sdk_ok=1
+    break
+  fi
+  echo "sdk_smoke attempt ${attempt} failed — retrying after bus convergence"
+  sleep 2
+done
+[ "$sdk_ok" = 1 ] || { echo "sdk_smoke failed all attempts"; exit 1; }
 python3 ../scripts/ws_smoke.py 10000 10001
 python3 ../scripts/signal_smoke.py
 

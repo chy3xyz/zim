@@ -56,6 +56,10 @@ pub const EventHandler = *const fn (topic: []const u8, source_node: []const u8, 
 pub const PublishFn = *const fn (topic: []const u8, payload: []const u8) anyerror!void;
 pub const SubscribeFn = *const fn (topic: []const u8, handler: EventHandler) anyerror!void;
 pub const NodeIdFn = *const fn () []const u8;
+/// True when the bus knows the peer (registry entry + outbox exist, even
+/// while its dial is still in flight — publishes then queue and drain on
+/// connect). False means a publish would fan out to nobody and vanish.
+pub const PeerKnownFn = *const fn (node_id: []const u8) bool;
 
 /// The business reqIdentifier dispatch (websocket/root.zig). Registered at
 /// module init; invoked on logic workers against a virtual client.
@@ -73,16 +77,18 @@ pub const PresenceHandler = *const fn (user_id: []const u8, online: bool, platfo
 var g_publish: ?PublishFn = null;
 var g_subscribe: ?SubscribeFn = null;
 var g_node_id_fn: ?NodeIdFn = null;
+var g_peer_known_fn: ?PeerKnownFn = null;
 var g_logic_handler: ?LogicHandler = null;
 var g_logout_handler: ?LogoutHandler = null;
 var g_presence_handler: ?PresenceHandler = null;
 
 /// Register the cluster-bus transport. Called by ws_fanout_zmodu once its
 /// bus is up; a no-op registration simply never happens in postgres mode.
-pub fn registerTransport(publish: PublishFn, subscribe: SubscribeFn, node_id: NodeIdFn) void {
+pub fn registerTransport(publish: PublishFn, subscribe: SubscribeFn, node_id: NodeIdFn, peer_known: PeerKnownFn) void {
     g_publish = publish;
     g_subscribe = subscribe;
     g_node_id_fn = node_id;
+    g_peer_known_fn = peer_known;
 }
 
 pub fn setLogicHandler(handler: LogicHandler) void {
@@ -341,6 +347,20 @@ pub fn publishRequest(
 ) bool {
     if (!g_ready) return false;
     const publish_fn = g_publish orelse return false;
+
+    // Remote-logic publishes to a peer the bus has no entry for yet (its
+    // dial hasn't been attempted/settled) fan out to nobody and vanish —
+    // the client would hang until its own timeout. Fail fast instead:
+    // embedded nodes fall back inline, a pure comet answers 3001. Once
+    // the entry exists (even mid-dial) the outbox queues the frame.
+    if (!std.mem.eql(u8, g_logic_node, g_node_id)) {
+        if (g_peer_known_fn) |known| {
+            if (!known(g_logic_node)) {
+                core.logJson(.{ .event = "ws_bus_logic_unreachable", .module = "ws_bus", .level = "warn", .logic = g_logic_node, .cid = client.conn_id, .rid = req_id });
+                return false;
+            }
+        }
+    }
     const allocator = core.getGlobalAllocator();
 
     const data_b64 = b64Encode(allocator, data_bytes) catch return false;

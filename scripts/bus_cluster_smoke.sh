@@ -38,6 +38,7 @@ tail = tail.replace('node_id: ""', f'node_id: "{node}"', 1)
 tail = tail.replace("port: 17000", f"port: {bus_port}", 1)
 tail = tail.replace('peers: ""', f'peers: "{peers}"', 1)
 tail = tail.replace('secret: ""', f'secret: "{secret}"', 1)
+tail = tail.replace("reconnect_ms: 5000", "reconnect_ms: 500", 1)
 pathlib.Path(dst).write_text(head + "[cluster]" + tail)
 PY
 }
@@ -83,6 +84,26 @@ grep -q '"event":"ws_bus_ready"' "$LOG_A" && grep -q '"event":"ws_bus_ready"' "$
   grep ws_bus "$LOG_A" "$LOG_B" || true
   exit 1
 }
+
+# A publish to a peer the bus has not registered yet (entry+outbox appear
+# at dial-reservation time) fans out to nobody and vanishes, hanging the
+# client — the exact race that made this smoke flake on a fast CI runner.
+# Wait until each instance's peer outbox is visible in /metrics before
+# sending client traffic (from then on publishes queue safely).
+wait_peer() {
+  local port="$1" peer="$2"
+  for _ in $(seq 1 60); do
+    if curl -sf "http://127.0.0.1:${port}/metrics" 2>/dev/null | grep -q "zim_ws_fanout_peer_queue_depth{peer=\"${peer}\"}"; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "bus peer ${peer} never appeared in :${port} /metrics (outbox not registered)"
+  grep -E "ws_fanout|ws_bus" "$LOG_A" "$LOG_B" | tail -10 || true
+  return 1
+}
+wait_peer 10000 zim-b
+wait_peer 10100 zim-a
 
 if command -v timeout >/dev/null 2>&1; then
   timeout 90 ./zig-out/bin/sdk_cluster_smoke 10000 10001 10100 10101

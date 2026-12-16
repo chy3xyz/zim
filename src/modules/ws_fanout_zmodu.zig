@@ -259,7 +259,7 @@ pub fn init(allocator: std.mem.Allocator, cfg: config_mod.Config) !void {
     // authenticated connection this fanout already maintains. ws_bus reads
     // the registration at its own init (after app.start) and stays inline
     // when it never happens (postgres fanout mode).
-    ws_bus.registerTransport(&publishTopicAdapter, &subscribeTopicAdapter, &nodeIdAdapter);
+    ws_bus.registerTransport(&publishTopicAdapter, &subscribeTopicAdapter, &nodeIdAdapter, &peerKnownAdapter);
     // v0.43.13 #7 Phase A snapshots peers and writes outside `nodes_lock`, so a
     // slow peer no longer blocks the registry; each socket write is still
     // bounded by `outbound_send_timeout_ms`.
@@ -498,6 +498,25 @@ fn routeTopicEvent(event: zmodu.DistributedEventBus.NetworkEvent) void {
 
 fn nodeIdAdapter() []const u8 {
     return g_node_id;
+}
+
+/// True when the bus registry holds an entry (with outbox) for this peer —
+/// including a reservation whose dial is still in flight, since publishes
+/// then queue and drain on connect. False when the peer is unknown to the
+/// bus and a publish would fan out to nobody (ws_bus consults this to
+/// fail fast instead of silently dropping into the void).
+fn peerKnownAdapter(peer_id: []const u8) bool {
+    if (!isActive()) return false;
+    const bus = if (g_bus) |*b| b else return false;
+    const snaps = bus.snapshotPeerOutboxes(g_allocator) catch return false;
+    defer {
+        for (snaps) |s| g_allocator.free(s.peer_id);
+        g_allocator.free(snaps);
+    }
+    for (snaps) |s| {
+        if (std.mem.eql(u8, s.peer_id, peer_id)) return true;
+    }
+    return false;
 }
 
 /// This node's cluster-bus id (empty until init). Used by the standalone

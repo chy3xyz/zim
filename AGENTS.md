@@ -700,6 +700,15 @@ Edit `config/config.yaml`:
   日志断言 comet role/本地零处理/logic ws_bus_handled/presence online+offline 双向流动
 - 待办（P4/后续）：跨 comet 的 1004 信令投递（zim_push 式 topic）、comet 的 HTTP
   /ready+/metrics 面（当前就绪信号=WS 端口+zim_comet_ready 日志）
+- **CI 竞态修正**（run 49796388550 test job 红，bus_cluster SEND 挂死 exit 124）：Linux runner
+  上 bus_cluster_smoke 在 bus peer 注册前发布 → 帧 fan-out 到无人区静默丢失、客户端挂死到
+  90s timeout。根因：zmodu 条目在拨号 reservation 时创建（含 outbox，发布排队安全），但拨号
+  失败即移除条目，supervisor 5s 间隔内存在"无条目"窗口。修复三层：①产品侧 ws_bus 增加
+  PeerKnownFn 检查（transport 注册第 4 回调，fanout_zmodu.snapshotPeerOutboxes 查条目）——
+  目标 peer 未知时 publishRequest 快速返回 false（嵌入回落 inline、纯 comet 回 3001，不再静默挂死）；
+  ②脚本侧 bus_cluster/comet 冒烟生成配置 reconnect_ms=500，客户端流量前轮询 /metrics 的
+  zim_ws_fanout_peer_queue_depth{peer=...} 直到条目登记（确定性收敛信号）；
+  ③comet_smoke 的 sdk_smoke 有限重试（60s×3），workflow smoke 步超时 5→8min
 
 ## 遗留项（Phase 35 之后）
 

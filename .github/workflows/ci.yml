@@ -112,7 +112,7 @@ jobs:
       - name: Smoke (boot + health + WS + signal)
         # Full parity with scripts/ci.sh [6/6]: real handshake + GetMaxSeq
         # protocol check, then the 1004 room-scoping assertions.
-        timeout-minutes: 5
+        timeout-minutes: 8
         working-directory: src
         run: |
           ./zig-out/bin/zim > /tmp/zim-ci.log 2>&1 &
