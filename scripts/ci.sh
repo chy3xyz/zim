@@ -45,7 +45,7 @@ echo "== [2/5] zig build test"
 zig build test > /dev/null 2>&1 || { echo "test step failed"; exit 1; }
 
 echo "== [3/5] zig fmt --check"
-zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig sdk_smoke.zig sdk_cluster_smoke.zig gob_probe.zig sdk/ modules/ proto/
+zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig sdk_smoke.zig sdk_cluster_smoke.zig gob_probe.zig comet_main.zig sdk/ modules/ proto/
 
 echo "== [4/6] zmodu audit"
 "$ZM" audit .
@@ -120,6 +120,13 @@ fi
 if ! bash ../scripts/bus_cluster_smoke.sh > /tmp/zim-bus-cluster-smoke.log 2>&1; then
   echo "Bus cluster smoke failed — see /tmp/zim-bus-cluster-smoke.log"
   tail -40 /tmp/zim-bus-cluster-smoke.log
+  exit 1
+fi
+
+echo "== [8/8] standalone comet Phase 3 (zim-comet binary + logic zim)"
+if ! bash ../scripts/comet_smoke.sh > /tmp/zim-comet-smoke.log 2>&1; then
+  echo "Comet smoke failed — see /tmp/zim-comet-smoke.log"
+  tail -40 /tmp/zim-comet-smoke.log
   exit 1
 fi
 

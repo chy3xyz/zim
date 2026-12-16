@@ -1,6 +1,6 @@
 # Connection / Business Layer Split (goim-style) — Design & Progress
 
-Status: **Phase 1 + Phase 2 complete** (interface separation + bus dispatch; inline remains the default).
+Status: **Phase 1 + Phase 2 + Phase 3 complete** (interface separation + bus dispatch + standalone comet binary; inline remains the default for single-process deployments).
 
 ## Motivation
 
@@ -24,7 +24,7 @@ incrementally, in four phases, each individually shippable and rollback-able.
 |-------|-------|-------|
 | P1 | In-process interface separation: `ws_conn.zig` (connection layer) + handler seam in `websocket.zig`. Zero behavior change. | **Done** |
 | P2 | Client frames over the zmodu bus: `zim_req` / `zim_resp_{node}` topics + conn_id correlation. | **Done** |
-| P3 | Standalone `zim-comet` binary reusing `ws_conn` (comet ↔ logic over bus). | Planned |
+| P3 | Standalone `zim-comet` binary reusing `ws_conn` (comet ↔ logic over bus). | **Done** |
 | P4 | Horizontal validation: 50k+ WS connections across multiple comets. | Planned |
 
 ## Phase 1 — what changed
@@ -172,14 +172,53 @@ business logic, without changing client-visible behavior.
   reaches B, and A's log proves zero local handling. Both scripts are
   CI gates now (`scripts/ci.sh` [7/7], workflow test job).
 
-## Phase 3 (planned) — standalone comet binary
+## Phase 3 — standalone comet binary (complete)
 
-- New build target `zim-comet` linking `ws_conn.zig` + a thin bus adapter;
-  `zim` (logic) keeps the business handlers and HTTP API.
-- Comet owns: config (`[comet]` section: listen port, node id, bus peers),
-  readiness endpoint, connection metrics.
-- Logic owns: routes, DB, services, push fan-out over bus.
-- Deployable as 1 process (today's shape, comet embedded) or 2+ processes.
+New build target `zim-comet` (`src/comet_main.zig`, ~6 MB vs zim's 19 MB —
+Zig lazy compilation strips the business code it never references):
+
+- **Init surface**: core + config + db_postgres + auth (token reads only)
+  + ws_fanout_zmodu (bus) + ws_bus (comet role) + ws_conn. No gateway,
+  message/group/friend services, crontask or push workers are started.
+  Handshake tokens are opaque DB rows, so validation inherently reads
+  `auth_tokens` — the comet's only DB access (route that through the bus
+  later if a no-DB comet is ever required).
+- **Roles**: `ws_bus` derives its role from config — `ws_logic_node`
+  naming a peer makes the node a pure comet (no `zim_req` subscription,
+  no logic workers); empty/self makes it a logic endpoint. The same
+  binary code path serves embedded, hybrid and pure-comet nodes.
+- **Frame handling**: the comet mirrors root's envelope parsing
+  (text reqIdentifier JSON + binary GOB) and publishes via
+  `ws_bus.publishRequest`. Legacy text `Login` stays connection-local;
+  2005 online-status is answered from the local registry; legacy
+  reqFuncName business frames are rejected explicitly (no silent drops).
+- **Presence**: `ws_conn` gained a presence hook — when set (comet),
+  online/offline transitions are published on `zim_presence` instead of
+  direct `user.setOnline` writes, and the logic node applies them
+  (`setOnline` + subscriber fan-out) exactly like the embedded path.
+  Logout patches notify presence only when the hook is set (embedded
+  behavior unchanged: root's logout handler owns that write).
+- **Push**: message pushes reach comet-held sockets through the existing
+  fanout topic (logic publishes, comet's fanout subscriber pushes
+  locally) — verified by sdk_smoke's 2001/NOTIFY assertions against the
+  comet port. Responses to the sender's own frames return over
+  `zim_resp_<comet>`.
+- **Config/deploy**: `deploy/config/comet.yaml` (bus + logic_node +
+  shared secret; token-read DB section); the Docker image now also
+  ships `/usr/local/bin/zim-comet` (same image, `--entrypoint` switch).
+  Lifecycle is default-terminate (stateless process; clients resync).
+- **Verification**: `scripts/comet_smoke.sh` (CI gate [8/8] + workflow
+  parity) — logic `zim` (HTTP 10000, embedded WS parked unused) +
+  standalone `zim-comet` on WS 10001: sdk_smoke/ws_smoke/signal_smoke all
+  pass against the comet port; logs assert comet role + zero local
+  handling, logic-side `ws_bus_handled`, and presence online/offline
+  reports flowing comet → logic.
+
+Deployable as 1 process (today's shape, comet embedded) or 2+ processes
+(pure comets in front of logic nodes). Open follow-ups: cross-comet 1004
+signal delivery via a `zim_push`-style topic (peer frames currently
+replay on the origin comet), and an HTTP /ready+/metrics surface on the
+comet (today readiness = WS port + `zim_comet_ready` log line).
 
 ## Phase 4 (planned) — horizontal validation
 

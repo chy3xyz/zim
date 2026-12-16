@@ -677,6 +677,30 @@ Edit `config/config.yaml`:
 - 已知限制（P3 承接）：1004 peer 帧由 origin comet 回放，第三方 comet 上的 peer 收不到
   （与今日 inline 同行为）；legacy reqFuncName/Login 帧保持 inline；至多一次语义不变
 
+## Phase 108: 连接/业务分层 Phase 3（独立 zim-comet 二进制）
+
+- **zim-comet 新目标**（`src/comet_main.zig` + build.zig）：仅初始化 core/config/db_postgres/
+  auth（token 只读校验——token 是不透明 DB 行，校验即查表）/ws_fanout_zmodu/ws_bus/ws_conn；
+  不启 gateway 与任何业务服务、crontask、push worker；产物 6MB vs zim 19MB（惰性编译裁剪业务代码）
+- **角色判定**（ws_bus 内）：`ws_logic_node` 命名peer → 纯 comet 角色（不订阅 zim_req、不启
+  worker、只发布+回放+presence 上报）；空/自身 → logic 角色。同一 ws_bus 代码路径服务
+  embedded/hybrid/pure 三种形态；ws_bus_ready 日志新增 role 字段
+- **帧处理**：comet 镜像 root 的信封解析（文本 reqIdentifier + GOB 二进制）后经 publishRequest
+  发往 logic；2005 在线查询本地注册表直答；legacy Login 本地直答（仅鉴权+注册）；
+  legacy reqFuncName 业务帧显式拒绝不静默丢弃；logic 不可达时回 3001 错误帧
+- **presence 上报**：ws_conn 新增 presence_hook（comet 设置）——上线走 emitUserStatus 旁路、
+  下线走 onClose 按 last_connection 触发、logout 补丁经 LogoutApplyResult.platform_id 通知；
+  logic 侧 root 注册 onBusPresence 应用（setOnline 发事件 + pushOnlineStatusChange 扇出），
+  自身报告按 origin 跳过防回环双写；嵌入模式 hook 为 null，行为逐字不变
+- **部署**：deploy/config/comet.yaml 示例（已实测启动 zim_comet_ready）；Dockerfile 运行时
+  层新增 zim-comet COPY（同一镜像 --entrypoint 切换）；SIGTERM 默认终止（无状态进程，客户端
+  GetMaxSeq 自愈）
+- **验证**：新增 scripts/comet_smoke.sh 进 CI [8/8] + workflow：logic zim（HTTP 10000、嵌入 WS
+  停用在 10011）+ 独立 zim-comet（WS 10001）——sdk_smoke/ws_smoke/signal_smoke 全过，
+  日志断言 comet role/本地零处理/logic ws_bus_handled/presence online+offline 双向流动
+- 待办（P4/后续）：跨 comet 的 1004 信令投递（zim_push 式 topic）、comet 的 HTTP
+  /ready+/metrics 面（当前就绪信号=WS 端口+zim_comet_ready 日志）
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

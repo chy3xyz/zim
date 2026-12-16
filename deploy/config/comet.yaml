@@ -1,0 +1,56 @@
+# zim-comet example configuration (Phase 3 split: standalone comet).
+#
+# Run with the same image/binary set as the logic node:
+#   docker run --entrypoint /usr/local/bin/zim-comet \
+#     -e ZIM_CONFIG=/etc/zim/comet.yaml ... zim:latest
+# or locally:  ZIM_CONFIG=deploy/config/comet.yaml ./zig-out/bin/zim-comet
+#
+# The comet terminates WebSockets and relays frames to the logic node
+# over the zmodu cluster bus. It holds no business state; its only
+# database access is the read-only auth_tokens lookup during handshake
+# token validation (tokens are opaque DB rows by construction).
+#
+# Pair it with a logic config carrying the mirror-image cluster section:
+# fanout="zmodu", ws_dispatch="bus", node_id="zim-logic", peers pointing
+# back at this comet. Secrets MUST match on both sides.
+
+[database]
+host: "${?ZIM_DB_HOST}"
+port: 5432
+name: zim
+user: "${?ZIM_DB_USER}"
+password: "${?ZIM_DB_PASSWORD}"
+max_conns: 10
+min_conns: 2
+
+[gateway]
+host: 0.0.0.0
+http_port: 10200
+# Public WebSocket listen port (the port clients dial).
+ws_port: 10001
+login_policy: 1
+ws_handshake_rate: 30
+ws_max_connections: 20000
+ws_buffer_pool: 0
+instance_id: "zim-comet"
+region: ""
+# Bus dispatch is mandatory for a comet; ws_logic_node names the logic
+# node's cluster id (an explicit peer here flips ws_bus into comet role:
+# no logic workers are spawned).
+ws_dispatch: "bus"
+ws_logic_node: "zim-logic"
+
+[jwt]
+# Must match the logic node's token signer store (shared DB + secret).
+secret: "${ZIM_JWT_SECRET}"
+expiry_hours: 24
+require_strong_secret: true
+
+[cluster]
+fanout: "zmodu"
+node_id: "zim-comet"
+port: 17001
+peers: "zim-logic@logic-host:17000"
+secret: "${ZIM_CLUSTER_SECRET}"
+reconnect_ms: 5000
+send_timeout_ms: 500

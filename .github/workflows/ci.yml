@@ -97,7 +97,7 @@ jobs:
 
       - name: Format check
         working-directory: src
-        run: zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig sdk_smoke.zig sdk_cluster_smoke.zig gob_probe.zig sdk/ modules/ proto/
+        run: zig fmt --check build.zig main.zig core.zig tests.zig zent_db.zig zent_schemas.zig sdk_smoke.zig sdk_cluster_smoke.zig gob_probe.zig comet_main.zig sdk/ modules/ proto/
 
       - name: Build zmodu CLI (audit/deadcode)
         working-directory: ../../zig_ws/zigmodu/tools/zmodu
@@ -131,6 +131,9 @@ jobs:
           # two-instance proof (A comet -> B logic over zim_req/zim_resp).
           bash ../scripts/bus_smoke.sh
           bash ../scripts/bus_cluster_smoke.sh
+          # Phase 3: standalone zim-comet binary terminating all client
+          # sockets, logic handled by the full zim binary.
+          bash ../scripts/comet_smoke.sh
 
   docker:
     runs-on: ubuntu-latest

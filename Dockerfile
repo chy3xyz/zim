@@ -68,6 +68,9 @@ RUN apt-get update \
  && chown -R zim:zim /var/lib/zim
 
 COPY --from=build /out/bin/zim /usr/local/bin/zim
+# Standalone comet (Phase 3): same image, run with
+# `--entrypoint /usr/local/bin/zim-comet` + a comet config (deploy/config/comet.yaml).
+COPY --from=build /out/bin/zim-comet /usr/local/bin/zim-comet
 COPY config/config.yaml /etc/zim/config.yaml
 # Migrations are applied at startup from `migrations/` (cwd or ../migrations).
 COPY --chown=zim:zim migrations /var/lib/zim/migrations

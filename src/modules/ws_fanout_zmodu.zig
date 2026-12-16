@@ -500,6 +500,12 @@ fn nodeIdAdapter() []const u8 {
     return g_node_id;
 }
 
+/// This node's cluster-bus id (empty until init). Used by the standalone
+/// comet binary for its startup banner.
+pub fn nodeId() []const u8 {
+    return g_node_id;
+}
+
 // ── publishing ─────────────────────────────────────────────────────────────
 
 pub fn publishMessage(

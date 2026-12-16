@@ -44,6 +44,10 @@ const conn = @import("websocket/ws_conn.zig");
 
 pub const req_topic = "zim_req";
 pub const resp_topic_prefix = "zim_resp_";
+/// Phase 3: comet → logic presence reports `{o: node, u: user, on: bool,
+/// pf: platform}` for connections the comet terminates. The logic node
+/// owns the presence write (`user.setOnline` + subscriber fan-out).
+pub const presence_topic = "zim_presence";
 
 /// Bus topic handler. `payload` borrows the bus's receive buffer and is
 /// only valid for the duration of the call — handlers that retain data
@@ -61,11 +65,17 @@ pub const LogicHandler = *const fn (client: *model.WSClient, req_id: i32, msg_in
 /// the user's last one (websocket/root.zig: `user.setOnline(id, false)`).
 pub const LogoutHandler = *const fn (user_id: []const u8) void;
 
+/// Logic-side presence sink (websocket/root.zig): a peer comet reported a
+/// connection online/offline; the handler owns the DB write + subscriber
+/// push exactly like the embedded emitUserStatus path.
+pub const PresenceHandler = *const fn (user_id: []const u8, online: bool, platform_id: i32) void;
+
 var g_publish: ?PublishFn = null;
 var g_subscribe: ?SubscribeFn = null;
 var g_node_id_fn: ?NodeIdFn = null;
 var g_logic_handler: ?LogicHandler = null;
 var g_logout_handler: ?LogoutHandler = null;
+var g_presence_handler: ?PresenceHandler = null;
 
 /// Register the cluster-bus transport. Called by ws_fanout_zmodu once its
 /// bus is up; a no-op registration simply never happens in postgres mode.
@@ -83,6 +93,10 @@ pub fn setLogoutHandler(handler: LogoutHandler) void {
     g_logout_handler = handler;
 }
 
+pub fn setPresenceHandler(handler: PresenceHandler) void {
+    g_presence_handler = handler;
+}
+
 // ── state ────────────────────────────────────────────────────────────────
 
 const shard_count = 4;
@@ -95,6 +109,11 @@ var g_running = std.atomic.Value(bool).init(false);
 var g_allocator: std.mem.Allocator = undefined;
 var g_node_id: []u8 = &.{};
 var g_logic_node: []u8 = &.{};
+/// Role split (Phase 3): a node is a *logic* endpoint when its configured
+/// target is itself (or unset); a node whose `ws_logic_node` names a peer
+/// is a pure *comet* — it publishes requests and replays responses but
+/// subscribes to no logic workers and handles no frames.
+var g_is_logic = true;
 
 /// True when bus dispatch is fully wired (subscribed + workers running).
 /// The comet side checks this per frame and falls back to inline (`false`
@@ -172,23 +191,32 @@ pub fn init() !void {
 
     g_node_id = try allocator.dupe(u8, node_id_fn());
     errdefer allocator.free(g_node_id);
-    g_logic_node = if (cfg.gateway.ws_logic_node.len > 0)
-        try allocator.dupe(u8, cfg.gateway.ws_logic_node)
-    else
-        try allocator.dupe(u8, g_node_id);
+    if (cfg.gateway.ws_logic_node.len > 0) {
+        g_logic_node = try allocator.dupe(u8, cfg.gateway.ws_logic_node);
+        g_is_logic = std.mem.eql(u8, g_logic_node, g_node_id);
+    } else {
+        g_logic_node = try allocator.dupe(u8, g_node_id);
+        g_is_logic = true;
+    }
     errdefer allocator.free(g_logic_node);
 
-    try subscribe_fn(req_topic, &onReq);
+    if (g_is_logic) try subscribe_fn(req_topic, &onReq);
     const resp_topic = try std.fmt.allocPrint(allocator, "{s}{s}", .{ resp_topic_prefix, g_node_id });
     defer allocator.free(resp_topic);
     try subscribe_fn(resp_topic, &onResp);
+    // Presence is logic-consumed in both roles: a pure comet ignores its
+    // own loopback reports (origin check in onPresence), a logic node
+    // (embedded or standalone) applies peer comets' transitions.
+    try subscribe_fn(presence_topic, &onPresence);
 
-    g_running.store(true, .release);
-    for (&g_threads, 0..) |*slot, idx| {
-        slot.* = std.Thread.spawn(.{}, workerLoop, .{idx}) catch |err| {
-            core.logJson(.{ .event = "ws_bus_worker_spawn_failed", .module = "ws_bus", .level = "error", .shard = idx, .err = @errorName(err) });
-            return err;
-        };
+    if (g_is_logic) {
+        g_running.store(true, .release);
+        for (&g_threads, 0..) |*slot, idx| {
+            slot.* = std.Thread.spawn(.{}, workerLoop, .{idx}) catch |err| {
+                core.logJson(.{ .event = "ws_bus_worker_spawn_failed", .module = "ws_bus", .level = "error", .shard = idx, .err = @errorName(err) });
+                return err;
+            };
+        }
     }
     g_ready = true;
 
@@ -197,6 +225,7 @@ pub fn init() !void {
         .module = "ws_bus",
         .node = g_node_id,
         .logic_node = g_logic_node,
+        .role = if (g_is_logic) "logic" else "comet",
         .shards = shard_count,
     });
 }
@@ -254,6 +283,14 @@ const PeerWire = struct {
     r: i32 = 0,
     /// base64 SignalResp-style payload bytes
     p: []const u8 = "",
+};
+
+const PresenceWire = struct {
+    /// reporting comet node id
+    o: []const u8 = "",
+    u: []const u8 = "",
+    on: bool = false,
+    pf: i32 = 0,
 };
 
 const RespWire = struct {
@@ -516,8 +553,46 @@ fn onResp(topic: []const u8, source_node: []const u8, payload: []const u8) void 
         const res = conn.applyLogoutByConnId(w.cid);
         if (res.found and res.last_connection) {
             if (g_logout_handler) |h| h(res.user_id);
+            // Standalone comet: the logic node owns the presence write,
+            // so report the transition instead of touching its (absent)
+            // user service. No-op when no hook is set (embedded mode).
+            conn.notifyPresence(false, res.user_id, res.platform_id);
         }
     }
+}
+
+// ── presence reports (Phase 3 comet → logic) ─────────────────────────────
+
+/// Publish one presence transition. Called from the comet's ws_conn
+/// presence hook; best-effort like every bus publish (a dropped report
+/// reconciles on the next connect / GetMaxSeq resync).
+pub fn publishPresence(user_id: []const u8, online: bool, platform_id: i32) void {
+    if (!g_ready) return;
+    const publish_fn = g_publish orelse return;
+    const allocator = core.getGlobalAllocator();
+    const wire = PresenceWire{ .o = g_node_id, .u = user_id, .on = online, .pf = platform_id };
+    const json = std.json.Stringify.valueAlloc(allocator, wire, .{}) catch return;
+    defer allocator.free(json);
+    publish_fn(presence_topic, json) catch |err| {
+        core.logJson(.{ .event = "ws_bus_presence_publish_failed", .module = "ws_bus", .level = "warn", .err = @errorName(err), .user = user_id });
+    };
+}
+
+fn onPresence(topic: []const u8, source_node: []const u8, payload: []const u8) void {
+    _ = topic;
+    _ = source_node;
+    const handler = g_presence_handler orelse return;
+
+    var arena = std.heap.ArenaAllocator.init(g_allocator);
+    defer arena.deinit();
+    const parsed = std.json.parseFromSlice(PresenceWire, arena.allocator(), payload, .{ .ignore_unknown_fields = true }) catch return;
+    defer parsed.deinit();
+    const w = parsed.value;
+
+    // Our own reports (embedded loopback or a comet also acting as logic)
+    // were already applied through the in-process path.
+    if (std.mem.eql(u8, w.o, g_node_id)) return;
+    handler(w.u, w.on, w.pf);
 }
 
 // ── tests ────────────────────────────────────────────────────────────────

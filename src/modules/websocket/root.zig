@@ -65,10 +65,20 @@ pub fn init() !void {
     // handler the ws_bus workers invoke against virtual clients.
     ws_bus.setLogicHandler(&logicDispatchAdapter);
     ws_bus.setLogoutHandler(&onBusRemoteLogout);
+    ws_bus.setPresenceHandler(&onBusPresence);
 }
 
 fn onBusRemoteLogout(user_id: []const u8) void {
     user_mod.setOnline(user_id, false);
+}
+
+/// Phase 3: a peer comet reported a connection transition over the bus.
+/// Same effects as the embedded path (`user.setOnline` emits the core
+/// user_online/offline event; `pushOnlineStatusChange` fans out to
+/// local subscribers).
+fn onBusPresence(user_id: []const u8, online: bool, platform_id: i32) void {
+    user_mod.setOnline(user_id, online);
+    conn.pushOnlineStatusChange(user_id, online, platform_id);
 }
 
 /// ws_bus LogicHandler shape (client, reqId, msgIncr, operationID, data)

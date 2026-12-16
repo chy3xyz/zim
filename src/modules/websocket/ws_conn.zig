@@ -33,6 +33,21 @@ pub fn setClientMessageHandler(handler: *const fn (*WSClient, []const u8, Messag
     client_message_handler = handler;
 }
 
+/// Presence hook (Phase 3 split): when set (standalone comet binary), the
+/// connection layer reports online/offline transitions here instead of
+/// writing the user table directly — the logic node owns that write. When
+/// null (embedded mode), behavior is exactly as before: core event-bus
+/// emit + direct `user.setOnline` in onClose.
+pub var presence_hook: ?*const fn (online: bool, user_id: []const u8, platform_id: i32) void = null;
+
+pub fn setPresenceHook(hook: *const fn (online: bool, user_id: []const u8, platform_id: i32) void) void {
+    presence_hook = hook;
+}
+
+pub fn notifyPresence(online: bool, user_id: []const u8, platform_id: i32) void {
+    if (presence_hook) |h| h(online, user_id, platform_id);
+}
+
 /// OpenIM terminal class for a platform id (see protocol/constant).
 pub fn platformClass(platform_id: i32) []const u8 {
     return switch (platform_id) {
@@ -127,7 +142,7 @@ fn lockMutex() void {
 
 /// Emit user online/offline with the JSON payload shape the async handlers
 /// in main.zig expect (`{"user_id":"...","online":true|false}`).
-fn emitUserStatus(online: bool, user_id: []const u8) void {
+fn emitUserStatus(online: bool, user_id: []const u8, platform_id: i32) void {
     const payload = std.fmt.allocPrint(core.getAllocator(), "{{\"user_id\":\"{s}\",\"online\":{s}}}", .{ user_id, if (online) "true" else "false" }) catch return;
     defer core.getAllocator().free(payload);
     const eb = core.getEventBus();
@@ -136,6 +151,8 @@ fn emitUserStatus(online: bool, user_id: []const u8) void {
     } else {
         eb.emit(.user_offline, "websocket", payload);
     }
+    // Standalone-comet mode: the logic node owns presence writes.
+    notifyPresence(online, user_id, platform_id);
 }
 
 pub fn init() !void {
@@ -413,7 +430,7 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
 
     sendServerConfig(client);
 
-    emitUserStatus(true, user_id_copy);
+    emitUserStatus(true, user_id_copy, platform_id);
     return client;
 }
 
@@ -487,7 +504,16 @@ fn onClose(session: ?*anyopaque) void {
                 last_connection = clients.items.len == 0;
             }
         }
-        if (last_connection) user_mod.setOnline(client.user_id, false);
+        if (last_connection) {
+            // Embedded mode writes presence directly; a standalone comet
+            // (presence hook set) reports it to the logic node instead —
+            // its user service is never initialized.
+            if (presence_hook != null) {
+                notifyPresence(false, client.user_id, client.platform_id);
+            } else {
+                user_mod.setOnline(client.user_id, false);
+            }
+        }
         client.is_authenticated = false;
     }
 
@@ -617,6 +643,7 @@ pub const LogoutApplyResult = struct {
     /// synchronous callback that follows — `markLoggedOut` only removes the
     /// registry entry, it never frees `user_id`.
     user_id: []const u8 = "",
+    platform_id: i32 = 0,
 };
 
 /// Phase 2 state patch: apply a logout the logic node performed on its
@@ -630,7 +657,7 @@ pub fn applyLogoutByConnId(conn_id: u64) LogoutApplyResult {
         break :blk findClientByConnIdLocked(conn_id) orelse return .{};
     };
     const last = markLoggedOut(client);
-    return .{ .found = true, .last_connection = last, .user_id = client.user_id };
+    return .{ .found = true, .last_connection = last, .user_id = client.user_id, .platform_id = client.platform_id };
 }
 
 fn sendServerConfig(client: *WSClient) void {
@@ -888,7 +915,7 @@ pub fn handleLogin(client: *WSClient, params: std.json.ObjectMap) void {
 
     std.log.info("[WebSocket] User logged in: {s}", .{claims.user_id});
 
-    emitUserStatus(true, user_id_copy);
+    emitUserStatus(true, user_id_copy, client.platform_id);
 }
 
 // Push message to specific user if online (legacy text push)

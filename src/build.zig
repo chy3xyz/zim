@@ -141,6 +141,22 @@ pub fn build(b: *std.Build) void {
     sdk_cluster_smoke.root_module.addImport("sdkws", sdkws_module);
     b.installArtifact(sdk_cluster_smoke);
 
+    // Standalone comet (Phase 3 split): connection layer only — WS
+    // termination + bus relay to the logic node, no business services.
+    const comet_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .root_source_file = b.path("comet_main.zig"),
+    });
+    comet_mod.addImport("zmodu", zmodu_dep.module("zmodu"));
+    comet_mod.addImport("libpq", libpq_mod);
+    comet_mod.addImport("zent", zent_dep.module("zent"));
+    comet_mod.addImport("core", core_module);
+    comet_mod.addImport("protobuf", proto_module);
+    comet_mod.addImport("sdkws", sdkws_module);
+    const comet_exe = b.addExecutable(.{ .name = "zim-comet", .root_module = comet_mod });
+    b.installArtifact(comet_exe);
+
     // Bench executable — in-process load benchmark (needs PostgreSQL)
     const bench_mod = b.createModule(.{
         .target = target,
