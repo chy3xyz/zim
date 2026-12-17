@@ -7,6 +7,7 @@ const core = @import("core");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
 const office_mod = @import("../../office.zig");
+const admin_mod = @import("../../admin.zig");
 const dto = @import("../dto.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
@@ -137,7 +138,16 @@ pub fn handleDeleteWorkMoment(ctx: *http.Context, _: *GatewayRoutes.State) anyer
 }
 
 pub fn handleGetClientConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
-    return sendOk(ctx, .{ .version = "1.0.0" });
+    // Backward-compatible superset: the legacy `{version}` field stays,
+    // and the admin-managed KV map rides along as `config` (chat panel/API
+    // clients read it; unknown fields are ignored by other consumers).
+    const allocator = ctx.arenaAlloc();
+    var config = try std.json.ObjectMap.init(allocator, &.{}, &.{});
+    const rows = admin_mod.persistence.getClientConfigMap(allocator) catch &.{};
+    for (rows) |r| {
+        config.put(allocator, r.key, .{ .string = r.value }) catch {};
+    }
+    return sendOk(ctx, .{ .version = "1.0.0", .config = std.json.Value{ .object = config } });
 }
 
 pub fn handleGetFavoriteMessages(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {

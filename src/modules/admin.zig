@@ -50,3 +50,27 @@ pub fn isBlocked(user_id: []const u8) bool {
 pub fn getAllowRegister() bool {
     return persistence.getAllowRegister();
 }
+
+pub fn isIpRegisterForbidden(ip: []const u8) bool {
+    return persistence.isIpRegisterForbidden(ip);
+}
+
+pub fn isIpLoginForbidden(ip: []const u8) bool {
+    return persistence.isIpLoginForbidden(ip);
+}
+
+pub fn isUserIpLimited(user_id: []const u8, ip: []const u8) bool {
+    return persistence.isUserIpLimited(user_id, ip);
+}
+
+pub fn needInvitationCodeRegister() bool {
+    return persistence.needInvitationCodeRegister();
+}
+
+pub fn checkInvitationCodeUsable(code: []const u8) bool {
+    return persistence.checkInvitationCodeUsable(code);
+}
+
+pub fn useInvitationCode(code: []const u8, user_id: []const u8) bool {
+    return persistence.useInvitationCode(code, user_id);
+}

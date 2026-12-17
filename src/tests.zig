@@ -4874,6 +4874,294 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
     _ = try auth_mod.loginWithPassword(self, "self5678", 1);
 }
 
+test "admin parity: invitation codes + IP limits + applets/latest/client-config/statistics" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const admin_mod = @import("modules/admin.zig");
+    const config_mod = @import("modules/config.zig");
+    const auth_mod = @import("modules/auth.zig");
+    const user_mod = @import("modules/user.zig");
+    const zent_db = @import("zent_db.zig");
+    const arena = ctx.arena_ptr.allocator();
+    const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
+    if (config_mod.isWeakJwtSecret(secret)) return;
+
+    try admin_mod.ensureAdminSeed();
+    const admin_tok = try auth_mod.loginWithPassword("admin", secret, 1);
+    const victim = try ctx.register("parity_victim");
+    const suffix = try std.fmt.allocPrint(arena, "{d}", .{ctx.suffix});
+    const bad_ip = try std.fmt.allocPrint(arena, "203.0.{d}.7", .{@mod(ctx.suffix, 200)});
+    const ok_ip = try std.fmt.allocPrint(arena, "198.51.{d}.9", .{@mod(ctx.suffix, 200)});
+    const other_ip = try std.fmt.allocPrint(arena, "198.51.{d}.10", .{@mod(ctx.suffix, 200)});
+    const inv_account = try std.fmt.allocPrint(arena, "inv_{s}", .{suffix});
+    const platform = try std.fmt.allocPrint(arena, "parity_{s}", .{suffix});
+    defer {
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec("DELETE FROM ip_forbidden WHERE ip = $1", &.{.{ .string = bad_ip }}) catch {};
+            _ = drv.exec("DELETE FROM user_ip_limit_login WHERE ip IN ($1, $2)", &.{ .{ .string = ok_ip }, .{ .string = other_ip } }) catch {};
+            _ = drv.exec("DELETE FROM invitation_codes WHERE code = 'TESTCODE1'", &.{}) catch {};
+            _ = drv.exec("DELETE FROM applets WHERE app_id = 'wx-parity-1'", &.{}) catch {};
+            _ = drv.exec("DELETE FROM app_versions WHERE platform = $1", &.{.{ .string = platform }}) catch {};
+            _ = drv.exec("DELETE FROM client_configs WHERE key = 'needInvitationCodeRegister'", &.{}) catch {};
+            _ = drv.exec("DELETE FROM client_configs WHERE key = 'parity_probe_key'", &.{}) catch {};
+        }
+        _ = user_mod.deleteUser(inv_account);
+    }
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const kit = kit_arena.allocator();
+    const admin_headers = [_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", admin_tok.token },
+        .{ "X-Admin-Secret", secret },
+    };
+    const ip_headers = struct {
+        fn mk(ip: []const u8) [1]zmodu.http.Testkit.HeaderPair {
+            return .{.{ "x-real-ip", ip }};
+        }
+    }.mk;
+
+    // --- IP forbidden CRUD ---
+    const add_ip_body = try std.fmt.allocPrint(arena, "{{\"forbiddens\":[{{\"ip\":\"{s}\",\"limitRegister\":true,\"limitLogin\":true}}]}}", .{bad_ip});
+    var add_ip_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/forbidden/ip/add", .{
+        .body = add_ip_body,
+        .headers = &admin_headers,
+    });
+    defer add_ip_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_ip_resp.body, "\"errCode\":0") != null);
+
+    const search_ip_body = try std.fmt.allocPrint(arena, "{{\"keyword\":\"{s}\"}}", .{bad_ip});
+    var search_ip_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/forbidden/ip/search", .{
+        .body = search_ip_body,
+        .headers = &admin_headers,
+    });
+    defer search_ip_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, search_ip_resp.body, bad_ip) != null);
+    try std.testing.expect(std.mem.indexOf(u8, search_ip_resp.body, "\"limitLogin\":true") != null);
+
+    // Register from the forbidden IP is rejected.
+    const reg_body = try std.fmt.allocPrint(arena, "{{\"platform\":1,\"user\":{{\"nickname\":\"Ip Ban\",\"account\":\"ipban_{s}\",\"password\":\"test1234\"}}}}", .{suffix});
+    var reg_banned = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/register", .{
+        .body = reg_body,
+        .headers = &ip_headers(bad_ip),
+    });
+    defer reg_banned.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, reg_banned.body, "ip forbidden") != null);
+
+    // Login from the forbidden IP is rejected too.
+    const login_body = try std.fmt.allocPrint(arena, "{{\"account\":\"{s}\",\"password\":\"test1234\",\"platform\":1}}", .{victim});
+    var login_banned = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/login", .{
+        .body = login_body,
+        .headers = &ip_headers(bad_ip),
+    });
+    defer login_banned.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, login_banned.body, "ip forbidden") != null);
+
+    // --- Per-user login IP allowlist ---
+    const add_limit_body = try std.fmt.allocPrint(arena, "{{\"limits\":[{{\"userID\":\"{s}\",\"ip\":\"{s}\"}}]}}", .{ victim, ok_ip });
+    var add_limit_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/forbidden/user/add", .{
+        .body = add_limit_body,
+        .headers = &admin_headers,
+    });
+    defer add_limit_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_limit_resp.body, "\"errCode\":0") != null);
+
+    var login_wrong_ip = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/login", .{
+        .body = login_body,
+        .headers = &ip_headers(other_ip),
+    });
+    defer login_wrong_ip.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, login_wrong_ip.body, "user ip forbidden") != null);
+
+    var login_ok_ip = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/login", .{
+        .body = login_body,
+        .headers = &ip_headers(ok_ip),
+    });
+    defer login_ok_ip.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, login_ok_ip.body, "\"errCode\":0") != null);
+
+    // --- Invitation codes: gen/add/search + register enforcement ---
+    var gen_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/invitation_code/gen", .{
+        .body = "{\"len\":8,\"num\":2,\"chars\":\"\"}",
+        .headers = &admin_headers,
+    });
+    defer gen_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, gen_resp.body, "\"errCode\":0") != null);
+
+    var search_inv_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/invitation_code/search", .{
+        .body = "{\"status\":2}",
+        .headers = &admin_headers,
+    });
+    defer search_inv_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, search_inv_resp.body, "\"total\":") != null);
+
+    var add_inv_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/invitation_code/add", .{
+        .body = "{\"codes\":[\"TESTCODE1\"]}",
+        .headers = &admin_headers,
+    });
+    defer add_inv_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_inv_resp.body, "\"errCode\":0") != null);
+
+    var add_inv_dup = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/invitation_code/add", .{
+        .body = "{\"codes\":[\"TESTCODE1\"]}",
+        .headers = &admin_headers,
+    });
+    defer add_inv_dup.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_inv_dup.body, "code existed") != null);
+
+    // Turn the gate on via client-config set, then register flows.
+    var set_cfg_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/client_config/set", .{
+        .body = "{\"config\":{\"needInvitationCodeRegister\":\"1\"}}",
+        .headers = &admin_headers,
+    });
+    defer set_cfg_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, set_cfg_resp.body, "\"errCode\":0") != null);
+
+    const reg_no_code = try std.fmt.allocPrint(arena, "{{\"platform\":1,\"user\":{{\"nickname\":\"Inv User\",\"account\":\"{s}\",\"password\":\"test1234\"}}}}", .{inv_account});
+    var reg_nc_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/register", .{
+        .body = reg_no_code,
+        .headers = &.{},
+    });
+    defer reg_nc_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, reg_nc_resp.body, "invitation code required") != null);
+
+    const reg_with_code = try std.fmt.allocPrint(arena, "{{\"platform\":1,\"invitationCode\":\"TESTCODE1\",\"user\":{{\"nickname\":\"Inv User\",\"account\":\"{s}\",\"password\":\"test1234\"}}}}", .{inv_account});
+    var reg_ok_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/register", .{
+        .body = reg_with_code,
+        .headers = &.{},
+    });
+    defer reg_ok_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, reg_ok_resp.body, "\"errCode\":0") != null);
+
+    const reg_reuse = try std.fmt.allocPrint(arena, "{{\"platform\":1,\"invitationCode\":\"TESTCODE1\",\"user\":{{\"nickname\":\"Inv Two\",\"account\":\"inv2_{s}\",\"password\":\"test1234\"}}}}", .{suffix});
+    var reg_reuse_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/register", .{
+        .body = reg_reuse,
+        .headers = &.{},
+    });
+    defer reg_reuse_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, reg_reuse_resp.body, "invitation code invalid or used") != null);
+    _ = user_mod.deleteUser(try std.fmt.allocPrint(arena, "inv2_{s}", .{suffix}));
+
+    // Code now shows as used by the registered account; gate back off.
+    var search_used_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/invitation_code/search", .{
+        .body = "{\"status\":1,\"keyword\":\"TESTCODE1\"}",
+        .headers = &admin_headers,
+    });
+    defer search_used_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, search_used_resp.body, "TESTCODE1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, search_used_resp.body, inv_account) != null);
+
+    var set_off_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/client_config/set", .{
+        .body = "{\"config\":{\"needInvitationCodeRegister\":\"0\"}}",
+        .headers = &admin_headers,
+    });
+    defer set_off_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, set_off_resp.body, "\"errCode\":0") != null);
+
+    // client_config get now carries the KV map (and keeps the legacy field).
+    var get_cfg_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/client_config/get", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer get_cfg_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, get_cfg_resp.body, "\"version\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, get_cfg_resp.body, "needInvitationCodeRegister") != null);
+    try std.testing.expect(std.mem.indexOf(u8, get_cfg_resp.body, "allow_register") == null);
+
+    // --- Applet CRUD (partial update preserves untouched fields) ---
+    const app_name = try std.fmt.allocPrint(arena, "Applet {s}", .{suffix});
+    const add_app_body = try std.fmt.allocPrint(arena, "{{\"name\":\"{s}\",\"appID\":\"wx-parity-1\",\"url\":\"https://app.test\",\"md5\":\"abc123\",\"size\":12345,\"version\":\"1.2.3\",\"priority\":2,\"status\":1}}", .{app_name});
+    var add_app_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/applet/add", .{
+        .body = add_app_body,
+        .headers = &admin_headers,
+    });
+    defer add_app_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_app_resp.body, "\"errCode\":0") != null);
+
+    const search_app_body = try std.fmt.allocPrint(arena, "{{\"keyword\":\"wx-parity-1\"}}", .{});
+    var search_app_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/applet/search", .{
+        .body = search_app_body,
+        .headers = &admin_headers,
+    });
+    defer search_app_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, search_app_resp.body, "wx-parity-1") != null);
+    const parsed_app = try std.json.parseFromSlice(std.json.Value, kit, search_app_resp.body, .{});
+    const applet_id = parsed_app.value.object.get("data").?.object.get("applets").?.array.items[0].object.get("id").?.string;
+
+    const upd_app_body = try std.fmt.allocPrint(arena, "{{\"id\":\"{s}\",\"name\":\"Renamed\"}}", .{applet_id});
+    var upd_app_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/applet/update", .{
+        .body = upd_app_body,
+        .headers = &admin_headers,
+    });
+    defer upd_app_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, upd_app_resp.body, "\"errCode\":0") != null);
+
+    var search_app2_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/applet/search", .{
+        .body = search_app_body,
+        .headers = &admin_headers,
+    });
+    defer search_app2_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, search_app2_resp.body, "Renamed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, search_app2_resp.body, "wx-parity-1") != null);
+
+    const del_app_body = try std.fmt.allocPrint(arena, "{{\"appletIds\":[\"{s}\"]}}", .{applet_id});
+    var del_app_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/applet/del", .{
+        .body = del_app_body,
+        .headers = &admin_headers,
+    });
+    defer del_app_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, del_app_resp.body, "\"errCode\":0") != null);
+
+    // --- Latest application version (latest flag wins, then newest id) ---
+    const v1_body = try std.fmt.allocPrint(arena, "{{\"platform\":\"{s}\",\"version\":\"1.0.0\",\"url\":\"https://x/1\",\"latest\":true}}", .{platform});
+    var v1_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/application/add_version", .{
+        .body = v1_body,
+        .headers = &admin_headers,
+    });
+    defer v1_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, v1_resp.body, "\"errCode\":0") != null);
+    const v2_body = try std.fmt.allocPrint(arena, "{{\"platform\":\"{s}\",\"version\":\"2.0.0\",\"url\":\"https://x/2\",\"latest\":false}}", .{platform});
+    var v2_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/application/add_version", .{
+        .body = v2_body,
+        .headers = &admin_headers,
+    });
+    defer v2_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, v2_resp.body, "\"errCode\":0") != null);
+
+    const latest_body = try std.fmt.allocPrint(arena, "{{\"platform\":\"{s}\",\"version\":\"1.0.0\"}}", .{platform});
+    var latest_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/application/latest_version", .{
+        .body = latest_body,
+        .headers = &admin_headers,
+    });
+    defer latest_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, latest_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, latest_resp.body, "1.0.0") != null);
+
+    // --- Statistics (chat admin shapes) ---
+    var new_count_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/statistic/new_user_count", .{
+        .body = "{\"start\":0,\"end\":0}",
+        .headers = &admin_headers,
+    });
+    defer new_count_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, new_count_resp.body, "\"total\":") != null);
+    try std.testing.expect(std.mem.indexOf(u8, new_count_resp.body, "\"date_count\":{") != null);
+
+    var login_count_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/statistic/login_user_count", .{
+        .body = "{\"start\":0,\"end\":0}",
+        .headers = &admin_headers,
+    });
+    defer login_count_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, login_count_resp.body, "\"loginCount\":") != null);
+    try std.testing.expect(std.mem.indexOf(u8, login_count_resp.body, "\"unloginCount\":") != null);
+}
+
 test "admin: app versions latest exclusivity + default lists persistence" {
     const allocator = std.testing.allocator;
     var ctx = IntegrationCtx.init(allocator) orelse return;

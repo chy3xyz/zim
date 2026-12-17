@@ -85,6 +85,13 @@ pub fn handleAccountLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const user_id = req.account orelse req.phoneNumber orelse req.email orelse return sendFail(ctx, 400, "Missing user identifier");
     // Admin block (Phase 89): banned accounts cannot log in.
     if (admin_mod.isBlocked(user_id)) return sendFail(ctx, core.ErrorCode.forbidden, "account blocked");
+    // IP-level login gates (Phase 118, Go CheckLoginForbidden parity):
+    // forbidden IPs, plus the per-user allowlist once limits exist.
+    const client_ip = http.RequestUtil.getRealIp(ctx);
+    if (!std.mem.eql(u8, client_ip, "unknown")) {
+        if (admin_mod.isIpLoginForbidden(client_ip)) return sendFail(ctx, core.ErrorCode.forbidden, "ip forbidden");
+        if (admin_mod.isUserIpLimited(user_id, client_ip)) return sendFail(ctx, core.ErrorCode.forbidden, "user ip forbidden");
+    }
     const token_info = auth_mod.loginWithPassword(user_id, req.password, req.platform) catch |err| {
         return sendFail(ctx, core.ErrorCode.internal_error, @errorName(err));
     };
@@ -121,6 +128,21 @@ pub fn handleAccountRegister(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     if (req.user.password.len < 6) return sendFail(ctx, 400, "password too short");
     // Admin registration toggle (Phase 89): /user/allow_register PUT flips it.
     if (!admin_mod.getAllowRegister()) return sendFail(ctx, core.ErrorCode.forbidden, "registration is disabled");
+    // IP registration ban (Phase 118, Go CheckRegisterForbidden parity).
+    const client_ip = http.RequestUtil.getRealIp(ctx);
+    if (!std.mem.eql(u8, client_ip, "unknown") and admin_mod.isIpRegisterForbidden(client_ip)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "ip forbidden");
+    }
+    // Invitation-code gate: required only when the client config turns it
+    // on (needInvitationCodeRegister); consumed after successful register.
+    var invitation_code: ?[]const u8 = null;
+    if (admin_mod.needInvitationCodeRegister()) {
+        const code = req.invitationCode orelse return sendFail(ctx, core.ErrorCode.forbidden, "invitation code required");
+        if (!admin_mod.checkInvitationCodeUsable(code)) {
+            return sendFail(ctx, core.ErrorCode.forbidden, "invitation code invalid or used");
+        }
+        invitation_code = code;
+    }
     if (req.user.phoneNumber != null or req.user.email != null) {
         const code = req.verifyCode orelse return sendFail(ctx, 400, "verification code required");
         if (!auth_mod.verifyCode(req.user.phoneNumber, req.user.email, req.user.areaCode, code)) {
@@ -148,6 +170,9 @@ pub fn handleAccountRegister(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     const token_info = auth_mod.login(.{ .user_id = user.user_id, .platform_id = req.platform }) catch |err| {
         return sendFail(ctx, core.ErrorCode.internal_error, @errorName(err));
     };
+    if (invitation_code) |code| {
+        _ = admin_mod.useInvitationCode(code, user.user_id);
+    }
     return sendOk(ctx, .{
         .imToken = token_info.token,
         .chatToken = token_info.token,

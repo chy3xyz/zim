@@ -577,3 +577,509 @@ pub fn handleAdminResetPassword(ctx: *http.Context, _: *GatewayRoutes.State) any
     if (!ok) return sendFail(ctx, 404, "user not found");
     return sendOk(ctx, .{ .success = true });
 }
+
+// ============================================================
+// Phase 118: open-im-chat admin parity batch (IP limits, invitation
+// codes, applets, latest version, client-config KV, statistics,
+// default-user/group find). Contracts verified against the public
+// open-im-chat admin proto + rpc implementations.
+// ============================================================
+
+const IpForbiddenView = struct {
+    ip: []const u8,
+    limitRegister: bool,
+    limitLogin: bool,
+    createTime: i64,
+};
+
+pub fn handleAddIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Item = struct {
+        ip: []const u8,
+        limitRegister: bool = false,
+        limitLogin: bool = false,
+    };
+    const Req = struct {
+        forbiddens: []const Item,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.forbiddens.len == 0) return sendFail(ctx, 400, "forbiddens is empty");
+    for (req.forbiddens) |f| {
+        if (f.ip.len == 0) return sendFail(ctx, 400, "ip required");
+    }
+    var items = std.ArrayList(admin_mod.persistence.IpForbiddenAdd).empty;
+    defer items.deinit(core.getAllocator());
+    for (req.forbiddens) |f| {
+        try items.append(core.getAllocator(), .{
+            .ip = f.ip,
+            .limit_register = f.limitRegister,
+            .limit_login = f.limitLogin,
+        });
+    }
+    admin_mod.persistence.addIpForbiddens(items.items) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleDelIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        ips: []const []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    admin_mod.persistence.deleteIpForbiddens(req.ips) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleSearchIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        keyword: []const u8 = "",
+        status: i32 = 0,
+        pagination: ?Page = null,
+        pageNumber: ?i32 = null,
+        showNumber: ?i32 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const page = resolvePage(req);
+    const rows = admin_mod.persistence.searchIpForbiddens(core.getAllocator(), req.keyword, req.status, page.offset, page.limit) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    var items = std.ArrayList(IpForbiddenView).empty;
+    defer items.deinit(core.getAllocator());
+    for (rows) |r| {
+        try items.append(core.getAllocator(), .{
+            .ip = r.ip,
+            .limitRegister = r.limit_register,
+            .limitLogin = r.limit_login,
+            .createTime = r.create_time * 1000,
+        });
+    }
+    return sendOk(ctx, .{ .total = admin_mod.persistence.countIpForbiddens(req.keyword, req.status), .forbiddens = items.items });
+}
+
+const UserPublicView = struct {
+    userID: []const u8,
+    nickname: []const u8,
+    faceURL: []const u8,
+};
+
+const UserIpLimitView = struct {
+    userID: []const u8,
+    ip: []const u8,
+    createTime: i64,
+    user: UserPublicView,
+};
+
+pub fn handleAddUserIpLimit(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Item = struct {
+        userID: []const u8,
+        ip: []const u8,
+    };
+    const Req = struct {
+        limits: []const Item,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.limits.len == 0) return sendFail(ctx, 400, "limits is empty");
+    var pairs = std.ArrayList(admin_mod.persistence.UserIpPair).empty;
+    defer pairs.deinit(core.getAllocator());
+    for (req.limits) |it| {
+        try pairs.append(core.getAllocator(), .{ .user_id = it.userID, .ip = it.ip });
+    }
+    admin_mod.persistence.addUserIpLimits(pairs.items) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleDelUserIpLimit(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Item = struct {
+        userID: []const u8,
+        ip: []const u8,
+    };
+    const Req = struct {
+        limits: []const Item,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    var pairs = std.ArrayList(admin_mod.persistence.UserIpPair).empty;
+    defer pairs.deinit(core.getAllocator());
+    for (req.limits) |it| {
+        try pairs.append(core.getAllocator(), .{ .user_id = it.userID, .ip = it.ip });
+    }
+    admin_mod.persistence.deleteUserIpLimits(pairs.items) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleSearchUserIpLimit(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        keyword: []const u8 = "",
+        pagination: ?Page = null,
+        pageNumber: ?i32 = null,
+        showNumber: ?i32 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const page = resolvePage(req);
+    const rows = admin_mod.persistence.searchUserIpLimits(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    var items = std.ArrayList(UserIpLimitView).empty;
+    defer items.deinit(core.getAllocator());
+    for (rows) |r| {
+        try items.append(core.getAllocator(), .{
+            .userID = r.user_id,
+            .ip = r.ip,
+            .createTime = r.create_time * 1000,
+            .user = .{ .userID = r.user_id, .nickname = r.nickname, .faceURL = r.face_url },
+        });
+    }
+    return sendOk(ctx, .{ .total = admin_mod.persistence.countUserIpLimits(req.keyword), .limits = items.items });
+}
+
+const InvitationView = struct {
+    invitationCode: []const u8,
+    createTime: i64,
+    usedUserID: []const u8,
+    usedUser: ?UserPublicView,
+};
+
+pub fn handleAddInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        codes: []const []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.codes.len == 0) return sendFail(ctx, 400, "codes is empty");
+    admin_mod.persistence.addInvitationCodes(req.codes) catch |err| {
+        if (err == error.InvitationCodeExists) return sendFail(ctx, 400, "code existed");
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleGenInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        len: i32 = 0,
+        num: i32 = 0,
+        chars: []const u8 = "",
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.num <= 0 or req.len <= 0) return sendFail(ctx, 400, "num and len must be positive");
+    const codes = admin_mod.persistence.genInvitationCodes(core.getAllocator(), @intCast(req.len), @intCast(req.num), req.chars) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    defer {
+        for (codes) |c| core.getAllocator().free(c);
+        core.getAllocator().free(codes);
+    }
+    return sendOk(ctx, .{});
+}
+
+pub fn handleDelInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        codes: []const []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    admin_mod.persistence.deleteInvitationCodes(req.codes) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleSearchInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        status: i32 = 0,
+        userIDs: ?[]const []const u8 = null,
+        codes: ?[]const []const u8 = null,
+        keyword: []const u8 = "",
+        pagination: ?Page = null,
+        pageNumber: ?i32 = null,
+        showNumber: ?i32 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const page = resolvePage(req);
+    const rows = admin_mod.persistence.searchInvitationCodes(core.getAllocator(), req.keyword, req.status, page.offset, page.limit) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    var items = std.ArrayList(InvitationView).empty;
+    defer items.deinit(core.getAllocator());
+    for (rows) |r| {
+        try items.append(core.getAllocator(), .{
+            .invitationCode = r.code,
+            .createTime = r.create_time * 1000,
+            .usedUserID = r.used_user_id,
+            .usedUser = if (r.used_user_id.len > 0)
+                UserPublicView{ .userID = r.used_user_id, .nickname = r.used_nickname, .faceURL = r.used_face_url }
+            else
+                null,
+        });
+    }
+    return sendOk(ctx, .{ .total = admin_mod.persistence.countInvitationCodes(req.keyword, req.status), .list = items.items });
+}
+
+const AppletView = struct {
+    id: []const u8,
+    name: []const u8,
+    appID: []const u8,
+    icon: []const u8,
+    url: []const u8,
+    md5: []const u8,
+    size: i64,
+    version: []const u8,
+    priority: i32,
+    status: i32,
+    createTime: i64,
+};
+
+fn appletView(r: admin_mod.persistence.AppletRow) AppletView {
+    return .{
+        .id = r.id,
+        .name = r.name,
+        .appID = r.app_id,
+        .icon = r.icon,
+        .url = r.url,
+        .md5 = r.md5,
+        .size = r.size,
+        .version = r.version,
+        .priority = r.priority,
+        .status = r.status,
+        .createTime = r.create_time * 1000,
+    };
+}
+
+pub fn handleAddApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        id: []const u8 = "",
+        name: []const u8 = "",
+        appID: []const u8 = "",
+        icon: []const u8 = "",
+        url: []const u8 = "",
+        md5: []const u8 = "",
+        size: i64 = 0,
+        version: []const u8 = "",
+        priority: i32 = 0,
+        status: i32 = 0,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    _ = admin_mod.persistence.addApplet(core.getAllocator(), .{
+        .id = req.id,
+        .name = req.name,
+        .app_id = req.appID,
+        .icon = req.icon,
+        .url = req.url,
+        .md5 = req.md5,
+        .size = req.size,
+        .version = req.version,
+        .priority = req.priority,
+        .status = req.status,
+    }) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleDelApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        appletIds: []const []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    admin_mod.persistence.deleteApplets(req.appletIds) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleUpdateApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        id: []const u8,
+        name: ?[]const u8 = null,
+        appID: ?[]const u8 = null,
+        icon: ?[]const u8 = null,
+        url: ?[]const u8 = null,
+        md5: ?[]const u8 = null,
+        size: ?i64 = null,
+        version: ?[]const u8 = null,
+        priority: ?i32 = null,
+        status: ?i32 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const updated = admin_mod.persistence.updateApplet(.{
+        .id = req.id,
+        .name = req.name,
+        .app_id = req.appID,
+        .icon = req.icon,
+        .url = req.url,
+        .md5 = req.md5,
+        .size = req.size,
+        .version = req.version,
+        .priority = req.priority,
+        .status = req.status,
+    }) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    if (!updated) return sendFail(ctx, 404, "applet not found");
+    return sendOk(ctx, .{});
+}
+
+pub fn handleSearchApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        keyword: []const u8 = "",
+        pagination: ?Page = null,
+        pageNumber: ?i32 = null,
+        showNumber: ?i32 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const page = resolvePage(req);
+    const rows = admin_mod.persistence.searchApplets(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    var items = std.ArrayList(AppletView).empty;
+    defer items.deinit(core.getAllocator());
+    for (rows) |r| try items.append(core.getAllocator(), appletView(r));
+    return sendOk(ctx, .{ .total = admin_mod.persistence.countApplets(req.keyword), .applets = items.items });
+}
+
+pub fn handleFindDefaultUser(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const rows = admin_mod.persistence.listDefaultUsers(core.getAllocator(), "", 0, 1_000_000) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    var ids = std.ArrayList([]const u8).empty;
+    defer ids.deinit(core.getAllocator());
+    for (rows) |r| try ids.append(core.getAllocator(), r.id);
+    return sendOk(ctx, .{ .userIDs = ids.items });
+}
+
+pub fn handleFindDefaultGroup(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const rows = admin_mod.persistence.listDefaultGroups(core.getAllocator(), "", 0, 1_000_000) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    var ids = std.ArrayList([]const u8).empty;
+    defer ids.deinit(core.getAllocator());
+    for (rows) |r| try ids.append(core.getAllocator(), r.id);
+    return sendOk(ctx, .{ .groupIDs = ids.items });
+}
+
+pub fn handleLatestVersion(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        platform: []const u8 = "",
+        version: []const u8 = "",
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const latest = admin_mod.persistence.latestAppVersion(req.platform);
+    if (latest) |v| {
+        return sendOk(ctx, .{
+            .version = AppVersionView{
+                .id = v.id,
+                .platform = v.platform,
+                .version = v.version_str,
+                .url = v.url,
+                .text = v.description,
+                .force = v.is_force,
+                .latest = v.is_latest,
+                .hot = v.is_hot,
+                .createTime = v.create_time * 1000,
+            },
+        });
+    }
+    return sendOk(ctx, .{ .version = null });
+}
+
+pub fn handleSetClientConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    // Raw-parse the envelope: bindJson's deep copy cannot handle a
+    // free-form ObjectMap field (hash-map internals), so walk Value.
+    var parsed = std.json.parseFromSlice(std.json.Value, core.getAllocator(), ctx.body orelse return sendFail(ctx, 400, "empty body"), .{}) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    defer parsed.deinit();
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (parsed.value != .object) return sendFail(ctx, 400, "object body required");
+    const config = parsed.value.object.get("config") orelse return sendFail(ctx, 400, "config required");
+    if (config != .object) return sendFail(ctx, 400, "config must be an object");
+    var entries = std.ArrayList(admin_mod.persistence.KvRow).empty;
+    defer entries.deinit(core.getAllocator());
+    var it = config.object.iterator();
+    while (it.next()) |kv| {
+        if (kv.value_ptr.* != .string) return sendFail(ctx, 400, "config values must be strings");
+        try entries.append(core.getAllocator(), .{ .key = kv.key_ptr.*, .value = kv.value_ptr.*.string });
+    }
+    admin_mod.persistence.setClientConfigs(entries.items) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleDelClientConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        keys: []const []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    admin_mod.persistence.deleteClientConfigs(req.keys) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+fn dayCountMap(allocator: std.mem.Allocator, days: []admin_mod.persistence.DayCountRow) !std.json.ObjectMap {
+    var map = try std.json.ObjectMap.init(allocator, &.{}, &.{});
+    errdefer map.deinit(allocator);
+    for (days) |d| {
+        try map.put(allocator, d.day, .{ .integer = d.count });
+    }
+    return map;
+}
+
+pub fn handleNewUserCount(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        start: i64 = 0,
+        end: i64 = 0,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.start > req.end and req.end != 0) return sendFail(ctx, 400, "start > end");
+    const end_ms = if (req.end == 0) core.unixNowMillis() else req.end;
+    const res = admin_mod.persistence.newUserCountRange(core.getAllocator(), req.start, end_ms) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{
+        .total = res.total,
+        .date_count = std.json.Value{ .object = try dayCountMap(core.getAllocator(), res.days) },
+    });
+}
+
+pub fn handleLoginUserCount(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        start: i64 = 0,
+        end: i64 = 0,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.start > req.end and req.end != 0) return sendFail(ctx, 400, "start > end");
+    const end_ms = if (req.end == 0) core.unixNowMillis() else req.end;
+    const res = admin_mod.persistence.loginUserCountRange(core.getAllocator(), req.start, end_ms) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    const total_users = @as(i64, @intCast(user_mod.userCount()));
+    return sendOk(ctx, .{
+        .loginCount = res.total,
+        .unloginCount = @max(total_users - res.total, 0),
+        .count = std.json.Value{ .object = try dayCountMap(core.getAllocator(), res.days) },
+    });
+}

@@ -358,6 +358,28 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/user/update", .handler = admin_h.handleAdminUpdateUser, .meta = .{} },
         .{ .method = .POST, .path = "/user/password/reset", .handler = admin_h.handleAdminResetPassword, .meta = .{} },
         .{ .method = .POST, .path = "/user/import/json", .handler = user_h.handleUserRegister, .meta = .{} },
+        // Phase 118: open-im-chat admin parity batch
+        .{ .method = .POST, .path = "/forbidden/ip/add", .handler = admin_h.handleAddIpForbidden, .meta = .{} },
+        .{ .method = .POST, .path = "/forbidden/ip/del", .handler = admin_h.handleDelIpForbidden, .meta = .{} },
+        .{ .method = .POST, .path = "/forbidden/ip/search", .handler = admin_h.handleSearchIpForbidden, .meta = .{} },
+        .{ .method = .POST, .path = "/forbidden/user/add", .handler = admin_h.handleAddUserIpLimit, .meta = .{} },
+        .{ .method = .POST, .path = "/forbidden/user/del", .handler = admin_h.handleDelUserIpLimit, .meta = .{} },
+        .{ .method = .POST, .path = "/forbidden/user/search", .handler = admin_h.handleSearchUserIpLimit, .meta = .{} },
+        .{ .method = .POST, .path = "/invitation_code/add", .handler = admin_h.handleAddInvitationCode, .meta = .{} },
+        .{ .method = .POST, .path = "/invitation_code/gen", .handler = admin_h.handleGenInvitationCode, .meta = .{} },
+        .{ .method = .POST, .path = "/invitation_code/del", .handler = admin_h.handleDelInvitationCode, .meta = .{} },
+        .{ .method = .POST, .path = "/invitation_code/search", .handler = admin_h.handleSearchInvitationCode, .meta = .{} },
+        .{ .method = .POST, .path = "/applet/add", .handler = admin_h.handleAddApplet, .meta = .{} },
+        .{ .method = .POST, .path = "/applet/del", .handler = admin_h.handleDelApplet, .meta = .{} },
+        .{ .method = .POST, .path = "/applet/update", .handler = admin_h.handleUpdateApplet, .meta = .{} },
+        .{ .method = .POST, .path = "/applet/search", .handler = admin_h.handleSearchApplet, .meta = .{} },
+        .{ .method = .POST, .path = "/default/user/find", .handler = admin_h.handleFindDefaultUser, .meta = .{} },
+        .{ .method = .POST, .path = "/default/group/find", .handler = admin_h.handleFindDefaultGroup, .meta = .{} },
+        .{ .method = .POST, .path = "/application/latest_version", .handler = admin_h.handleLatestVersion, .meta = .{} },
+        .{ .method = .POST, .path = "/client_config/set", .handler = admin_h.handleSetClientConfig, .meta = .{} },
+        .{ .method = .POST, .path = "/client_config/del", .handler = admin_h.handleDelClientConfig, .meta = .{} },
+        .{ .method = .POST, .path = "/statistic/new_user_count", .handler = admin_h.handleNewUserCount, .meta = .{} },
+        .{ .method = .POST, .path = "/statistic/login_user_count", .handler = admin_h.handleLoginUserCount, .meta = .{} },
     };
     const jssdk_routes = [_]http.RouteSpec(State){
         // JSSdk (web session aggregation)

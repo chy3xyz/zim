@@ -463,3 +463,598 @@ pub fn deleteLogs(ids_or_urls: []const []const u8) !void {
         }
     }
 }
+
+// ============================================================
+// Phase 118: open-im-chat admin parity — IP forbiddens, per-user login
+// IP limits, invitation codes, applets, latest version, client-config
+// KV, registration/login statistics. Enforcement hooks live in the
+// account handlers (see gateway/handlers/account.zig).
+// ============================================================
+
+pub const IpForbiddenRow = struct {
+    ip: []const u8,
+    limit_register: bool,
+    limit_login: bool,
+    create_time: i64,
+};
+
+pub const IpForbiddenAdd = struct {
+    ip: []const u8,
+    limit_register: bool = false,
+    limit_login: bool = false,
+};
+
+pub fn addIpForbiddens(items: []const IpForbiddenAdd) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (items) |it| {
+        _ = try drv.exec(
+            "INSERT INTO ip_forbidden (ip, limit_register, limit_login) VALUES ($1, $2, $3) " ++
+                "ON CONFLICT (ip) DO UPDATE SET limit_register = EXCLUDED.limit_register, limit_login = EXCLUDED.limit_login",
+            &.{ .{ .string = it.ip }, .{ .bool = it.limit_register }, .{ .bool = it.limit_login } },
+        );
+    }
+}
+
+pub fn deleteIpForbiddens(ips: []const []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (ips) |ip| {
+        _ = try drv.exec("DELETE FROM ip_forbidden WHERE ip = $1", &.{.{ .string = ip }});
+    }
+}
+
+fn ipPattern(allocator: std.mem.Allocator, keyword: []const u8) ![]u8 {
+    return std.fmt.allocPrint(allocator, "%{s}%", .{keyword});
+}
+
+pub fn searchIpForbiddens(allocator: std.mem.Allocator, keyword: []const u8, status: i32, offset: i64, limit: i64) ![]IpForbiddenRow {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const pattern = try ipPattern(allocator, keyword);
+    defer allocator.free(pattern);
+    var rows = try zent.sql_scan.queryAll(
+        IpForbiddenRow,
+        allocator,
+        drv,
+        "SELECT ip, limit_register, limit_login, EXTRACT(EPOCH FROM create_time)::bigint AS create_time " ++
+            "FROM ip_forbidden WHERE ($1::text = $2::text OR ip ILIKE $3::text) " ++
+            "AND ($4::bigint = 0 OR ($4::bigint = 1 AND NOT limit_register AND NOT limit_login) " ++
+            "OR ($4::bigint = 2 AND NOT limit_register AND limit_login) " ++
+            "OR ($4::bigint = 3 AND limit_register AND NOT limit_login) " ++
+            "OR ($4::bigint = 4 AND limit_login) OR ($4::bigint = 5 AND limit_register) " ++
+            "OR ($4::bigint = 6 AND limit_register AND limit_login)) " ++
+            "ORDER BY create_time DESC LIMIT $5 OFFSET $6",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern }, .{ .int = status }, .{ .int = limit }, .{ .int = offset } },
+    );
+    return rows.toOwnedSlice();
+}
+
+pub fn countIpForbiddens(keyword: []const u8, status: i32) i64 {
+    const drv = zent_db.getDriver() orelse return 0;
+    const allocator = core.getAllocator();
+    const pattern = ipPattern(allocator, keyword) catch return 0;
+    defer allocator.free(pattern);
+    const row = (zent.sql_scan.queryOne(
+        struct { total: i64 },
+        allocator,
+        drv,
+        "SELECT COUNT(*) AS total FROM ip_forbidden WHERE ($1::text = $2::text OR ip ILIKE $3::text) " ++
+            "AND ($4::bigint = 0 OR ($4::bigint = 1 AND NOT limit_register AND NOT limit_login) " ++
+            "OR ($4::bigint = 2 AND NOT limit_register AND limit_login) " ++
+            "OR ($4::bigint = 3 AND limit_register AND NOT limit_login) " ++
+            "OR ($4::bigint = 4 AND limit_login) OR ($4::bigint = 5 AND limit_register) " ++
+            "OR ($4::bigint = 6 AND limit_register AND limit_login))",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern }, .{ .int = status } },
+    ) catch return 0) orelse return 0;
+    return row.total;
+}
+
+pub fn getIpForbidden(ip: []const u8) ?IpForbiddenRow {
+    const drv = zent_db.getDriver() orelse return null;
+    const row = (zent.sql_scan.queryOne(
+        IpForbiddenRow,
+        core.getAllocator(),
+        drv,
+        "SELECT ip, limit_register, limit_login, EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM ip_forbidden WHERE ip = $1",
+        &.{.{ .string = ip }},
+    ) catch return null) orelse return null;
+    return row;
+}
+
+pub fn isIpRegisterForbidden(ip: []const u8) bool {
+    const row = getIpForbidden(ip) orelse return false;
+    return row.limit_register;
+}
+
+pub fn isIpLoginForbidden(ip: []const u8) bool {
+    const row = getIpForbidden(ip) orelse return false;
+    return row.limit_login;
+}
+
+pub const UserIpLimitRow = struct {
+    user_id: []const u8,
+    ip: []const u8,
+    create_time: i64,
+    nickname: []const u8,
+    face_url: []const u8,
+};
+
+pub const UserIpPair = struct {
+    user_id: []const u8,
+    ip: []const u8,
+};
+
+pub fn addUserIpLimits(items: []const UserIpPair) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (items) |it| {
+        _ = try drv.exec(
+            "INSERT INTO user_ip_limit_login (user_id, ip) VALUES ($1, $2) ON CONFLICT (user_id, ip) DO NOTHING",
+            &.{ .{ .string = it.user_id }, .{ .string = it.ip } },
+        );
+    }
+}
+
+pub fn deleteUserIpLimits(items: []const UserIpPair) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (items) |it| {
+        _ = try drv.exec(
+            "DELETE FROM user_ip_limit_login WHERE user_id = $1 AND ip = $2",
+            &.{ .{ .string = it.user_id }, .{ .string = it.ip } },
+        );
+    }
+}
+
+pub fn searchUserIpLimits(allocator: std.mem.Allocator, keyword: []const u8, offset: i64, limit: i64) ![]UserIpLimitRow {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const pattern = try ipPattern(allocator, keyword);
+    defer allocator.free(pattern);
+    var rows = try zent.sql_scan.queryAll(
+        UserIpLimitRow,
+        allocator,
+        drv,
+        "SELECT l.user_id, l.ip, EXTRACT(EPOCH FROM l.create_time)::bigint AS create_time, " ++
+            "COALESCE(u.nickname, '') AS nickname, COALESCE(u.face_url, '') AS face_url " ++
+            "FROM user_ip_limit_login l LEFT JOIN users u ON l.user_id = u.user_id " ++
+            "WHERE ($1::text = $2::text OR l.user_id ILIKE $3::text OR l.ip ILIKE $3::text) " ++
+            "ORDER BY l.create_time DESC LIMIT $4 OFFSET $5",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern }, .{ .int = limit }, .{ .int = offset } },
+    );
+    return rows.toOwnedSlice();
+}
+
+pub fn countUserIpLimits(keyword: []const u8) i64 {
+    const drv = zent_db.getDriver() orelse return 0;
+    const allocator = core.getAllocator();
+    const pattern = ipPattern(allocator, keyword) catch return 0;
+    defer allocator.free(pattern);
+    const row = (zent.sql_scan.queryOne(
+        struct { total: i64 },
+        allocator,
+        drv,
+        "SELECT COUNT(*) AS total FROM user_ip_limit_login WHERE ($1::text = $2::text OR user_id ILIKE $3::text OR ip ILIKE $3::text)",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern } },
+    ) catch return 0) orelse return 0;
+    return row.total;
+}
+
+/// Allowlist semantics (Go CheckLoginForbidden): once a user has any
+/// limit rows, only (user, ip) pairs present in the table may log in.
+pub fn isUserIpLimited(user_id: []const u8, ip: []const u8) bool {
+    const drv = zent_db.getDriver() orelse return false;
+    const allocator = core.getAllocator();
+    const present = (zent.sql_scan.queryOne(
+        struct { user_id: []const u8 },
+        allocator,
+        drv,
+        "SELECT user_id FROM user_ip_limit_login WHERE user_id = $1 AND ip = $2",
+        &.{ .{ .string = user_id }, .{ .string = ip } },
+    ) catch return false) != null;
+    if (present) return false;
+    const any = (zent.sql_scan.queryOne(
+        struct { total: i64 },
+        allocator,
+        drv,
+        "SELECT COUNT(*) AS total FROM user_ip_limit_login WHERE user_id = $1",
+        &.{.{ .string = user_id }},
+    ) catch return false) orelse return false;
+    return any.total > 0;
+}
+
+pub const InvitationRow = struct {
+    code: []const u8,
+    used_user_id: []const u8,
+    create_time: i64,
+    used_nickname: []const u8,
+    used_face_url: []const u8,
+};
+
+pub fn addInvitationCodes(codes: []const []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    if (codes.len == 0) return error.InvitationCodeExists;
+    for (codes) |code| {
+        const existing = (zent.sql_scan.queryOne(
+            struct { code: []const u8 },
+            core.getAllocator(),
+            drv,
+            "SELECT code FROM invitation_codes WHERE code = $1",
+            &.{.{ .string = code }},
+        ) catch return error.DbNotInitialized) != null;
+        if (existing) return error.InvitationCodeExists;
+    }
+    for (codes) |code| {
+        _ = try drv.exec(
+            "INSERT INTO invitation_codes (code) VALUES ($1)",
+            &.{.{ .string = code }},
+        );
+    }
+}
+
+/// Generate `num` codes of `len` chars from `chars` (Go default charset
+/// when empty) and insert them. Returns the codes actually inserted
+/// (collisions are skipped silently — generation is best-effort volume).
+pub fn genInvitationCodes(allocator: std.mem.Allocator, len: usize, num: usize, chars: []const u8) ![][]const u8 {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const charset = if (chars.len > 0) chars else "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    var out = std.ArrayList([]const u8).empty;
+    errdefer {
+        for (out.items) |c| allocator.free(c);
+        out.deinit(allocator);
+    }
+    var buf: [128]u8 = undefined;
+    if (len == 0 or len > buf.len) return error.InvitationCodeExists;
+    var i: usize = 0;
+    while (i < num) : (i += 1) {
+        var rnd: [128]u8 = undefined;
+        core.secureRandomBytes(rnd[0..len]);
+        for (0..len) |j| buf[j] = charset[rnd[j] % charset.len];
+        const code = try allocator.dupe(u8, buf[0..len]);
+        errdefer allocator.free(code);
+        const inserted = (zent.sql_scan.queryOne(
+            struct { code: []const u8 },
+            allocator,
+            drv,
+            "INSERT INTO invitation_codes (code) VALUES ($1) ON CONFLICT (code) DO NOTHING RETURNING code",
+            &.{.{ .string = code }},
+        ) catch return error.DbNotInitialized) != null;
+        if (inserted) {
+            try out.append(allocator, code);
+        } else {
+            allocator.free(code);
+        }
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+pub fn deleteInvitationCodes(codes: []const []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (codes) |code| {
+        _ = try drv.exec("DELETE FROM invitation_codes WHERE code = $1", &.{.{ .string = code }});
+    }
+}
+
+pub fn searchInvitationCodes(allocator: std.mem.Allocator, keyword: []const u8, status: i32, offset: i64, limit: i64) ![]InvitationRow {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const pattern = try ipPattern(allocator, keyword);
+    defer allocator.free(pattern);
+    var rows = try zent.sql_scan.queryAll(
+        InvitationRow,
+        allocator,
+        drv,
+        "SELECT c.code, c.used_user_id, EXTRACT(EPOCH FROM c.create_time)::bigint AS create_time, " ++
+            "COALESCE(u.nickname, '') AS used_nickname, COALESCE(u.face_url, '') AS used_face_url " ++
+            "FROM invitation_codes c LEFT JOIN users u ON c.used_user_id = u.user_id " ++
+            "WHERE ($1::text = $2::text OR c.code ILIKE $3::text OR c.used_user_id ILIKE $3::text) " ++
+            "AND ($4::bigint = 0 OR ($4::bigint = 1 AND c.used_user_id <> '') OR ($4::bigint = 2 AND c.used_user_id = '')) " ++
+            "ORDER BY c.create_time DESC LIMIT $5 OFFSET $6",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern }, .{ .int = status }, .{ .int = limit }, .{ .int = offset } },
+    );
+    return rows.toOwnedSlice();
+}
+
+pub fn countInvitationCodes(keyword: []const u8, status: i32) i64 {
+    const drv = zent_db.getDriver() orelse return 0;
+    const allocator = core.getAllocator();
+    const pattern = ipPattern(allocator, keyword) catch return 0;
+    defer allocator.free(pattern);
+    const row = (zent.sql_scan.queryOne(
+        struct { total: i64 },
+        allocator,
+        drv,
+        "SELECT COUNT(*) AS total FROM invitation_codes " ++
+            "WHERE ($1::text = $2::text OR code ILIKE $3::text OR used_user_id ILIKE $3::text) " ++
+            "AND ($4::bigint = 0 OR ($4::bigint = 1 AND used_user_id <> '') OR ($4::bigint = 2 AND used_user_id = ''))",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern }, .{ .int = status } },
+    ) catch return 0) orelse return 0;
+    return row.total;
+}
+
+/// True when the code exists and has not been consumed yet.
+pub fn checkInvitationCodeUsable(code: []const u8) bool {
+    const drv = zent_db.getDriver() orelse return false;
+    const row = (zent.sql_scan.queryOne(
+        struct { used_user_id: []const u8 },
+        core.getAllocator(),
+        drv,
+        "SELECT used_user_id FROM invitation_codes WHERE code = $1",
+        &.{.{ .string = code }},
+    ) catch return false) orelse return false;
+    return row.used_user_id.len == 0;
+}
+
+/// Atomically consume an unused code for `user_id` (false when the code
+/// is unknown or already used — concurrent registers cannot double-spend).
+pub fn useInvitationCode(code: []const u8, user_id: []const u8) bool {
+    const drv = zent_db.getDriver() orelse return false;
+    const row = (zent.sql_scan.queryOne(
+        struct { code: []const u8 },
+        core.getAllocator(),
+        drv,
+        "UPDATE invitation_codes SET used_user_id = $2 WHERE code = $1 AND used_user_id = '' RETURNING code",
+        &.{ .{ .string = code }, .{ .string = user_id } },
+    ) catch return false) orelse return false;
+    return row.code.len > 0;
+}
+
+/// Go registration gate: client_configs key `needInvitationCodeRegister`
+/// truthy ("1"/"true"/"yes", case-insensitive) requires a code.
+pub fn needInvitationCodeRegister() bool {
+    const drv = zent_db.getDriver() orelse return false;
+    const row = (zent.sql_scan.queryOne(
+        struct { value: []const u8 },
+        core.getAllocator(),
+        drv,
+        "SELECT value FROM client_configs WHERE key = 'needInvitationCodeRegister'",
+        &.{},
+    ) catch return false) orelse return false;
+    const v = std.mem.trim(u8, row.value, " \t\r\n");
+    return std.ascii.eqlIgnoreCase(v, "1") or std.ascii.eqlIgnoreCase(v, "true") or std.ascii.eqlIgnoreCase(v, "yes");
+}
+
+pub const AppletRow = struct {
+    id: []const u8,
+    name: []const u8,
+    app_id: []const u8,
+    icon: []const u8,
+    url: []const u8,
+    md5: []const u8,
+    size: i64,
+    version: []const u8,
+    priority: i32,
+    status: i32,
+    create_time: i64,
+};
+
+pub const AppletInput = struct {
+    id: []const u8 = "",
+    name: []const u8 = "",
+    app_id: []const u8 = "",
+    icon: []const u8 = "",
+    url: []const u8 = "",
+    md5: []const u8 = "",
+    size: i64 = 0,
+    version: []const u8 = "",
+    priority: i32 = 0,
+    status: i32 = 0,
+};
+
+fn genAppletId(allocator: std.mem.Allocator) ![]u8 {
+    var bytes: [8]u8 = undefined;
+    core.secureRandomBytes(&bytes);
+    return std.fmt.allocPrint(allocator, "applet_{x}", .{std.mem.readInt(u64, &bytes, .big)});
+}
+
+pub fn addApplet(allocator: std.mem.Allocator, input: AppletInput) ![]const u8 {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const id = if (input.id.len > 0) try allocator.dupe(u8, input.id) else try genAppletId(allocator);
+    errdefer allocator.free(id);
+    _ = try drv.exec(
+        "INSERT INTO applets (id, name, app_id, icon, url, md5, size, version, priority, status) " ++
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        &.{
+            .{ .string = id },         .{ .string = input.name },    .{ .string = input.app_id },
+            .{ .string = input.icon }, .{ .string = input.url },     .{ .string = input.md5 },
+            .{ .int = input.size },    .{ .string = input.version }, .{ .int = input.priority },
+            .{ .int = input.status },
+        },
+    );
+    return id;
+}
+
+pub const AppletUpdateInput = struct {
+    id: []const u8,
+    name: ?[]const u8 = null,
+    app_id: ?[]const u8 = null,
+    icon: ?[]const u8 = null,
+    url: ?[]const u8 = null,
+    md5: ?[]const u8 = null,
+    size: ?i64 = null,
+    version: ?[]const u8 = null,
+    priority: ?i32 = null,
+    status: ?i32 = null,
+};
+
+/// Partial update (Go uses wrapper fields): fields left null keep their
+/// current values — implemented as read-merge-write so no typed-null
+/// driver params are needed.
+pub fn updateApplet(input: AppletUpdateInput) !bool {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const allocator = core.getAllocator();
+    const current = (try zent.sql_scan.queryOne(
+        AppletRow,
+        allocator,
+        drv,
+        "SELECT id, name, app_id, icon, url, md5, size, version, priority, status, " ++
+            "EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM applets WHERE id = $1",
+        &.{.{ .string = input.id }},
+    )) orelse return false;
+
+    const row = (try zent.sql_scan.queryOne(
+        struct { id: []const u8 },
+        allocator,
+        drv,
+        "UPDATE applets SET name = $2, app_id = $3, icon = $4, url = $5, md5 = $6, " ++
+            "size = $7, version = $8, priority = $9, status = $10 WHERE id = $1 RETURNING id",
+        &.{
+            .{ .string = input.id },
+            .{ .string = input.name orelse current.name },
+            .{ .string = input.app_id orelse current.app_id },
+            .{ .string = input.icon orelse current.icon },
+            .{ .string = input.url orelse current.url },
+            .{ .string = input.md5 orelse current.md5 },
+            .{ .int = input.size orelse current.size },
+            .{ .string = input.version orelse current.version },
+            .{ .int = input.priority orelse current.priority },
+            .{ .int = input.status orelse current.status },
+        },
+    )) orelse return false;
+    return row.id.len > 0;
+}
+
+pub fn deleteApplets(ids: []const []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (ids) |id| {
+        _ = try drv.exec("DELETE FROM applets WHERE id = $1", &.{.{ .string = id }});
+    }
+}
+
+pub fn searchApplets(allocator: std.mem.Allocator, keyword: []const u8, offset: i64, limit: i64) ![]AppletRow {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const pattern = try ipPattern(allocator, keyword);
+    defer allocator.free(pattern);
+    var rows = try zent.sql_scan.queryAll(
+        AppletRow,
+        allocator,
+        drv,
+        "SELECT id, name, app_id, icon, url, md5, size, version, priority, status, " ++
+            "EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM applets " ++
+            "WHERE ($1::text = $2::text OR name ILIKE $3::text OR app_id ILIKE $3::text) " ++
+            "ORDER BY priority ASC, create_time DESC LIMIT $4 OFFSET $5",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern }, .{ .int = limit }, .{ .int = offset } },
+    );
+    return rows.toOwnedSlice();
+}
+
+pub fn countApplets(keyword: []const u8) i64 {
+    const drv = zent_db.getDriver() orelse return 0;
+    const allocator = core.getAllocator();
+    const pattern = ipPattern(allocator, keyword) catch return 0;
+    defer allocator.free(pattern);
+    const row = (zent.sql_scan.queryOne(
+        struct { total: i64 },
+        allocator,
+        drv,
+        "SELECT COUNT(*) AS total FROM applets WHERE ($1::text = $2::text OR name ILIKE $3::text OR app_id ILIKE $3::text)",
+        &.{ .{ .string = keyword }, .{ .string = "" }, .{ .string = pattern } },
+    ) catch return 0) orelse return 0;
+    return row.total;
+}
+
+/// Latest release for a platform: Go sorts by (latest DESC, _id DESC).
+pub fn latestAppVersion(platform: []const u8) ?AppVersion {
+    const drv = zent_db.getDriver() orelse return null;
+    const row = (zent.sql_scan.queryOne(
+        AppVersion,
+        core.getAllocator(),
+        drv,
+        "SELECT id, platform, version AS version_str, url, description, is_force, is_latest, is_hot, " ++
+            "EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM app_versions WHERE platform = $1 " ++
+            "ORDER BY is_latest DESC, id DESC LIMIT 1",
+        &.{.{ .string = platform }},
+    ) catch return null) orelse return null;
+    return row;
+}
+
+// ============================================================
+// Client-config KV (admin set/get/del over client_configs rows)
+// ============================================================
+
+pub const KvRow = struct {
+    key: []const u8,
+    value: []const u8,
+};
+
+pub fn setClientConfigs(entries: []const KvRow) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (entries) |e| {
+        _ = try drv.exec(
+            "INSERT INTO client_configs (key, value, update_time) VALUES ($1, $2, NOW()) " ++
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, update_time = NOW()",
+            &.{ .{ .string = e.key }, .{ .string = e.value } },
+        );
+    }
+}
+
+pub fn deleteClientConfigs(keys: []const []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (keys) |key| {
+        _ = try drv.exec("DELETE FROM client_configs WHERE key = $1", &.{.{ .string = key }});
+    }
+}
+
+/// Admin-visible KV rows (internal toggles such as allow_register stay hidden).
+pub fn getClientConfigMap(allocator: std.mem.Allocator) ![]KvRow {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    var rows = try zent.sql_scan.queryAll(
+        KvRow,
+        allocator,
+        drv,
+        "SELECT key, value FROM client_configs WHERE key NOT IN ('allow_register') ORDER BY key",
+        &.{},
+    );
+    return rows.toOwnedSlice();
+}
+
+// ============================================================
+// Registration / login statistics (chat admin /statistic/*)
+// ============================================================
+
+pub const DayCountRow = struct {
+    day: []const u8,
+    count: i64,
+};
+
+/// Registrations in [start_ms, end_ms] (ms truncated to seconds):
+/// total + per-day counts keyed `YYYY-MM-DD`.
+pub fn newUserCountRange(allocator: std.mem.Allocator, start_ms: i64, end_ms: i64) !struct { total: i64, days: []DayCountRow } {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const start_s = @divTrunc(start_ms, 1000);
+    const end_s = @divTrunc(end_ms, 1000);
+    const total_row = (try zent.sql_scan.queryOne(
+        struct { total: i64 },
+        allocator,
+        drv,
+        "SELECT COUNT(*) AS total FROM users WHERE create_time >= to_timestamp($1) AND create_time < to_timestamp($2) + INTERVAL '1 second'",
+        &.{ .{ .int = start_s }, .{ .int = end_s } },
+    )) orelse return .{ .total = 0, .days = &.{} };
+    var days = try zent.sql_scan.queryAll(
+        DayCountRow,
+        allocator,
+        drv,
+        "SELECT to_char(create_time, 'YYYY-MM-DD') AS day, COUNT(*) AS count FROM users " ++
+            "WHERE create_time >= to_timestamp($1) AND create_time < to_timestamp($2) + INTERVAL '1 second' GROUP BY day ORDER BY day",
+        &.{ .{ .int = start_s }, .{ .int = end_s } },
+    );
+    return .{ .total = total_row.total, .days = try days.toOwnedSlice() };
+}
+
+/// Distinct logged-in users in [start_ms, end_ms] (auth_tokens.created_at
+/// is the login record): total distinct + per-day distinct counts.
+pub fn loginUserCountRange(allocator: std.mem.Allocator, start_ms: i64, end_ms: i64) !struct { total: i64, days: []DayCountRow } {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const start_s = @divTrunc(start_ms, 1000);
+    const end_s = @divTrunc(end_ms, 1000);
+    const total_row = (try zent.sql_scan.queryOne(
+        struct { total: i64 },
+        allocator,
+        drv,
+        "SELECT COUNT(DISTINCT user_id) AS total FROM auth_tokens WHERE created_at >= to_timestamp($1) AND created_at < to_timestamp($2) + INTERVAL '1 second'",
+        &.{ .{ .int = start_s }, .{ .int = end_s } },
+    )) orelse return .{ .total = 0, .days = &.{} };
+    var days = try zent.sql_scan.queryAll(
+        DayCountRow,
+        allocator,
+        drv,
+        "SELECT to_char(created_at, 'YYYY-MM-DD') AS day, COUNT(DISTINCT user_id) AS count FROM auth_tokens " ++
+            "WHERE created_at >= to_timestamp($1) AND created_at < to_timestamp($2) + INTERVAL '1 second' GROUP BY day ORDER BY day",
+        &.{ .{ .int = start_s }, .{ .int = end_s } },
+    );
+    return .{ .total = total_row.total, .days = try days.toOwnedSlice() };
+}

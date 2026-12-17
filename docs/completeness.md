@@ -64,6 +64,15 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   补齐（契约自公开镜像的企业版 proto 核实：DeleteOrganizationUserReq{userID}，
   响应仅 envelope；级联=删全部部门成员关系+删账号（zim 模型下 add 即创建账号，
   对称删除），幂等）。
+- **chat 管理面一批对等端点** ✅（Phase 118，契约自公开 open-im-chat 源码核实）：
+  IP 禁止名单（add/del/search，含 status 0-6 分段过滤）+ 注册/登录执行、
+  用户登录 IP 白名单（add/del/search + 登录执行，Go 语义：配置过名单后仅名单内 IP 可登录）、
+  邀请码（add/gen/del/search + needInvitationCodeRegister 配置门控的注册强制校验与消费）、
+  小程序 applet CRUD、default user/group find、application latest_version、
+  client_config set/del（get 增补 config map 向后兼容）、statistic
+  new_user/login 计数。剩余管理面缺口：多管理员账号体系（/account/add_admin 等，
+  zim 仍是单种子管理员+secret 模型）、import/xlsx、/config 配置中心与 /restart
+  （运维面，zim 已有热加载替代）、bot 服务。
 - **Multipart 分片上传（服务端）** ✅（Phase 111）：`/object/part_size`、
   `/object/initiate_multipart_upload`、`/object/auth_sign` 分片签名扩展、
   `/object/complete_multipart_upload`、`/object/abort_multipart_upload` 已实现并

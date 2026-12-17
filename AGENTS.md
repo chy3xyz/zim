@@ -930,6 +930,29 @@ Edit `config/config.yaml`:
 - 剩余：RTC 媒体面真机部署、open-im-chat 对等、FCM/APNs（证书）、1304（待企业契约）、
   50k+ 多机压测、zmodu #27 原始 hang 持续观察
 
+## Phase 118: open-im-chat 管理面对等一批（IP 限制/邀请码/小程序/最新版本/配置/统计）
+
+- **契约来源**：公开 open-im-chat 源码（go-ref/chat）admin proto + RPC 实现逐项核实，
+  非猜测：IP 禁止 status 分段（0 全/1 双不限/2 仅登录限/3 仅注册限/4 限登录/5 限注册/6 双限）、
+  用户 IP 名单登录语义（配过名单后仅名单内 IP 可登录，CheckLoginForbidden）、
+  邀请码 status（0 全/1 已用/2 未用）、注册门控配置键 needInvitationCodeRegister
+  （client_configs KV，值 1/true/yes 触发，注册成功后原子消费）、latest_version
+  排序（is_latest DESC, id DESC）、统计口径（new_user 按注册日、login 按 auth_tokens
+  distinct 用户，unlogin=总数-登录数）
+- **实现**：migration 020 四表（ip_forbidden/user_ip_limit_login/invitation_codes/applets）；
+  admin persistence 新增全套 CRUD+执行查询（zent 双路惯用模式）；adminapi 新增 15 handler
+  （forbidden ip/user 各 add/del/search、invitation add/gen/del/search、applet
+  add/del/update/search、default find×2、latest_version、client_config set/del、
+  statistic new_user/login count）；/client_config/get 增补 config map（保留 version
+  字段向后兼容，排除 allow_register 内部键）；执行面接 account 登录/注册 handler
+  （getRealIp 取 IP，unknown 时跳过IP 检查，注册强制码在创建前校验、成功后消费）
+- **验证**：新增 parity 集成测试覆盖全链路（IP 禁止注册/登录双拒、用户 IP 白名单内放行
+  名单外拒、邀请码生成/添加查重/门控注册/消费后复用拒/搜索已用状态、applet 部分更新
+  保留未传字段、latest 标记优先、client_config set/get/del、双统计计数），121/121 全过；
+  ci.sh 十一门禁全绿
+- 剩余管理面（登记待后续批）：多管理员账号 CRUD（/account/add_admin 等，现单种子模型）、
+  import/xlsx、/config 配置中心与 /restart（zim 热加载已覆盖运维面）、bot 服务
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
