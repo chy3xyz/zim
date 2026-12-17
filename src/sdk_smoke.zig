@@ -82,12 +82,138 @@ pub fn main(init: std.process.Init) !void {
         .creatorUserID = uid_a,
         .memberUserIDs = &.{uid_b},
     }, a.token);
-    const note = (try b.recvNotificationPush()) orelse return error.NoNotificationPush;
-    defer note.freeDecoded(allocator);
-    if (note.content_type != 1501) return error.NotificationTypeMismatch;
-    std.debug.print("ZIG SDK NOTIFY PASS (2001 notificationMsgs, ct={d})\n", .{note.content_type});
+    // 1501 (created) and 1509 (member joined) tips race on the async bus;
+    // wait for the 1501 specifically instead of assuming arrival order.
+    try expectNotify(&b, allocator, 1501, "GROUPCREATED 1501");
+
+    // ── System-notification wiring (Phase 112): each step triggers one
+    // tip type and asserts it on the receiving client's notification
+    // queue. expectNotify skips unrelated queued tips (group tips fan
+    // out to every member, so queues legitimately interleave).
+    try postOk(allocator, io, api_port, "/group/set_group_info", .{
+        .groupID = gid,
+        .groupName = "sdk notify renamed",
+    }, a.token);
+    try expectNotify(&b, allocator, 1502, "GROUPINFO 1502");
+
+    try postOk(allocator, io, api_port, "/group/mute_group", .{
+        .groupID = gid,
+    }, a.token);
+    try expectNotify(&b, allocator, 1514, "GROUPMUTE 1514");
+    try postOk(allocator, io, api_port, "/group/cancel_mute_group", .{
+        .groupID = gid,
+    }, a.token);
+    try expectNotify(&b, allocator, 1515, "GROUPUNMUTE 1515");
+
+    try postOk(allocator, io, api_port, "/group/set_group_member_info", .{
+        .groupID = gid,
+        .userID = uid_b,
+        .nickname = "bee",
+    }, a.token);
+    try expectNotify(&b, allocator, 1516, "MEMBERINFO 1516");
+
+    // Late friend flow: 1203 to the target, then 1201 to the requester
+    // and 1204 to BOTH sides on accept.
+    const uid_d = try std.fmt.allocPrint(allocator, "zig_sdk_d_{s}", .{stamp});
+    defer allocator.free(uid_d);
+    var d = sdk.Client.init(allocator, io, host, api_port, ws_port);
+    defer d.deinit();
+    try d.register(uid_d, "test1234");
+    try d.login(uid_d, "test1234");
+    try d.connect();
+    try postOk(allocator, io, api_port, "/friend/add_friend", .{
+        .fromUserID = uid_a,
+        .toUserID = uid_d,
+        .reqMsg = "late friend",
+    }, a.token);
+    try expectNotify(&d, allocator, 1203, "FRIENDREQ 1203");
+    try postOk(allocator, io, api_port, "/friend/add_friend_response", .{
+        .fromUserID = uid_a,
+        .toUserID = uid_d,
+        .handleResult = 1,
+    }, d.token);
+    try expectNotify(&a, allocator, 1201, "FRIENDAPPROVED 1201");
+    try expectNotify(&a, allocator, 1204, "FRIENDADDED 1204 (requester)");
+    try expectNotify(&d, allocator, 1204, "FRIENDADDED 1204 (target)");
+
+    // Remark self-tip (1206) on the owner.
+    try postOk(allocator, io, api_port, "/friend/set_friend_remark", .{
+        .ownerUserID = uid_a,
+        .friendUserID = uid_b,
+        .remark = "buddy",
+    }, a.token);
+    try expectNotify(&a, allocator, 1206, "REMARK 1206");
+
+    // Conversation-change self-tip (1300) via set_conversations.
+    const si_conv = try std.fmt.allocPrint(allocator, "si_{s}_{s}", .{ uid_a, uid_b });
+    defer allocator.free(si_conv);
+    try postOk(allocator, io, api_port, "/conversation/set_conversations", .{
+        .ownerUserID = uid_a,
+        .conversations = &.{.{ .conversationID = si_conv, .isPinned = true }},
+    }, a.token);
+    try expectNotify(&a, allocator, 1300, "CONVCHANGE 1300");
+
+    // Third member C: invite (1509) then kick (1508) asserted on C.
+    const uid_c = try std.fmt.allocPrint(allocator, "zig_sdk_c_{s}", .{stamp});
+    defer allocator.free(uid_c);
+    var c = sdk.Client.init(allocator, io, host, api_port, ws_port);
+    defer c.deinit();
+    try c.register(uid_c, "test1234");
+    try c.login(uid_c, "test1234");
+    try c.connect();
+    try postOk(allocator, io, api_port, "/group/invite_user_to_group", .{
+        .groupID = gid,
+        .invitedUserIDs = &.{uid_c},
+    }, a.token);
+    try expectNotify(&c, allocator, 1509, "INVITED 1509");
+    try postOk(allocator, io, api_port, "/group/kick_group", .{
+        .groupID = gid,
+        .kickedUserIDs = &.{uid_c},
+    }, a.token);
+    try expectNotify(&c, allocator, 1508, "KICKED 1508");
+
+    // Dismiss: remaining members receive 1511.
+    try postOk(allocator, io, api_port, "/group/dismiss_group", .{
+        .groupID = gid,
+    }, a.token);
+    try expectNotify(&b, allocator, 1511, "DISMISS 1511");
+
+    // Blacklist self-tips (1207/1208) land on the owner's own client.
+    try postOk(allocator, io, api_port, "/friend/add_black", .{
+        .ownerUserID = uid_a,
+        .blockUserID = uid_b,
+    }, a.token);
+    try expectNotify(&a, allocator, 1207, "BLACKADD 1207");
+    try postOk(allocator, io, api_port, "/friend/remove_black", .{
+        .ownerUserID = uid_a,
+        .blockUserID = uid_b,
+    }, a.token);
+    try expectNotify(&a, allocator, 1208, "BLACKDEL 1208");
+
+    // Profile update self-tip (1303) for other-device sync.
+    try postOk(allocator, io, api_port, "/user/update_user_info", .{
+        .userID = uid_a,
+        .nickname = "A Renamed",
+    }, a.token);
+    try expectNotify(&a, allocator, 1303, "USERINFO 1303");
 
     std.debug.print("ZIG SDK E2E PASS\n", .{});
+}
+
+/// Read notification pushes on `client` until one carries `want_ct`
+/// (bounded skip budget for legitimately interleaved group tips).
+fn expectNotify(client: *sdk.Client, allocator: std.mem.Allocator, want_ct: i32, label: []const u8) !void {
+    var tries: usize = 0;
+    while (tries < 16) : (tries += 1) {
+        const note = (try client.recvNotificationPush()) orelse return error.NoNotificationPush;
+        defer note.freeDecoded(allocator);
+        if (note.content_type == want_ct) {
+            std.debug.print("ZIG SDK NOTIFY {s} PASS (ct={d})\n", .{ label, want_ct });
+            return;
+        }
+    }
+    std.debug.print("ZIG SDK NOTIFY {s} FAIL (wanted ct={d})\n", .{ label, want_ct });
+    return error.NotificationTypeMismatch;
 }
 
 fn postOk(

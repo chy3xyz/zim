@@ -634,6 +634,33 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
                         .has_read_seq = if (options.is_unread_count) 0 else msg.seq,
                     });
                 }
+                // An explicit non-member receiver (kicked/quit/dismissed
+                // user) must still get the tip in their n_<group> box.
+                if (msg.receiver_id.len > 0) {
+                    var already = false;
+                    for (members) |m| {
+                        if (std.mem.eql(u8, m.user_id, msg.receiver_id)) {
+                            already = true;
+                            break;
+                        }
+                    }
+                    if (!already) {
+                        try batch.append(allocator, .{
+                            .owner_user_id = msg.receiver_id,
+                            .conversation_id = msg.conversation_id,
+                            .conversation_type = 3,
+                            .user_id = "",
+                            .group_id = msg.group_id,
+                            .latest_msg = latest_msg_json,
+                            .latest_send_time = msg.send_time,
+                            .latest_send_id = msg.sender_id,
+                            .latest_content_type = ct,
+                            .max_seq = msg.seq,
+                            .group_at_type = 0,
+                            .has_read_seq = if (options.is_unread_count) 0 else msg.seq,
+                        });
+                    }
+                }
                 try conv_pers.upsertWithLatestBatch(tx, batch.items);
                 return;
             }
@@ -732,6 +759,33 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
                         .group_at_type = 0,
                         .has_read_seq = if (options.is_unread_count) 0 else msg.seq,
                     });
+                }
+                // Twin of syncConversationTx: explicit non-member receivers
+                // (kicked/quit/dismissed) still get the tip.
+                if (msg.receiver_id.len > 0) {
+                    var already = false;
+                    for (members) |m| {
+                        if (std.mem.eql(u8, m.user_id, msg.receiver_id)) {
+                            already = true;
+                            break;
+                        }
+                    }
+                    if (!already) {
+                        try upserts.append(allocator, .{
+                            .owner_user_id = msg.receiver_id,
+                            .conversation_id = msg.conversation_id,
+                            .conversation_type = 3,
+                            .user_id = "",
+                            .group_id = msg.group_id,
+                            .latest_msg = latest_msg_json,
+                            .latest_send_time = msg.send_time,
+                            .latest_send_id = msg.sender_id,
+                            .latest_content_type = ct,
+                            .max_seq = msg.seq,
+                            .group_at_type = 0,
+                            .has_read_seq = if (options.is_unread_count) 0 else msg.seq,
+                        });
+                    }
                 }
                 try conv_pers.upsertWithLatestBatchZent(tx.tx, upserts.items);
                 return;

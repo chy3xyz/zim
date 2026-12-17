@@ -775,7 +775,7 @@ pub fn handleKickFromGroup(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
     };
     try ensureGroupAdmin(ctx, req.groupID);
     for (req.kickedUserIDs) |uid| {
-        _ = group_mod.removeMember(req.groupID, uid) catch |err| {
+        _ = group_mod.kickMember(req.groupID, uid) catch |err| {
             return sendFail(ctx, core.ErrorCode.kick_from_group, @errorName(err));
         };
     }

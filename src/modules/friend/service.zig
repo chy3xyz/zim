@@ -121,7 +121,14 @@ pub const FriendService = struct {
     }
 
     pub fn setFriendRemark(self: *FriendService, owner_user_id: []const u8, friend_user_id: []const u8, remark: []const u8) !bool {
-        return try self.pers.setRemark(owner_user_id, friend_user_id, remark);
+        const result = try self.pers.setRemark(owner_user_id, friend_user_id, remark);
+        if (result) {
+            const eb = event_bus_mod.getEventBus();
+            const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"owner\":\"{s}\",\"friend\":\"{s}\"}}", .{ owner_user_id, friend_user_id });
+            defer core.getAllocator().free(payload);
+            eb.emit(.friend_remark_set, "friend", payload);
+        }
+        return result;
     }
 
     pub fn updateFriend(self: *FriendService, owner_user_id: []const u8, friend_user_id: []const u8, remark: ?[]const u8, is_pinned: ?bool, ex: ?[]const u8) !bool {

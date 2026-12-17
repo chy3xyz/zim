@@ -83,6 +83,10 @@ pub fn removeMember(group_id: []const u8, user_id: []const u8) !bool {
     return try g_service.?.removeMember(group_id, user_id);
 }
 
+pub fn kickMember(group_id: []const u8, user_id: []const u8) !bool {
+    return try g_service.?.kickMember(group_id, user_id);
+}
+
 pub fn setMemberRole(group_id: []const u8, user_id: []const u8, role: MemberRole) !bool {
     return try g_service.?.setMemberRole(group_id, user_id, role);
 }

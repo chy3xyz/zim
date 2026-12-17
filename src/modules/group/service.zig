@@ -115,6 +115,26 @@ pub const GroupService = struct {
         return result;
     }
 
+    /// Admin/owner kick: same membership removal as quit, but the event
+    /// carries `kicked:true` so notification fan-out sends the 1508
+    /// member-kicked tip (with kickedUserIDList) instead of 1504 quit.
+    /// The before-webhook keeps the pre-existing quit name (the kick
+    /// handler historically funnelled through removeMember).
+    pub fn kickMember(self: *GroupService, group_id: []const u8, user_id: []const u8) !bool {
+        const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\",\"userID\":\"{s}\"}}", .{ group_id, user_id });
+        defer core.getAllocator().free(wh_payload);
+        try webhook.callBefore("before_quit_group", wh_payload);
+
+        const result = try self.pers.removeMember(group_id, user_id);
+        if (result) {
+            const eb = event_bus_mod.getEventBus();
+            const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"group_id\":\"{s}\",\"user_id\":\"{s}\",\"kicked\":true}}", .{ group_id, user_id });
+            defer core.getAllocator().free(payload);
+            eb.emit(.group_member_left, "group", payload);
+        }
+        return result;
+    }
+
     pub fn setMemberRole(self: *GroupService, group_id: []const u8, user_id: []const u8, role: model.MemberRole) !bool {
         const result = try self.pers.setMemberRole(group_id, user_id, role);
         if (result) {
@@ -165,13 +185,38 @@ pub const GroupService = struct {
         defer core.getAllocator().free(wh_payload);
         try webhook.callBefore("before_dismiss_group", wh_payload);
 
+        // Snapshot members BEFORE the dismiss transaction deletes them:
+        // the 1511 tip fan-out needs the ex-member list (nobody is a
+        // member anymore once the event fires).
+        const members_before = self.pers.getMembers(core.getAllocator(), group_id) catch &[_]model.GroupMember{};
+        defer {
+            for (members_before) |m| {
+                const a = core.getAllocator();
+                a.free(m.group_id);
+                a.free(m.user_id);
+                a.free(m.nickname);
+                a.free(m.face_url);
+                a.free(m.inviter_user_id);
+                a.free(m.operator_user_id);
+                a.free(m.ex);
+            }
+            if (members_before.len > 0) core.getAllocator().free(members_before);
+        }
+
         const result = self.pers.dismiss(group_id);
         if (result) {
             const eb = event_bus_mod.getEventBus();
-            if (std.fmt.allocPrint(core.getAllocator(), "{{\"group_id\":\"{s}\"}}", .{group_id})) |payload| {
-                defer core.getAllocator().free(payload);
+            var member_ids = std.ArrayList([]const u8).empty;
+            defer member_ids.deinit(core.getAllocator());
+            for (members_before) |m| member_ids.append(core.getAllocator(), m.user_id) catch {};
+            const payload = std.json.Stringify.valueAlloc(core.getAllocator(), .{
+                .group_id = group_id,
+                .members = member_ids.items,
+            }, .{}) catch "";
+            defer if (payload.len > 0) core.getAllocator().free(payload);
+            if (payload.len > 0) {
                 eb.emit(.group_deleted, "group", payload);
-            } else |_| {}
+            }
         }
         return result;
     }
@@ -251,11 +296,22 @@ pub const GroupService = struct {
     }
 
     pub fn muteGroup(self: *GroupService, group_id: []const u8) !bool {
-        return try self.pers.muteGroup(group_id, true);
+        const result = try self.pers.muteGroup(group_id, true);
+        if (result) emitGroupMute(group_id, true);
+        return result;
     }
 
     pub fn cancelMuteGroup(self: *GroupService, group_id: []const u8) !bool {
-        return try self.pers.muteGroup(group_id, false);
+        const result = try self.pers.muteGroup(group_id, false);
+        if (result) emitGroupMute(group_id, false);
+        return result;
+    }
+
+    fn emitGroupMute(group_id: []const u8, muted: bool) void {
+        const eb = event_bus_mod.getEventBus();
+        const payload = std.fmt.allocPrint(core.getAllocator(), "{{\"group_id\":\"{s}\",\"muted\":{s}}}", .{ group_id, if (muted) "true" else "false" }) catch return;
+        defer core.getAllocator().free(payload);
+        eb.emit(.group_muted, "group", payload);
     }
 
     pub fn muteMember(self: *GroupService, group_id: []const u8, user_id: []const u8, mute_end_time: i64) !bool {
@@ -274,7 +330,15 @@ pub const GroupService = struct {
         const wh_payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"groupID\":\"{s}\",\"userID\":\"{s}\"}}", .{ group_id, user_id });
         defer core.getAllocator().free(wh_payload);
         try webhook.callBefore("before_set_group_member_info", wh_payload);
-        return try self.pers.setMemberInfo(group_id, user_id, nickname, face_url, role_level, ex);
+
+        const result = try self.pers.setMemberInfo(group_id, user_id, nickname, face_url, role_level, ex);
+        if (result) {
+            const eb = event_bus_mod.getEventBus();
+            const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"group_id\":\"{s}\",\"user_id\":\"{s}\"}}", .{ group_id, user_id });
+            defer core.getAllocator().free(payload);
+            eb.emit(.group_member_info_changed, "group", payload);
+        }
+        return result;
     }
 
     pub fn deleteGroupRequest(self: *GroupService, user_id: []const u8, group_id: []const u8) !bool {

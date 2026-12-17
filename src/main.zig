@@ -165,6 +165,25 @@ fn onMessageSent(ev: core.Event) void {
                         remote.append(allocator, member.user_id) catch {};
                     }
                 }
+                // Explicit non-member receiver (kicked/quit/dismissed tip):
+                // delivery targets members ∪ {receiver_id}, mirroring the
+                // conversation-sync recipient set in message/service.zig.
+                if (receiver_id.len > 0) {
+                    var is_member = false;
+                    for (members) |member| {
+                        if (std.mem.eql(u8, member.user_id, receiver_id)) {
+                            is_member = true;
+                            break;
+                        }
+                    }
+                    if (!is_member) {
+                        if (ws_module.hasLocalClient(receiver_id)) {
+                            ws_module.pushNotificationProtobuf(receiver_id, conversation_id, msg_data);
+                        } else if (ws_fanout.isEnabled()) {
+                            remote.append(allocator, receiver_id) catch {};
+                        }
+                    }
+                }
                 if (ws_fanout.isEnabled() and remote.items.len > 0) {
                     ws_fanout.publishNotification(conversation_id, server_msg_id, remote.items, msg_data);
                 }
@@ -273,10 +292,6 @@ fn onMessageDeleted(ev: core.Event) void {
     core.logInfo("[EventBus] Message deleted: {s}", .{ev.payload});
 }
 
-fn onConversationCreated(ev: core.Event) void {
-    core.logInfo("[EventBus] Conversation created: {s}", .{ev.payload});
-}
-
 fn payloadField(obj: std.json.ObjectMap, name: []const u8) []const u8 {
     const v = obj.get(name) orelse return "";
     return switch (v) {
@@ -335,12 +350,29 @@ fn onGroupMemberLeft(ev: core.Event) void {
     const gid = payloadField(obj, "group_id");
     const uid = payloadField(obj, "user_id");
     if (gid.len == 0 or uid.len == 0) return;
-    const content = std.json.Stringify.valueAlloc(allocator, .{
-        .groupID = gid,
-        .quitUserID = uid,
-    }, .{}) catch return;
-    defer allocator.free(content);
-    sendTip(uid, "", gid, .member_quit, content);
+    // Kicked members get the dedicated 1508 tip (kickedUserIDList shape the
+    // client switch reads); plain quits keep the 1504 quitUserID shape.
+    const kicked = if (obj.get("kicked")) |v| switch (v) {
+        .bool => |b| b,
+        else => false,
+    } else false;
+    if (kicked) {
+        const content = std.json.Stringify.valueAlloc(allocator, .{
+            .groupID = gid,
+            .kickedUserIDList = [_][]const u8{uid},
+        }, .{}) catch return;
+        defer allocator.free(content);
+        // recv=uid: the kicked user is no longer a member, so the tip
+        // must name them explicitly to reach their n_<group> box.
+        sendTip(uid, uid, gid, .member_kicked, content);
+    } else {
+        const content = std.json.Stringify.valueAlloc(allocator, .{
+            .groupID = gid,
+            .quitUserID = uid,
+        }, .{}) catch return;
+        defer allocator.free(content);
+        sendTip(uid, uid, gid, .member_quit, content);
+    }
 }
 
 fn onGroupMemberRoleChanged(ev: core.Event) void {
@@ -421,6 +453,33 @@ fn onFriendRequested(ev: core.Event) void {
 fn onFriendAccepted(ev: core.Event) void {
     core.logInfo("[EventBus] Friend accepted: {s}", .{ev.payload});
     friendResultTip(ev, .friend_approved, 1);
+    // 1204 FriendAdded goes to BOTH parties (the client fires its
+    // friendAdded listener on it); 1201 above covers the applicant's
+    // application-approved tip. Tips are sequential inserts, so each
+    // side's queue sees its own 1204 exactly once.
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const from = payloadField(obj, "from");
+    const to = payloadField(obj, "to");
+    if (from.len == 0 or to.len == 0) return;
+    const c1 = std.json.Stringify.valueAlloc(allocator, .{
+        .fromUserID = from,
+        .toUserID = to,
+        .ownerUserID = from,
+        .friendUserID = to,
+    }, .{}) catch return;
+    defer allocator.free(c1);
+    sendTip(from, to, "", .friend_added, c1);
+    const c2 = std.json.Stringify.valueAlloc(allocator, .{
+        .fromUserID = from,
+        .toUserID = to,
+        .ownerUserID = to,
+        .friendUserID = from,
+    }, .{}) catch return;
+    defer allocator.free(c2);
+    sendTip(to, from, "", .friend_added, c2);
 }
 
 fn onFriendDeclined(ev: core.Event) void {
@@ -465,10 +524,141 @@ fn onFriendDeleted(ev: core.Event) void {
 
 fn onBlackAdded(ev: core.Event) void {
     core.logInfo("[EventBus] User blacklisted: {s}", .{ev.payload});
+    blackTip(ev, .black_added);
 }
 
 fn onBlackRemoved(ev: core.Event) void {
     core.logInfo("[EventBus] User removed from blacklist: {s}", .{ev.payload});
+    blackTip(ev, .black_deleted);
+}
+
+/// Blacklist tips are delivered to the OWNER (self-tip): the client's
+/// 1207/1208 handler mirrors the entry into its local blacks table keyed
+/// by its own user id, so the tip must land on the actor's devices.
+fn blackTip(ev: core.Event, content_type: message.ContentType) void {
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const owner = payloadField(obj, "owner");
+    const block = payloadField(obj, "block");
+    if (owner.len == 0 or block.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .ownerUserID = owner,
+        .friendUserID = block,
+        .blockUserID = block,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(owner, owner, "", content_type, content);
+}
+
+fn onUserUpdated(ev: core.Event) void {
+    core.logInfo("[EventBus] User updated: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const user_id = payloadField(parsed.value.object, "user_id");
+    if (user_id.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{ .userID = user_id }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(user_id, user_id, "", .user_info_updated, content);
+}
+
+fn onFriendRemarkSet(ev: core.Event) void {
+    core.logInfo("[EventBus] Friend remark set: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const owner = payloadField(obj, "owner");
+    const friend_id = payloadField(obj, "friend");
+    if (owner.len == 0 or friend_id.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .ownerUserID = owner,
+        .friendUserID = friend_id,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(owner, owner, "", .friend_remark_set, content);
+}
+
+fn onGroupDeleted(ev: core.Event) void {
+    core.logInfo("[EventBus] Group deleted: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    if (gid.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{ .groupID = gid }, .{}) catch return;
+    defer allocator.free(content);
+    // The dismiss transaction already deleted every membership row, so
+    // the member list rides in the event payload (snapshotted pre-delete
+    // by the group service). One direct tip per ex-member: each lands in
+    // that member's n_<group> conversation, mirroring the kicked path.
+    if (obj.get("members")) |mv| {
+        if (mv == .array) {
+            for (mv.array.items) |item| {
+                if (item != .string or item.string.len == 0) continue;
+                sendTip("", item.string, gid, .group_dismissed, content);
+            }
+            return;
+        }
+    }
+    sendTip("", "", gid, .group_dismissed, content);
+}
+
+fn onGroupMuted(ev: core.Event) void {
+    core.logInfo("[EventBus] Group muted changed: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    if (gid.len == 0) return;
+    const muted = if (obj.get("muted")) |v| switch (v) {
+        .bool => |b| b,
+        else => false,
+    } else false;
+    const content = std.json.Stringify.valueAlloc(allocator, .{ .groupID = gid }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip("", "", gid, if (muted) .group_muted else .group_cancel_muted, content);
+}
+
+fn onGroupMemberInfoChanged(ev: core.Event) void {
+    core.logInfo("[EventBus] Group member info changed: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const gid = payloadField(obj, "group_id");
+    const uid = payloadField(obj, "user_id");
+    if (gid.len == 0 or uid.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .groupID = gid,
+        .userID = uid,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(uid, "", gid, .group_member_info_set, content);
+}
+
+/// 1300 ConversationChange self-tips for user-initiated conversation
+/// create/update/delete (set_conversations path; the per-message sync
+/// upserts go through persistence directly and never emit these).
+fn onConversationChanged(ev: core.Event) void {
+    core.logInfo("[EventBus] Conversation changed: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const owner = payloadField(obj, "owner");
+    const cid = payloadField(obj, "conversation_id");
+    if (owner.len == 0 or cid.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .userID = owner,
+        .conversationID = cid,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(owner, owner, "", .conversation_change, content);
 }
 
 fn subscribeEvents() !void {
@@ -481,19 +671,26 @@ fn subscribeEvents() !void {
     try eb.subscribeAsync(.message_sent, onMessageSent, "push");
     try eb.subscribeAsync(.message_recalled, onMessageRecalled, "push");
     try eb.subscribe(.message_deleted, onMessageDeleted, "push");
-    try eb.subscribe(.conversation_created, onConversationCreated, "gateway");
+    try eb.subscribeAsync(.conversation_created, onConversationChanged, "gateway");
+    try eb.subscribeAsync(.conversation_updated, onConversationChanged, "gateway");
+    try eb.subscribeAsync(.conversation_deleted, onConversationChanged, "gateway");
+    try eb.subscribeAsync(.user_updated, onUserUpdated, "gateway");
     try eb.subscribeAsync(.group_created, onGroupCreated, "gateway");
     try eb.subscribeAsync(.group_member_joined, onGroupMemberJoined, "gateway");
     try eb.subscribeAsync(.group_member_left, onGroupMemberLeft, "gateway");
     try eb.subscribeAsync(.group_member_role_changed, onGroupMemberRoleChanged, "gateway");
     try eb.subscribeAsync(.group_updated, onGroupUpdated, "gateway");
+    try eb.subscribeAsync(.group_deleted, onGroupDeleted, "gateway");
+    try eb.subscribeAsync(.group_muted, onGroupMuted, "gateway");
+    try eb.subscribeAsync(.group_member_info_changed, onGroupMemberInfoChanged, "gateway");
     try eb.subscribeAsync(.group_member_muted, onGroupMemberMuted, "gateway");
     try eb.subscribeAsync(.friend_requested, onFriendRequested, "gateway");
     try eb.subscribeAsync(.friend_accepted, onFriendAccepted, "gateway");
     try eb.subscribeAsync(.friend_declined, onFriendDeclined, "gateway");
     try eb.subscribeAsync(.friend_deleted, onFriendDeleted, "gateway");
-    try eb.subscribe(.black_added, onBlackAdded, "gateway");
-    try eb.subscribe(.black_removed, onBlackRemoved, "gateway");
+    try eb.subscribeAsync(.friend_remark_set, onFriendRemarkSet, "gateway");
+    try eb.subscribeAsync(.black_added, onBlackAdded, "gateway");
+    try eb.subscribeAsync(.black_removed, onBlackRemoved, "gateway");
 
     // Complete After-callback matrix: every emitted event is eligible for
     // external webhook delivery (actual delivery still gated by config).

@@ -1706,6 +1706,103 @@ test "security: group mutations require owner/admin role" {
     try std.testing.expect(std.mem.indexOf(u8, owner_dismiss.body, "\"errCode\":0") != null);
 }
 
+test "notifications: kick/mute/member-info/remark emits carry tip payloads" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const Capture = struct {
+        var alloc: std.mem.Allocator = undefined;
+        var enabled: bool = false;
+        var left: ?[]u8 = null;
+        var muted: ?[]u8 = null;
+        var member_info: ?[]u8 = null;
+        var remark: ?[]u8 = null;
+
+        fn store(slot: *?[]u8, payload: []const u8) void {
+            if (!enabled) return;
+            if (slot.*) |old| alloc.free(old);
+            slot.* = alloc.dupe(u8, payload) catch null;
+        }
+        fn onLeft(ev: core.Event) void {
+            store(&left, ev.payload);
+        }
+        fn onMuted(ev: core.Event) void {
+            store(&muted, ev.payload);
+        }
+        fn onMemberInfo(ev: core.Event) void {
+            store(&member_info, ev.payload);
+        }
+        fn onRemark(ev: core.Event) void {
+            store(&remark, ev.payload);
+        }
+        fn reset() void {
+            enabled = false;
+            if (left) |p| alloc.free(p);
+            if (muted) |p| alloc.free(p);
+            if (member_info) |p| alloc.free(p);
+            if (remark) |p| alloc.free(p);
+            left = null;
+            muted = null;
+            member_info = null;
+            remark = null;
+        }
+    };
+    Capture.alloc = allocator;
+    const eb = core.getEventBus();
+    try eb.subscribe(.group_member_left, Capture.onLeft, "test-notify");
+    try eb.subscribe(.group_muted, Capture.onMuted, "test-notify");
+    try eb.subscribe(.group_member_info_changed, Capture.onMemberInfo, "test-notify");
+    try eb.subscribe(.friend_remark_set, Capture.onRemark, "test-notify");
+    Capture.enabled = true;
+    defer Capture.reset();
+
+    const group_mod = @import("modules/group.zig");
+    const friend_mod = @import("modules/friend.zig");
+    const arena = ctx.arena_ptr.allocator();
+    const owner = try ctx.register("ntf_owner");
+    const member = try ctx.register("ntf_member");
+    const third = try ctx.register("ntf_third");
+    const gid = try std.fmt.allocPrint(arena, "ntf_{d}", .{ctx.suffix});
+    _ = try group_mod.createGroup(.{
+        .group_id = gid,
+        .group_name = "notify group",
+        .creator_user_id = owner,
+        .member_user_ids = &.{ member, third },
+    });
+
+    // Kick: distinct event payload (kicked:true) driving the 1508 tip.
+    try std.testing.expect(try group_mod.kickMember(gid, third));
+    try std.testing.expect(group_mod.getMember(gid, third) == null);
+    try std.testing.expect(Capture.left != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.left.?, "\"kicked\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.left.?, third) != null);
+
+    // Whole-group mute on/off events (1514/1515 tips).
+    try std.testing.expect(try group_mod.muteGroup(gid));
+    try std.testing.expect(Capture.muted != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.muted.?, "\"muted\":true") != null);
+    try std.testing.expect(try group_mod.cancelMuteGroup(gid));
+    try std.testing.expect(std.mem.indexOf(u8, Capture.muted.?, "\"muted\":false") != null);
+
+    // Member info change (1516 tip).
+    try std.testing.expect(try group_mod.setGroupMemberInfo(gid, member, "nick", null, null, null));
+    try std.testing.expect(Capture.member_info != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.member_info.?, member) != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.member_info.?, gid) != null);
+
+    // Friend remark (1206 self-tip on the owner).
+    _ = try friend_mod.sendFriendRequest(owner, member, "hi");
+    try friend_mod.respondFriendRequest(owner, member, true, "");
+    try std.testing.expect(try friend_mod.setFriendRemark(owner, member, "buddy"));
+    try std.testing.expect(Capture.remark != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.remark.?, owner) != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.remark.?, member) != null);
+
+    _ = group_mod.dismissGroup(gid) catch {};
+    _ = friend_mod.deleteFriend(owner, member) catch {};
+}
+
 test "incremental sync: version log reports friend insert and delete" {
     const allocator = std.testing.allocator;
     var ctx = IntegrationCtx.init(allocator) orelse return;

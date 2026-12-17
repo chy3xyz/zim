@@ -48,6 +48,9 @@ pub fn afterEventName(event: core.Event) []const u8 {
         .friend_deleted => "after_delete_friend",
         .black_added => "after_add_black",
         .black_removed => "after_remove_black",
+        .friend_remark_set => "after_set_friend_remark",
+        .group_muted => "after_mute_group",
+        .group_member_info_changed => "after_set_group_member_info",
     };
 }
 
