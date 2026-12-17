@@ -92,9 +92,24 @@ for _ in $(seq 1 40); do
   if grep -q '"event":"zim_comet_ready"' "$LOG_COMET" 2>/dev/null; then break; fi
   sleep 0.5
 done
-grep -q '"event":"zim_comet_ready"' "$LOG_COMET" || {
+grep '"event":"zim_comet_ready"' "$LOG_COMET" || {
   echo "zim-comet did not come up"
   tail -20 "$LOG_COMET" || true
+  exit 1
+}
+# HTTP probe surface: /ready must answer (bus + token DB path) on 10200.
+for _ in $(seq 1 40); do
+  if curl -sf http://127.0.0.1:10200/ready >/dev/null 2>&1; then break; fi
+  sleep 0.5
+done
+curl -sf http://127.0.0.1:10200/ready >/dev/null 2>&1 || {
+  echo "zim-comet /ready never answered on 10200"
+  tail -20 "$LOG_COMET" || true
+  exit 1
+}
+curl -sf http://127.0.0.1:10200/health >/dev/null 2>&1 || { echo "zim-comet /health failed"; exit 1; }
+curl -sf http://127.0.0.1:10200/metrics 2>/dev/null | grep -q "^zim_ws_connections " || {
+  echo "zim-comet /metrics missing zim_ws_connections series"
   exit 1
 }
 grep -q '"role":"comet"' "$LOG_COMET" || { echo "comet did not take the comet role"; grep ws_bus "$LOG_COMET" || true; exit 1; }

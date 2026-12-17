@@ -28,6 +28,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const zmodu = @import("zmodu");
 const config_mod = @import("modules/config.zig");
 const db_mod = @import("modules/db_postgres.zig");
 const auth_mod = @import("modules/auth.zig");
@@ -101,11 +102,18 @@ pub fn main(init: std.process.Init) !void {
 
     try conn.startServer(io, allocator, cfg.gateway.ws_port);
 
+    // HTTP probe/metrics surface (skipped when http_port is 0 or collides
+    // with the WS port). Registered last so its defer (stopped first, LIFO)
+    // still outlives the handlers' conn/fanout/db dependencies.
+    try startCometHttp(io, allocator, cfg.gateway.http_port);
+    defer stopCometHttp();
+
     core.logJson(.{
         .event = "zim_comet_ready",
         .node = fanout.nodeId(),
         .logic_node = cfg.gateway.ws_logic_node,
         .ws_port = cfg.gateway.ws_port,
+        .http_port = cfg.gateway.http_port,
     });
 
     // Stateless until killed (see header). 1 s cadence keeps shutdown
@@ -244,4 +252,105 @@ fn cometBinaryFrame(client: *WSClient, message: []const u8) void {
 fn stringField(obj: std.json.ObjectMap, name: []const u8) []const u8 {
     const v = obj.get(name) orelse return "";
     return if (v == .string) v.string else "";
+}
+
+// ── HTTP probe/metrics surface ───────────────────────────────────────────
+//
+// A comet has no API routes, but load balancers and Prometheus still need
+// to see it: /live + /health (process up), /ready (bus transport active
+// AND the token-read DB path answers — a comet that cannot validate
+// handshakes must not receive traffic), /metrics (connection gauge + the
+// fanout bus outbox series). Real HTTP status codes, not the OpenIM
+// envelope: probes read the status line.
+
+var g_http_server: ?zmodu.http.Server = null;
+var g_http_thread: ?std.Thread = null;
+var g_http_metrics_token: []const u8 = "";
+
+fn startCometHttp(io: std.Io, allocator: std.mem.Allocator, port: u16) !void {
+    const cfg = config_mod.getConfig();
+    if (port == 0 or port == cfg.gateway.ws_port) {
+        core.logJson(.{ .event = "zim_comet_http_skipped", .port = port, .reason = "http_port is 0 or equals ws_port" });
+        return;
+    }
+    g_http_metrics_token = cfg.metrics.token;
+    g_http_server = zmodu.http.Server.initWithConfig(io, allocator, .{
+        .port = port,
+        .max_connections = 256,
+    });
+    var server = &g_http_server.?;
+    const State = struct {};
+    var state = State{};
+    var router = zmodu.http.Router(State).init(io, allocator, server, &state);
+    var scoped = router.scope("");
+    try scoped.get("/health", &handleHealth, null);
+    try scoped.get("/live", &handleHealth, null);
+    try scoped.get("/ready", &handleReady, null);
+    try scoped.get("/metrics", &handleMetrics, null);
+    g_http_thread = try server.runInBackground();
+    core.logJson(.{ .event = "zim_comet_http_ready", .http_port = port });
+}
+
+fn stopCometHttp() void {
+    if (g_http_server) |*srv| srv.stop();
+    if (g_http_thread) |t| t.join();
+    g_http_thread = null;
+    if (g_http_server) |*srv| srv.deinit();
+    g_http_server = null;
+}
+
+fn respondJson(ctx: *zmodu.http.Context, status: u16, body: []const u8) !void {
+    ctx.status_code = status;
+    try ctx.setHeader("Content-Type", "application/json");
+    try ctx.response_body.appendSlice(ctx.arenaAlloc(), body);
+    ctx.responded = true;
+}
+
+fn handleHealth(ctx: *zmodu.http.Context) anyerror!void {
+    const body = try std.fmt.allocPrint(ctx.arenaAlloc(), "{{\"status\":\"ok\",\"node\":\"{s}\"}}", .{fanout.nodeId()});
+    try respondJson(ctx, 200, body);
+}
+
+fn handleReady(ctx: *zmodu.http.Context) anyerror!void {
+    var ready = fanout.isActive() and db_mod.isInitialized();
+    if (ready) {
+        const result = db_mod.getClient().queryParams("SELECT 1", &.{}) catch {
+            ready = false;
+            return respondNotReady(ctx);
+        };
+        const allocator = core.getAllocator();
+        for (result.rows) |row| {
+            for (row) |cell| allocator.free(cell);
+            allocator.free(row);
+        }
+        allocator.free(result.rows);
+    }
+    if (!ready) return respondNotReady(ctx);
+    const body = try std.fmt.allocPrint(ctx.arenaAlloc(), "{{\"status\":\"ready\",\"node\":\"{s}\"}}", .{fanout.nodeId()});
+    try respondJson(ctx, 200, body);
+}
+
+fn respondNotReady(ctx: *zmodu.http.Context) !void {
+    const body = try std.fmt.allocPrint(ctx.arenaAlloc(), "{{\"status\":\"not_ready\",\"node\":\"{s}\"}}", .{fanout.nodeId()});
+    try respondJson(ctx, 503, body);
+}
+
+fn handleMetrics(ctx: *zmodu.http.Context) anyerror!void {
+    if (g_http_metrics_token.len > 0) {
+        const auth = ctx.header("Authorization") orelse "";
+        const token_ok = std.mem.startsWith(u8, auth, "Bearer ") and core.secretEquals(auth[7..], g_http_metrics_token);
+        if (!token_ok) {
+            try respondJson(ctx, 401, "{\"error\":\"unauthorized\"}");
+            return;
+        }
+    }
+    var aw: std.Io.Writer.Allocating = .init(ctx.arenaAlloc());
+    try aw.writer.print("zim_comet_up 1\nzim_ws_connections {d}\n", .{conn.connectionCount()});
+    const fanout_text = fanout.prometheusText(ctx.arenaAlloc()) catch "";
+    try aw.writer.writeAll(fanout_text);
+
+    ctx.status_code = 200;
+    try ctx.setHeader("Content-Type", "text/plain; charset=utf-8");
+    try ctx.response_body.appendSlice(ctx.arenaAlloc(), aw.written());
+    ctx.responded = true;
 }

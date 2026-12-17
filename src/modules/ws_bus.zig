@@ -48,6 +48,11 @@ pub const resp_topic_prefix = "zim_resp_";
 /// pf: platform}` for connections the comet terminates. The logic node
 /// owns the presence write (`user.setOnline` + subscriber fan-out).
 pub const presence_topic = "zim_presence";
+/// Cross-comet signal delivery: the logic node re-publishes captured peer
+/// frames (RTC 1004) here so comets other than the origin deliver them to
+/// their local participants. The origin comet skips its own topic copy —
+/// it already received the frames via `zim_resp_<origin>`.
+pub const signal_topic = "zim_signal";
 
 /// Bus topic handler. `payload` borrows the bus's receive buffer and is
 /// only valid for the duration of the call — handlers that retain data
@@ -214,6 +219,10 @@ pub fn init() !void {
     // own loopback reports (origin check in onPresence), a logic node
     // (embedded or standalone) applies peer comets' transitions.
     try subscribe_fn(presence_topic, &onPresence);
+    // Cross-comet signals: every comet-role/embedded node delivers frames
+    // addressed to its local participants; the origin comet skips its own
+    // (`onSignal` origin check — resp delivery already covered it).
+    try subscribe_fn(signal_topic, &onSignal);
 
     if (g_is_logic) {
         g_running.store(true, .release);
@@ -297,6 +306,18 @@ const PresenceWire = struct {
     u: []const u8 = "",
     on: bool = false,
     pf: i32 = 0,
+};
+
+/// One captured peer frame re-published for cross-comet delivery. `p` is
+/// already base64 (reused from the resp envelope's peer wires).
+const SignalWire = struct {
+    /// origin comet node id (the node whose resp carries the same frames)
+    o: []const u8 = "",
+    /// target user id; empty = broadcast to all but `x`
+    u: []const u8 = "",
+    x: []const u8 = "",
+    r: i32 = 0,
+    p: []const u8 = "",
 };
 
 const RespWire = struct {
@@ -533,6 +554,21 @@ fn processReq(req: *OwnedReq) void {
         core.logJson(.{ .event = "ws_bus_resp_publish_failed", .module = "ws_bus", .level = "warn", .err = @errorName(err), .cid = req.conn_id, .rid = req.req_id });
         return;
     };
+
+    // Cross-comet signals: peer frames (RTC 1004) captured here are also
+    // re-published on `zim_signal` so comets holding the participants
+    // deliver them. Skipped when the origin is this node (loopback): the
+    // resp above already delivered them locally, and republishing would
+    // double-deliver.
+    if (peer_wires.len > 0 and !std.mem.eql(u8, req.origin, g_node_id)) {
+        for (peer_wires) |pw| {
+            const sig = SignalWire{ .o = req.origin, .u = pw.u, .x = pw.x, .r = pw.r, .p = pw.p };
+            const sig_json = std.json.Stringify.valueAlloc(a, sig, .{}) catch continue;
+            publish_fn(signal_topic, sig_json) catch |err| {
+                core.logJson(.{ .event = "ws_bus_signal_publish_failed", .module = "ws_bus", .level = "warn", .err = @errorName(err), .cid = req.conn_id, .rid = req.req_id });
+            };
+        }
+    }
     core.logJson(.{ .event = "ws_bus_handled", .module = "ws_bus", .cid = req.conn_id, .rid = req.req_id, .frames = frame_wires.len, .peers = peer_wires.len });
 }
 
@@ -613,6 +649,33 @@ fn onPresence(topic: []const u8, source_node: []const u8, payload: []const u8) v
     // were already applied through the in-process path.
     if (std.mem.eql(u8, w.o, g_node_id)) return;
     handler(w.u, w.on, w.pf);
+}
+
+// ── cross-comet signal delivery ──────────────────────────────────────────
+
+fn onSignal(topic: []const u8, source_node: []const u8, payload: []const u8) void {
+    _ = topic;
+    _ = source_node;
+
+    var arena = std.heap.ArenaAllocator.init(g_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const parsed = std.json.parseFromSlice(SignalWire, a, payload, .{ .ignore_unknown_fields = true }) catch return;
+    defer parsed.deinit();
+    const w = parsed.value;
+
+    // The origin comet already delivered these frames via its resp
+    // envelope; delivering again here would duplicate every signal.
+    if (std.mem.eql(u8, w.o, g_node_id)) return;
+
+    const bytes = b64Decode(a, w.p) catch return;
+    if (w.u.len == 0) {
+        conn.sendToAuthenticatedPeers(w.x, null, w.r, bytes);
+    } else {
+        conn.pushBusPayloadToUser(w.u, w.r, bytes);
+    }
+    core.logJson(.{ .event = "ws_bus_signal_delivered", .module = "ws_bus", .user = w.u, .rid = w.r });
 }
 
 // ── tests ────────────────────────────────────────────────────────────────

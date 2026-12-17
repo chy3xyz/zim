@@ -952,6 +952,17 @@ pub fn broadcast(message: []const u8) void {
     }
 }
 
+/// Live connection count across all users (comet /metrics surface).
+pub fn connectionCount() usize {
+    if (!g_initialized) return 0;
+    lockMutex();
+    defer g_clients_mutex.unlock();
+    var total: usize = 0;
+    var it = g_clients.iterator();
+    while (it.next()) |entry| total += entry.value_ptr.items.len;
+    return total;
+}
+
 /// Cheap presence probe for cross-replica fanout: does this process hold a
 /// live connection for `user_id`?
 pub fn hasLocalClient(user_id: []const u8) bool {

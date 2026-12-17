@@ -710,6 +710,23 @@ Edit `config/config.yaml`:
   zim_ws_fanout_peer_queue_depth{peer=...} 直到条目登记（确定性收敛信号）；
   ③comet_smoke 的 sdk_smoke 有限重试（60s×3），workflow smoke 步超时 5→8min
 
+## Phase 109: P3 收尾 —— 跨 comet 信令投递 + comet HTTP 探针面
+
+- **跨 comet 1004 信令**（ws_bus 新增 `zim_signal` 主题）：logic worker 在捕获 peer 帧且
+  origin != 自身时逐帧重发布 SignalWire{o,u,x,r,p}；各 comet 订阅、origin 跳过自身副本
+  （resp 已投递防重复）、其余节点按 user/broadcast 投递本地参与者。回环（origin==logic）不重发布，
+  行为逐字不变。验证：`scripts/signal_cross_smoke.py` 并入 bus_cluster_smoke——host 在 A、
+  member 在 B 收到 1004、A 上 outsider 抑制、host 回显正常，B 日志断言 handling rid=1004
+- **comet HTTP 面**（comet_main 新增第二台 zmodu http.Server 于 `[gateway] http_port`，
+  与 ws_port 冲突/0 时跳过并打日志）：`GET /health`+`/live`（200 + node）、
+  `GET /ready`（fanout.isActive 且 SELECT 1 token 读路径通才 200，否则真 503——
+  负载均衡语义看状态行）、`GET /metrics`（zim_comet_up/zim_ws_connections 新 gauge
+  [ws_conn.connectionCount] + fanout bus outbox 系列；[metrics] token 非空时 Bearer 常量时间校验）
+  ；defer 顺序保证先停 HTTP 再停 conn/db。验证：comet_smoke 新增 /ready+/health+/metrics curl 断言
+- 文档同步：architecture-split P3 follow-ups 关闭、comet.yaml http_port 注释、Dockerfile
+  comet HEALTHCHECK 覆盖提示；验证：zig build test 全过、audit/deadcode 0、ci.sh 八门禁全绿
+  （含新增跨实例信令探针）、GitHub CI 复跑全绿
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

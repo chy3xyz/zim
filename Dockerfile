@@ -70,6 +70,8 @@ RUN apt-get update \
 COPY --from=build /out/bin/zim /usr/local/bin/zim
 # Standalone comet (Phase 3): same image, run with
 # `--entrypoint /usr/local/bin/zim-comet` + a comet config (deploy/config/comet.yaml).
+# Comet deployments should override HEALTHCHECK to the comet's probe port
+# (http_port in comet.yaml, default 10200): `curl -fsS http://127.0.0.1:10200/ready`.
 COPY --from=build /out/bin/zim-comet /usr/local/bin/zim-comet
 COPY config/config.yaml /etc/zim/config.yaml
 # Migrations are applied at startup from `migrations/` (cwd or ../migrations).

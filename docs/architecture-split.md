@@ -215,10 +215,25 @@ Zig lazy compilation strips the business code it never references):
   reports flowing comet → logic.
 
 Deployable as 1 process (today's shape, comet embedded) or 2+ processes
-(pure comets in front of logic nodes). Open follow-ups: cross-comet 1004
-signal delivery via a `zim_push`-style topic (peer frames currently
-replay on the origin comet), and an HTTP /ready+/metrics surface on the
-comet (today readiness = WS port + `zim_comet_ready` log line).
+(pure comets in front of logic nodes).
+
+**P3 follow-ups — done (Phase 109):**
+
+- **Cross-comet signal delivery**: captured peer frames are re-published
+  on the `zim_signal` topic whenever the handling logic node differs from
+  the origin comet; every other comet delivers to its local participants
+  (origin skips its own copy — resp delivery already covered it). Loopback
+  behavior is unchanged (no republish when origin == logic). Verified by
+  `signal_cross_smoke.py` inside bus_cluster_smoke (member on instance B
+  receives A's 1004; outsider on A suppressed; host echo intact).
+- **Comet HTTP surface**: `zim-comet` serves `/health` + `/live`,
+  `/ready` (bus transport active **and** token-read DB answers, real 503
+  otherwise), and `/metrics` (`zim_ws_connections` gauge + fanout bus
+  outbox series; `[metrics] token` Bearer when configured) on
+  `[gateway] http_port` (skipped when 0 or equal to ws_port). Asserted by
+  comet_smoke curls against the comet's probe port.
+
+Open follow-up: P4 horizontal validation (many-comet load/drain).
 
 ## Phase 4 (planned) — horizontal validation
 

@@ -25,6 +25,8 @@ min_conns: 2
 
 [gateway]
 host: 0.0.0.0
+# Comet HTTP surface: /health /ready /metrics on this port (0 or == ws_port
+# disables it). Point load-balancer probes here, not at the WS port.
 http_port: 10200
 # Public WebSocket listen port (the port clients dial).
 ws_port: 10001

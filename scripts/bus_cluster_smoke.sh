@@ -105,6 +105,10 @@ wait_peer() {
 wait_peer 10000 zim-b
 wait_peer 10100 zim-a
 
+# Cross-comet signaling: host on A, member on B — the captured 1004 peer
+# frame must cross via zim_signal (before this follow-up it died on A).
+python3 ../scripts/signal_cross_smoke.py 10000 10100 10001 10101
+
 if command -v timeout >/dev/null 2>&1; then
   timeout 90 ./zig-out/bin/sdk_cluster_smoke 10000 10001 10100 10101
 else
@@ -117,6 +121,10 @@ fi
 # inline-excluded categories, i.e. none of its reqIdentifier frames).
 grep -q '"event":"ws_bus_handled"' "$LOG_B" || {
   echo "instance B (logic node) handled no frames — remote dispatch did not happen"
+  exit 1
+}
+grep '"event":"ws_bus_handled"' "$LOG_B" | grep -q '"rid":1004' || {
+  echo "instance B never handled the cross-comet 1004 — signal path did not traverse the logic node"
   exit 1
 }
 if grep -q '"rid":1003' "$LOG_A" && grep '"event":"ws_bus_handled"' "$LOG_A" | grep -q '"rid":1003'; then
