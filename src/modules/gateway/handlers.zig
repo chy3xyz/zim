@@ -52,9 +52,7 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/account/code/verify", .handler = account_h.handleVerifyCode, .meta = .{ .auth = .public } },
         .{ .method = .POST, .path = "/account/password/reset", .handler = account_h.handleResetPassword, .meta = .{} },
         .{ .method = .POST, .path = "/account/password/change", .handler = account_h.handleChangePassword, .meta = .{} },
-        .{ .method = .POST, .path = "/account/change_password", .handler = account_h.handleChangePassword, .meta = .{} },
-        .{ .method = .POST, .path = "/account/update", .handler = account_h.handleAccountUpdate, .meta = .{} },
-        .{ .method = .POST, .path = "/account/info", .handler = account_h.handleAccountInfo, .meta = .{} },
+        .{ .method = .POST, .path = "/user/get_self_user_info", .handler = account_h.handleAccountInfo, .meta = .{} },
     };
 
     const health_routes = [_]http.RouteSpec(State){
@@ -327,7 +325,7 @@ pub const GatewayRoutes = struct {
     };
 
     const admin_routes = [_]http.RouteSpec(State){
-        .{ .method = .POST, .path = "/admin/login", .handler = admin_h.handleAdminLogin, .meta = .{} },
+        .{ .method = .POST, .path = "/admin/login", .handler = admin_h.handleAdminLogin, .meta = .{ .auth = .public } },
         .{ .method = .GET, .path = "/user/allow_register", .handler = admin_h.handleGetAllowRegister, .meta = .{} },
         .{ .method = .PUT, .path = "/user/allow_register", .handler = admin_h.handleSetAllowRegister, .meta = .{} },
         // open-im-chat admin panel aliases (POST get/set pair)
@@ -355,7 +353,7 @@ pub const GatewayRoutes = struct {
         // Log deletion (open-im-chat admin logs list)
         .{ .method = .POST, .path = "/third/logs/delete", .handler = admin_h.handleDeleteLogs, .meta = .{} },
         // Account-service user management aliases
-        .{ .method = .POST, .path = "/user/update", .handler = admin_h.handleAdminUpdateUser, .meta = .{} },
+        .{ .method = .POST, .path = "/user/update", .handler = account_h.handleAccountUpdate, .meta = .{} },
         .{ .method = .POST, .path = "/user/password/reset", .handler = admin_h.handleAdminResetPassword, .meta = .{} },
         .{ .method = .POST, .path = "/user/import/json", .handler = user_h.handleUserRegister, .meta = .{} },
         // Phase 118: open-im-chat admin parity batch
@@ -380,6 +378,14 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/client_config/del", .handler = admin_h.handleDelClientConfig, .meta = .{} },
         .{ .method = .POST, .path = "/statistic/new_user_count", .handler = admin_h.handleNewUserCount, .meta = .{} },
         .{ .method = .POST, .path = "/statistic/login_user_count", .handler = admin_h.handleLoginUserCount, .meta = .{} },
+        // Phase 119: multi-admin accounts (chat /account/* surface)
+        .{ .method = .POST, .path = "/account/add_admin", .handler = admin_h.handleAddAdminAccount, .meta = .{} },
+        .{ .method = .POST, .path = "/account/del_admin", .handler = admin_h.handleDelAdminAccount, .meta = .{} },
+        .{ .method = .POST, .path = "/account/search", .handler = admin_h.handleSearchAdminAccount, .meta = .{} },
+        .{ .method = .POST, .path = "/account/info", .handler = admin_h.handleAdminInfo, .meta = .{} },
+        .{ .method = .POST, .path = "/account/update", .handler = admin_h.handleAdminUpdateInfo, .meta = .{} },
+        .{ .method = .POST, .path = "/account/change_password", .handler = admin_h.handleChangeAdminPassword, .meta = .{} },
+        .{ .method = .POST, .path = "/account/add_user", .handler = admin_h.handleAddUserAccount, .meta = .{} },
     };
     const jssdk_routes = [_]http.RouteSpec(State){
         // JSSdk (web session aggregation)

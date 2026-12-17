@@ -953,6 +953,43 @@ Edit `config/config.yaml`:
 - 剩余管理面（登记待后续批）：多管理员账号 CRUD（/account/add_admin 等，现单种子模型）、
   import/xlsx、/config 配置中心与 /restart（zim 热加载已覆盖运维面）、bot 服务
 
+## Phase 119: 多管理员账号体系（admin_accounts + /account/* 对等面）
+
+- **契约来源**：公开 open-im-chat admin proto + RPC 实现逐项核实：管理员是独立
+  账号集合（account 登录名、level 100 超管/80 普通、UserID 十位数字生成），
+  AddAdminAccount 仅超管可为、DelAdminAccount 可删非超管（删超管本身拒绝）、
+  AdminUpdateInfo 自助改（wrap 字段）、ChangeAdminPassword 验当前密码、
+  GetAdminInfo 回含 password 字段（zim 安全偏差：恒空，见下）
+- **模型**（migration 021 admin_accounts 表）：zim 双写镜像——add_admin 同时
+  创建 users 行（app_manager_level=1，表内 level=80）与 admin_accounts 行
+  （同一存储哈希：PBKDF2，或面板 32 位 MD5 原样存储与 org-add 同惯例）；
+  ensureAdminSeed 同步灌入 level 100 超管行（account=admin），与既有
+  /auth/get_admin_token 及种子登录完全兼容（零行为变化）
+- **端点**：add_admin（超管门控、账号查重 "the account is registered"）、
+  del_admin（超管门控、重复 ID 拒绝、删超管本身 403、降级 app_manager_level=0
+  而保留 IM 账号——与 Go 仅删 admin 行的语义等价）、search（超管、页码）、
+  info（任意管理员、password 字段恒空的安全偏差）、update（自助改、
+  level 变更仅超管——堵 Go 自助提权洞并注明）、change_password（验当前密码、
+  错则 "password error"）、add_user（面板开户，RegisterUserInfo 形态、
+  MD5 透传同 org-add）
+- **登录面**：/admin/login 改为凭据自校验（公开路径 + 目标须是管理员行或
+  app-manager），兼容旧 {adminUserID,secret} 与 Go {account,password} 双形态，
+  响应增补 Go LoginResp 全字段（adminToken/adminAccount/level 等）保留旧字段；
+  既有 secret 头门控的其余 admin 端点保持不变（面板部署模型：secret 为根凭据）
+- **路由冲突处置**（Go 路径对齐）：用户自助改密迁至 Go 路径
+  /account/password/change（前端 zim_common 本就在调该路径、此前实际 404），
+  /account/change_password 与 /account/update 让位给 admin 面，
+  /user/update 归自助更新（删旧 admin 别名 handler，其能力由
+  update_user_info_ex + 管理员旁路覆盖）、/account/info 让位 admin info
+  （自助信息改走 /user/get_self_user_info）；ensureRequestUser 新增
+  app-manager 旁路（面板以管理员 token 操作任意用户）
+- **验证**：新增多管理员集成测试（非超管拒增、查重、二级管理员登录/门控、
+  自助改名、自提权拒、错现密码拒、改密后旧密码失效、add_user 开户可登录、
+  删超管被拒、删二级管理员后降级断言），122/122 全过；ci.sh 十一门禁全绿
+- 剩余管理面：import/xlsx（json 已有）、/config 配置中心与 /restart
+  （zim 热加载已覆盖运维面；UI 面板如需可另行补）、bot 服务、管理员
+  token 与 secret 头的双轨模型统一（当前 secret 仍是根凭据）
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

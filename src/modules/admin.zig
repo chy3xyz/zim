@@ -36,6 +36,11 @@ pub fn ensureAdminSeed() !void {
     const hash = enc.encode(admin_secret) catch return;
     defer core.getGlobalAllocator().free(hash);
     try persistence.ensureAdminUser("admin", hash);
+    // Mirror into admin_accounts (level 100 super admin) so the
+    // /account/* multi-admin surface sees the seeded root account.
+    persistence.ensureSuperAdminAccount("admin", "admin", hash) catch |err| {
+        core.logJson(.{ .event = "admin_super_seed_failed", .module = "admin", .level = "warn", .err = @errorName(err) });
+    };
     core.logInfo("[Admin] admin account seeded/updated", .{});
 }
 

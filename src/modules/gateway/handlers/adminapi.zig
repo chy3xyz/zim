@@ -15,6 +15,7 @@ const auth_mod = @import("../../auth.zig");
 const config_mod = @import("../../config.zig");
 const group_mod = @import("../../group.zig");
 const user_mod = @import("../../user.zig");
+const user_model = @import("../../user/model.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const dto = @import("../dto.zig");
 const helpers = @import("helpers.zig");
@@ -43,20 +44,51 @@ fn requireAdmin(ctx: *http.Context) bool {
 }
 
 pub fn handleAdminLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    // Accepts the legacy zim shape {adminUserID, secret} and the Go
+    // chat-panel shape {account, password}. The caller authenticates with
+    // the *target admin's own password* (seeded root: the effective admin
+    // secret; secondary admins: their account password) — no pre-existing
+    // session or secret header is required, matching Go's Login RPC. The
+    // resolved user must actually be an admin (admin_accounts row or
+    // app-manager level), so ordinary users cannot mint admin sessions here.
     const LoginReq = struct {
-        adminUserID: []const u8,
-        secret: []const u8,
+        adminUserID: ?[]const u8 = null,
+        account: ?[]const u8 = null,
+        secret: ?[]const u8 = null,
+        password: ?[]const u8 = null,
     };
     const req = ctx.bindJson(LoginReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
-    const token_info = auth_mod.loginWithPassword(req.adminUserID, req.secret, 1) catch |err| {
+    const provided_password = req.password orelse req.secret orelse return sendFail(ctx, 400, "password required");
+    var user_id_buf: ?[]const u8 = null;
+    if (req.account) |account| {
+        if (admin_mod.persistence.getAdminByAccount(account)) |row| user_id_buf = row.user_id;
+    }
+    const user_id = user_id_buf orelse req.adminUserID orelse req.account orelse return sendFail(ctx, 400, "account required");
+
+    const token_info = auth_mod.loginWithPassword(user_id, provided_password, 1) catch |err| {
         return sendFail(ctx, core.ErrorCode.unauthorized, @errorName(err));
     };
+    const is_admin = admin_mod.persistence.getAdminByUserId(user_id) != null or blk: {
+        const u = user_mod.getUser(user_id) catch break :blk false;
+        break :blk u != null and u.?.app_manager_level > 0;
+    };
+    if (!is_admin) return sendFail(ctx, core.ErrorCode.unauthorized, "not an admin account");
+
+    const admin_row = admin_mod.persistence.getAdminByUserId(user_id);
+    const profile = user_mod.getUser(user_id) catch null;
     return sendOk(ctx, .{
+        // Legacy zim fields (existing panel flows).
         .imToken = token_info.token,
         .userID = token_info.user_id,
+        // Go LoginResp shape (adminAccount/adminToken/nickname/faceURL/level/adminUserID).
+        .adminToken = token_info.token,
+        .adminUserID = token_info.user_id,
+        .adminAccount = if (admin_row) |r| r.account else user_id,
+        .nickname = if (admin_row) |r| r.nickname else if (profile) |u| u.nickname else "",
+        .faceURL = if (admin_row) |r| r.face_url else if (profile) |u| u.face_url else "",
+        .level = if (admin_row) |r| r.level else 100,
     });
 }
 
@@ -528,38 +560,6 @@ pub fn handleDeleteLogs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
 }
 
 // ---- Admin user management (open-im-chat account-service aliases) --------
-
-pub fn handleAdminUpdateUser(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
-    const Req = struct {
-        userID: []const u8,
-        nickname: ?[]const u8 = null,
-        faceURL: ?[]const u8 = null,
-        gender: ?i16 = null,
-        birth: ?i64 = null,
-        areaCode: ?[]const u8 = null,
-        telephone: ?[]const u8 = null,
-        ex: ?[]const u8 = null,
-        globalRecvMsgOpt: ?i16 = null,
-    };
-    const req = ctx.bindJson(Req) catch |err| {
-        return sendFail(ctx, 400, @errorName(err));
-    };
-    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
-    const user = user_mod.updateUser(req.userID, .{
-        .nickname = req.nickname,
-        .face_url = req.faceURL,
-        .gender = req.gender,
-        .birth = req.birth,
-        .area_code = req.areaCode,
-        .telephone = req.telephone,
-        .ex = req.ex,
-        .global_recv_msg_opt = req.globalRecvMsgOpt,
-    }) catch |err| {
-        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
-    };
-    if (user == null) return sendFail(ctx, 404, "user not found");
-    return sendOk(ctx, dto.userToJson(user.?));
-}
 
 pub fn handleAdminResetPassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const Req = struct {
@@ -1082,4 +1082,282 @@ pub fn handleLoginUserCount(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
         .unloginCount = @max(total_users - res.total, 0),
         .count = std.json.Value{ .object = try dayCountMap(core.getAllocator(), res.days) },
     });
+}
+
+// ============================================================
+// Phase 119: multi-admin accounts (/account/add_admin etc.)
+// Super-admin gate mirrors Go CheckSuperAdmin (level == 100; the
+// seeded root admin). Passwords are stored PBKDF2 (or verbatim for
+// 32-char MD5 panel submissions, same convention as org add).
+// ============================================================
+
+fn requireSuperAdmin(ctx: *http.Context) bool {
+    const caller = requireAdminCaller(ctx) orelse return false;
+    return admin_mod.persistence.isSuperAdmin(caller);
+}
+
+fn isHex32(s: []const u8) bool {
+    if (s.len != 32) return false;
+    for (s) |c| {
+        if (!std.ascii.isHex(c)) return false;
+    }
+    return true;
+}
+
+/// Store a panel-supplied password on the users row and return the stored
+/// hash for the admin_accounts mirror: 32-char MD5 digests verbatim
+/// (panel convention, same as org add), anything else PBKDF2-hashed then
+/// written through updatePassword.
+fn storeUserPassword(user_id: []const u8, password: []const u8) ![]const u8 {
+    if (isHex32(password)) {
+        _ = user_mod.updatePassword(user_id, password);
+        return password;
+    }
+    var enc = zmodu.security.PasswordEncoder.init(core.getGlobalAllocator(), core.getIo());
+    const hash = try enc.encode(password);
+    defer core.getGlobalAllocator().free(hash);
+    _ = user_mod.updatePassword(user_id, hash);
+    const user = user_mod.getUser(user_id) catch null;
+    return if (user) |u| u.password_hash else password;
+}
+
+pub fn handleAddAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        account: []const u8,
+        password: []const u8,
+        faceURL: []const u8 = "",
+        nickname: []const u8 = "",
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireSuperAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "super admin required");
+    if (req.account.len == 0) return sendFail(ctx, 400, "account required");
+    if (req.password.len < 6) return sendFail(ctx, 400, "password too short");
+    if (admin_mod.persistence.getAdminByAccount(req.account) != null) {
+        return sendFail(ctx, 400, "the account is registered");
+    }
+    const user_id = try user_model.generateUserID(core.getAllocator());
+    defer core.getAllocator().free(user_id);
+    const nickname = if (req.nickname.len > 0) req.nickname else req.account;
+    const created = user_mod.createUser(.{
+        .user_id = user_id,
+        .nickname = nickname,
+        .face_url = req.faceURL,
+        .gender = 1,
+        .area_code = "",
+        .telephone = "",
+        .password = req.password,
+    }) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    errdefer _ = user_mod.deleteUser(created.user_id);
+    const stored_hash = try storeUserPassword(created.user_id, req.password);
+    admin_mod.persistence.setUserManagerLevel(created.user_id, 1) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    admin_mod.persistence.addAdminAccount(created.user_id, req.account, stored_hash, nickname, req.faceURL, 80) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleDelAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        userIDs: []const []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireSuperAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "super admin required");
+    for (req.userIDs, 0..) |uid, i| {
+        for (req.userIDs[i + 1 ..]) |other| {
+            if (std.mem.eql(u8, uid, other)) return sendFail(ctx, 400, "user ids is duplicate");
+        }
+    }
+    for (req.userIDs) |uid| {
+        if (admin_mod.persistence.getAdminByUserId(uid)) |row| {
+            if (row.level == 100) {
+                const msg = try std.fmt.allocPrint(core.getAllocator(), "{s} is superAdminID", .{uid});
+                defer core.getAllocator().free(msg);
+                return sendFail(ctx, core.ErrorCode.forbidden, msg);
+            }
+        }
+    }
+    admin_mod.persistence.deleteAdminAccounts(req.userIDs) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+const AdminInfoView = struct {
+    account: []const u8,
+    password: []const u8 = "",
+    faceURL: []const u8,
+    nickname: []const u8,
+    userID: []const u8,
+    level: i32,
+    createTime: i64,
+};
+
+fn adminInfoView(row: admin_mod.persistence.AdminRow) AdminInfoView {
+    // NOTE(deviation): Go's GetAdminInfoResp carries the stored password;
+    // zim never returns credential material — the field stays empty.
+    return .{
+        .account = row.account,
+        .faceURL = row.face_url,
+        .nickname = row.nickname,
+        .userID = row.user_id,
+        .level = row.level,
+        .createTime = row.create_time * 1000,
+    };
+}
+
+pub fn handleSearchAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        pagination: ?Page = null,
+        pageNumber: ?i32 = null,
+        showNumber: ?i32 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireSuperAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "super admin required");
+    const page = resolvePage(req);
+    const rows = admin_mod.persistence.searchAdminAccounts(core.getAllocator(), page.offset, page.limit) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    var items = std.ArrayList(AdminInfoView).empty;
+    defer items.deinit(core.getAllocator());
+    for (rows) |r| try items.append(core.getAllocator(), adminInfoView(r));
+    return sendOk(ctx, .{ .total = admin_mod.persistence.countAdminAccounts(), .adminAccounts = items.items });
+}
+
+pub fn handleAdminInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const caller = requireAdminCaller(ctx) orelse return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (admin_mod.persistence.getAdminByUserId(caller)) |row| {
+        return sendOk(ctx, adminInfoView(row));
+    }
+    // Legacy seeded admin before its mirror row existed.
+    const user = user_mod.getUser(caller) catch null;
+    if (user == null) return sendFail(ctx, 404, "admin not found");
+    return sendOk(ctx, AdminInfoView{
+        .account = caller,
+        .faceURL = user.?.face_url,
+        .nickname = user.?.nickname,
+        .userID = caller,
+        .level = 100,
+        .createTime = user.?.create_time * 1000,
+    });
+}
+
+pub fn handleAdminUpdateInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        account: ?[]const u8 = null,
+        password: ?[]const u8 = null,
+        faceURL: ?[]const u8 = null,
+        nickname: ?[]const u8 = null,
+        level: ?i32 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    const caller = requireAdminCaller(ctx) orelse return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.level != null and !admin_mod.persistence.isSuperAdmin(caller)) {
+        return sendFail(ctx, core.ErrorCode.forbidden, "only super admin may change level");
+    }
+    var new_hash: ?[]const u8 = null;
+    if (req.password) |pw| {
+        if (pw.len < 6) return sendFail(ctx, 400, "password too short");
+        new_hash = try storeUserPassword(caller, pw);
+    }
+    const updated = admin_mod.persistence.updateAdminAccount(caller, .{
+        .account = req.account,
+        .password_hash = new_hash,
+        .face_url = req.faceURL,
+        .nickname = req.nickname,
+        .level = req.level,
+    }) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    if (!updated) return sendFail(ctx, 404, "admin not found");
+    if (req.nickname != null or req.faceURL != null) {
+        _ = user_mod.updateUser(caller, .{
+            .nickname = req.nickname,
+            .face_url = req.faceURL,
+        }) catch {};
+    }
+    if (req.level) |lvl| {
+        admin_mod.persistence.setUserManagerLevel(caller, if (lvl >= 80) 1 else 0) catch {};
+    }
+    const row = admin_mod.persistence.getAdminByUserId(caller) orelse return sendFail(ctx, 404, "admin not found");
+    return sendOk(ctx, .{
+        .userID = row.user_id,
+        .nickname = row.nickname,
+        .faceURL = row.face_url,
+    });
+}
+
+pub fn handleChangeAdminPassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        userID: []const u8,
+        currentPassword: []const u8,
+        newPassword: []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.newPassword.len < 6) return sendFail(ctx, 400, "new password too short");
+    if (admin_mod.persistence.getAdminByUserId(req.userID) == null and !std.mem.eql(u8, req.userID, "admin")) {
+        return sendFail(ctx, 404, "admin not found");
+    }
+    if (!user_mod.verifyPassword(req.userID, req.currentPassword)) {
+        return sendFail(ctx, 400, "password error");
+    }
+    const hash = try storeUserPassword(req.userID, req.newPassword);
+    admin_mod.persistence.changeAdminPasswordHash(req.userID, hash) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleAddUserAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    // Chat admin /account/add_user: provision an IM user from the panel
+    // (RegisterUserInfo shape). Response is an empty success envelope.
+    const UserInfo = struct {
+        userID: ?[]const u8 = null,
+        nickname: []const u8 = "",
+        faceURL: ?[]const u8 = null,
+        birth: i64 = 0,
+        gender: i16 = 1,
+        areaCode: ?[]const u8 = null,
+        phoneNumber: ?[]const u8 = null,
+        email: ?[]const u8 = null,
+        account: ?[]const u8 = null,
+        password: []const u8,
+    };
+    const Req = struct {
+        ip: []const u8 = "",
+        deviceID: []const u8 = "",
+        platform: i32 = 1,
+        user: UserInfo,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.user.password.len < 6) return sendFail(ctx, 400, "password too short");
+
+    const user_id = req.user.userID orelse req.user.account orelse req.user.phoneNumber orelse req.user.email orelse blk: {
+        var bytes: [16]u8 = undefined;
+        core.secureRandomBytes(&bytes);
+        break :blk try std.fmt.allocPrint(core.getAllocator(), "user_{x}", .{std.mem.readInt(u128, &bytes, .big)});
+    };
+    defer if (req.user.userID == null and req.user.account == null and req.user.phoneNumber == null and req.user.email == null)
+        core.getAllocator().free(user_id);
+
+    const created = user_mod.createUser(.{
+        .user_id = user_id,
+        .nickname = req.user.nickname,
+        .face_url = req.user.faceURL orelse "",
+        .gender = req.user.gender,
+        .area_code = req.user.areaCode orelse "",
+        .telephone = req.user.phoneNumber orelse "",
+        .password = req.user.password,
+    }) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    if (isHex32(req.user.password)) {
+        _ = user_mod.updatePassword(created.user_id, req.user.password);
+    }
+    return sendOk(ctx, null);
 }

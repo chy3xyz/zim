@@ -4817,7 +4817,7 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
     const self_tok = try auth_mod.loginWithPassword(self, "test1234", 1);
     const self_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "token", self_tok.token }};
     const self_update = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"nickname\":\"Self Renamed\"}}", .{self});
-    var su_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/update", .{
+    var su_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/update", .{
         .body = self_update,
         .headers = &self_headers,
     });
@@ -4865,7 +4865,7 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
     try std.testing.expect(!admin_mod.isBlocked(target));
 
     const self_pwd = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"currentPassword\":\"test1234\",\"newPassword\":\"self5678\"}}", .{self});
-    var sp_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/change_password", .{
+    var sp_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/password/change", .{
         .body = self_pwd,
         .headers = &self_headers,
     });
@@ -5160,6 +5160,210 @@ test "admin parity: invitation codes + IP limits + applets/latest/client-config/
     defer login_count_resp.deinit(kit);
     try std.testing.expect(std.mem.indexOf(u8, login_count_resp.body, "\"loginCount\":") != null);
     try std.testing.expect(std.mem.indexOf(u8, login_count_resp.body, "\"unloginCount\":") != null);
+}
+
+test "admin accounts: super-admin CRUD + secondary admin login + add_user" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const admin_mod = @import("modules/admin.zig");
+    const config_mod = @import("modules/config.zig");
+    const auth_mod = @import("modules/auth.zig");
+    const user_mod = @import("modules/user.zig");
+    const zent_db = @import("zent_db.zig");
+    const arena = ctx.arena_ptr.allocator();
+    const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
+    if (config_mod.isWeakJwtSecret(secret)) return;
+
+    try admin_mod.ensureAdminSeed();
+    const admin_tok = try auth_mod.loginWithPassword("admin", secret, 1);
+
+    const sec_account = try std.fmt.allocPrint(arena, "secadmin_{d}", .{ctx.suffix});
+    const added_account = try std.fmt.allocPrint(arena, "added_{d}", .{ctx.suffix});
+    var sec_user_id: ?[]const u8 = null;
+    defer {
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec("DELETE FROM admin_accounts WHERE account = $1", &.{.{ .string = sec_account }}) catch {};
+        }
+        if (sec_user_id) |uid| _ = user_mod.deleteUser(uid);
+        _ = user_mod.deleteUser(added_account);
+    }
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const kit = kit_arena.allocator();
+    const admin_headers = [_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", admin_tok.token },
+        .{ "X-Admin-Secret", secret },
+    };
+
+    // Non-super admin cannot add admins.
+    const plain = try ctx.register("plain_user");
+    const plain_tok = try auth_mod.loginWithPassword(plain, "test1234", 1);
+    const add_body0 = try std.fmt.allocPrint(arena, "{{\"account\":\"{s}\",\"password\":\"sec-pass-1\",\"nickname\":\"Second\"}}", .{sec_account});
+    var add_nope = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/add_admin", .{
+        .body = add_body0,
+        .headers = &.{ .{ "token", plain_tok.token }, .{ "X-Admin-Secret", secret } },
+    });
+    defer add_nope.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_nope.body, "\"errCode\":0") == null);
+
+    // Super admin adds a secondary admin (level 80), duplicate rejected.
+    var add_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/add_admin", .{
+        .body = add_body0,
+        .headers = &admin_headers,
+    });
+    defer add_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_resp.body, "\"errCode\":0") != null);
+
+    var add_dup = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/add_admin", .{
+        .body = add_body0,
+        .headers = &admin_headers,
+    });
+    defer add_dup.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_dup.body, "registered") != null);
+
+    // Search shows the secondary admin at level 80 without credential material.
+    var search_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/search", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer search_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, search_resp.body, sec_account) != null);
+    try std.testing.expect(std.mem.indexOf(u8, search_resp.body, "\"level\":80") != null);
+    try std.testing.expect(std.mem.indexOf(u8, search_resp.body, "sec-pass-1") == null);
+    const parsed_search = try std.json.parseFromSlice(std.json.Value, kit, search_resp.body, .{});
+    const accounts = parsed_search.value.object.get("data").?.object.get("adminAccounts").?.array;
+    for (accounts.items) |item| {
+        if (std.mem.eql(u8, item.object.get("account").?.string, sec_account)) {
+            // Dupe into the ctx arena: the parsed JSON lives in kit_arena,
+            // which is torn down before this test's cleanup defer runs.
+            sec_user_id = try arena.dupe(u8, item.object.get("userID").?.string);
+        }
+    }
+    try std.testing.expect(sec_user_id != null);
+
+    // Secondary admin logs in via /admin/login (public, own password).
+    const sec_uid = sec_user_id.?;
+    const login_body = try std.fmt.allocPrint(arena, "{{\"account\":\"{s}\",\"password\":\"sec-pass-1\"}}", .{sec_account});
+    var sec_login = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/admin/login", .{
+        .body = login_body,
+        .headers = &.{},
+    });
+    defer sec_login.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, sec_login.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sec_login.body, "\"level\":80") != null);
+    const parsed_login = try std.json.parseFromSlice(std.json.Value, kit, sec_login.body, .{});
+    const sec_tok_str = parsed_login.value.object.get("data").?.object.get("adminToken").?.string;
+    const sec_headers = [_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", sec_tok_str },
+        .{ "X-Admin-Secret", secret },
+    };
+
+    // Secondary admin passes the normal admin gate but is not super.
+    var allow_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
+        .body = "{}",
+        .headers = &sec_headers,
+    });
+    defer allow_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, allow_resp.body, "\"errCode\":0") != null);
+
+    var add_by_sec = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/add_admin", .{
+        .body = "{\"account\":\"third_admin\",\"password\":\"third-pass-1\"}",
+        .headers = &sec_headers,
+    });
+    defer add_by_sec.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_by_sec.body, "\"errCode\":0") == null);
+
+    // Self info + nickname update; self-promotion to level 100 is refused.
+    var info_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/info", .{
+        .body = "{}",
+        .headers = &sec_headers,
+    });
+    defer info_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, info_resp.body, sec_account) != null);
+    try std.testing.expect(std.mem.indexOf(u8, info_resp.body, "\"level\":80") != null);
+
+    var upd_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/update", .{
+        .body = "{\"nickname\":\"Second v2\"}",
+        .headers = &sec_headers,
+    });
+    defer upd_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, upd_resp.body, "Second v2") != null);
+
+    var promote_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/update", .{
+        .body = "{\"level\":100}",
+        .headers = &sec_headers,
+    });
+    defer promote_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, promote_resp.body, "\"errCode\":0") == null);
+
+    // Password change requires the current password.
+    const bad_cp_body = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"currentPassword\":\"wrong\",\"newPassword\":\"sec-pass-2\"}}", .{sec_uid});
+    var bad_cp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/change_password", .{
+        .body = bad_cp_body,
+        .headers = &sec_headers,
+    });
+    defer bad_cp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, bad_cp.body, "password error") != null);
+
+    const ok_cp_body = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"currentPassword\":\"sec-pass-1\",\"newPassword\":\"sec-pass-2\"}}", .{sec_uid});
+    var ok_cp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/change_password", .{
+        .body = ok_cp_body,
+        .headers = &sec_headers,
+    });
+    defer ok_cp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, ok_cp.body, "\"errCode\":0") != null);
+
+    var old_login = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/admin/login", .{
+        .body = login_body,
+        .headers = &.{},
+    });
+    defer old_login.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, old_login.body, "\"errCode\":0") == null);
+
+    // add_user provisions a normal IM account from the panel.
+    const add_user_body = try std.fmt.allocPrint(arena, "{{\"user\":{{\"nickname\":\"Panel User\",\"account\":\"{s}\",\"password\":\"test1234\"}}}}", .{added_account});
+    var add_user_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/add_user", .{
+        .body = add_user_body,
+        .headers = &admin_headers,
+    });
+    defer add_user_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, add_user_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect((try user_mod.getUser(added_account)) != null);
+    _ = auth_mod.loginWithPassword(added_account, "test1234", 1) catch return error.TestUnexpectedResult;
+
+    // Deleting the super admin itself is refused; deleting the secondary
+    // admin demotes (IM account survives with app_manager_level 0).
+    var del_super = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/del_admin", .{
+        .body = "{\"userIDs\":[\"admin\"]}",
+        .headers = &admin_headers,
+    });
+    defer del_super.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, del_super.body, "superAdminID") != null);
+
+    const del_body = try std.fmt.allocPrint(arena, "{{\"userIDs\":[\"{s}\"]}}", .{sec_uid});
+    var del_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/del_admin", .{
+        .body = del_body,
+        .headers = &admin_headers,
+    });
+    defer del_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, del_resp.body, "\"errCode\":0") != null);
+
+    var search2_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/search", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer search2_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, search2_resp.body, sec_account) == null);
+    const demoted = (try user_mod.getUser(sec_uid)).?;
+    try std.testing.expectEqual(@as(i16, 0), demoted.app_manager_level);
 }
 
 test "admin: app versions latest exclusivity + default lists persistence" {

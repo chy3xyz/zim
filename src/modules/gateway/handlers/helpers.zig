@@ -77,6 +77,9 @@ const public_paths = [_][]const u8{
     // SFU webhook bridge: infrastructure caller, authenticated by the
     // X-SFU-Secret shared secret inside the handler.
     "/rtc-meeting/sfu/webhook",
+    // Admin login: authenticates inside the handler (admin account
+    // password + admin-row check), like /auth/get_admin_token.
+    "/admin/login",
 };
 
 pub fn isPublicPath(path: []const u8) bool {
@@ -110,8 +113,13 @@ pub fn ensureRequestUser(ctx: *http.Context, requested_user_id: []const u8) !voi
         return error.Unauthorized;
     };
     if (!std.mem.eql(u8, caller, requested_user_id)) {
-        try sendFail(ctx, core.ErrorCode.forbidden, "cannot operate on another user");
-        return error.Forbidden;
+        // App-manager admins operate on any account (panel user management
+        // flows through the same self-service endpoints with admin tokens).
+        const caller_user = user_mod.getUser(caller) catch null;
+        if (caller_user == null or caller_user.?.app_manager_level <= 0) {
+            try sendFail(ctx, core.ErrorCode.forbidden, "cannot operate on another user");
+            return error.Forbidden;
+        }
     }
 }
 

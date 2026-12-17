@@ -1058,3 +1058,172 @@ pub fn loginUserCountRange(allocator: std.mem.Allocator, start_ms: i64, end_ms: 
     );
     return .{ .total = total_row.total, .days = try days.toOwnedSlice() };
 }
+
+// ============================================================
+// Phase 119: multi-admin accounts (/account/add_admin etc.)
+// ============================================================
+
+pub const AdminRow = struct {
+    user_id: []const u8,
+    account: []const u8,
+    nickname: []const u8,
+    face_url: []const u8,
+    level: i32,
+    create_time: i64,
+};
+
+pub const AdminAuthRow = struct {
+    user_id: []const u8,
+    account: []const u8,
+    password_hash: []const u8,
+    nickname: []const u8,
+    face_url: []const u8,
+    level: i32,
+    create_time: i64,
+};
+
+/// Seed/sync the super-admin row (level 100) for the built-in admin user.
+/// Called from ensureAdminSeed with the same hash stored on the users row,
+/// so secret rotation keeps both stores in step.
+pub fn ensureSuperAdminAccount(user_id: []const u8, account: []const u8, password_hash: []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec(
+        "INSERT INTO admin_accounts (user_id, account, password_hash, nickname, face_url, level) " ++
+            "VALUES ($1, $2, $3, 'Administrator', '', 100) " ++
+            "ON CONFLICT (user_id) DO UPDATE SET account = EXCLUDED.account, password_hash = EXCLUDED.password_hash",
+        &.{ .{ .string = user_id }, .{ .string = account }, .{ .string = password_hash } },
+    );
+}
+
+pub fn getAdminByAccount(account: []const u8) ?AdminAuthRow {
+    const drv = zent_db.getDriver() orelse return null;
+    const row = (zent.sql_scan.queryOne(
+        AdminAuthRow,
+        core.getAllocator(),
+        drv,
+        "SELECT user_id, account, password_hash, nickname, face_url, level, " ++
+            "EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM admin_accounts WHERE account = $1",
+        &.{.{ .string = account }},
+    ) catch return null) orelse return null;
+    return row;
+}
+
+pub fn getAdminByUserId(user_id: []const u8) ?AdminRow {
+    const drv = zent_db.getDriver() orelse return null;
+    const row = (zent.sql_scan.queryOne(
+        AdminRow,
+        core.getAllocator(),
+        drv,
+        "SELECT user_id, account, nickname, face_url, level, " ++
+            "EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM admin_accounts WHERE user_id = $1",
+        &.{.{ .string = user_id }},
+    ) catch return null) orelse return null;
+    return row;
+}
+
+/// True when `user_id` is a super admin (level 100). The seeded IM admin
+/// (`admin`) counts even before its mirror row exists (pre-migration DBs).
+pub fn isSuperAdmin(user_id: []const u8) bool {
+    if (getAdminByUserId(user_id)) |row| return row.level == 100;
+    return std.mem.eql(u8, user_id, "admin");
+}
+
+pub fn addAdminAccount(user_id: []const u8, account: []const u8, password_hash: []const u8, nickname: []const u8, face_url: []const u8, level: i32) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec(
+        "INSERT INTO admin_accounts (user_id, account, password_hash, nickname, face_url, level) " ++
+            "VALUES ($1, $2, $3, $4, $5, $6)",
+        &.{
+            .{ .string = user_id },  .{ .string = account },  .{ .string = password_hash },
+            .{ .string = nickname }, .{ .string = face_url }, .{ .int = level },
+        },
+    );
+}
+
+pub fn deleteAdminAccounts(user_ids: []const []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    for (user_ids) |uid| {
+        _ = try drv.exec("DELETE FROM admin_accounts WHERE user_id = $1", &.{.{ .string = uid }});
+        _ = try drv.exec("UPDATE users SET app_manager_level = 0 WHERE user_id = $1", &.{.{ .string = uid }});
+    }
+}
+
+pub fn searchAdminAccounts(allocator: std.mem.Allocator, offset: i64, limit: i64) ![]AdminRow {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    var rows = try zent.sql_scan.queryAll(
+        AdminRow,
+        allocator,
+        drv,
+        "SELECT user_id, account, nickname, face_url, level, " ++
+            "EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM admin_accounts " ++
+            "ORDER BY level DESC, create_time ASC LIMIT $1 OFFSET $2",
+        &.{ .{ .int = limit }, .{ .int = offset } },
+    );
+    return rows.toOwnedSlice();
+}
+
+pub fn countAdminAccounts() i64 {
+    const drv = zent_db.getDriver() orelse return 0;
+    const row = (zent.sql_scan.queryOne(
+        struct { total: i64 },
+        core.getAllocator(),
+        drv,
+        "SELECT COUNT(*) AS total FROM admin_accounts",
+        &.{},
+    ) catch return 0) orelse return 0;
+    return row.total;
+}
+
+pub const AdminUpdateInput = struct {
+    account: ?[]const u8 = null,
+    password_hash: ?[]const u8 = null,
+    face_url: ?[]const u8 = null,
+    nickname: ?[]const u8 = null,
+    level: ?i32 = null,
+};
+
+/// Partial admin-row update (read-merge-write; false when no such admin).
+pub fn updateAdminAccount(user_id: []const u8, input: AdminUpdateInput) !bool {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    const allocator = core.getAllocator();
+    const current = (try zent.sql_scan.queryOne(
+        AdminAuthRow,
+        allocator,
+        drv,
+        "SELECT user_id, account, password_hash, nickname, face_url, level, " ++
+            "EXTRACT(EPOCH FROM create_time)::bigint AS create_time FROM admin_accounts WHERE user_id = $1",
+        &.{.{ .string = user_id }},
+    )) orelse return false;
+    const row = (try zent.sql_scan.queryOne(
+        struct { user_id: []const u8 },
+        allocator,
+        drv,
+        "UPDATE admin_accounts SET account = $2, password_hash = $3, face_url = $4, nickname = $5, level = $6 " ++
+            "WHERE user_id = $1 RETURNING user_id",
+        &.{
+            .{ .string = user_id },
+            .{ .string = input.account orelse current.account },
+            .{ .string = input.password_hash orelse current.password_hash },
+            .{ .string = input.face_url orelse current.face_url },
+            .{ .string = input.nickname orelse current.nickname },
+            .{ .int = input.level orelse current.level },
+        },
+    )) orelse return false;
+    return row.user_id.len > 0;
+}
+
+pub fn setUserManagerLevel(user_id: []const u8, level: i32) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec(
+        "UPDATE users SET app_manager_level = $2 WHERE user_id = $1",
+        &.{ .{ .string = user_id }, .{ .int = level } },
+    );
+}
+
+pub fn changeAdminPasswordHash(user_id: []const u8, password_hash: []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec(
+        "UPDATE admin_accounts SET password_hash = $2 WHERE user_id = $1",
+        &.{ .{ .string = user_id }, .{ .string = password_hash } },
+    );
+}

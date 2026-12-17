@@ -70,9 +70,16 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   邀请码（add/gen/del/search + needInvitationCodeRegister 配置门控的注册强制校验与消费）、
   小程序 applet CRUD、default user/group find、application latest_version、
   client_config set/del（get 增补 config map 向后兼容）、statistic
-  new_user/login 计数。剩余管理面缺口：多管理员账号体系（/account/add_admin 等，
-  zim 仍是单种子管理员+secret 模型）、import/xlsx、/config 配置中心与 /restart
+  new_user/login 计数。剩余管理面缺口：import/xlsx、/config 配置中心与 /restart
   （运维面，zim 已有热加载替代）、bot 服务。
+- **多管理员账号体系** ✅（Phase 119）：admin_accounts 表（level 100 超管/80 二级，
+  种子管理员自动镜像）+ /account/add_admin|del_admin|search|info|update|
+  change_password|add_user 全套对等端点（契约自公开 chat admin proto/RPC 核实；
+  删除为降级保留 IM 账号；info 响应 password 恒空为安全偏差）+ /admin/login
+  双形态凭据登录（旧 {adminUserID,secret} 与 Go {account,password} 兼容）。
+  路由对齐副产物：用户自助改密迁至 Go 路径 /account/password/change
+  （前端本来在调、此前实际 404）、/user/update 归自助更新、
+  /user/get_self_user_info 承接自助信息查询。
 - **Multipart 分片上传（服务端）** ✅（Phase 111）：`/object/part_size`、
   `/object/initiate_multipart_upload`、`/object/auth_sign` 分片签名扩展、
   `/object/complete_multipart_upload`、`/object/abort_multipart_upload` 已实现并
