@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -39,6 +40,23 @@ class ZimUploadResult {
   final int? height;
 }
 
+/// One uploaded multipart part: its 1-based number and the ETag the
+/// storage server returned for the part PUT.
+class ZimPartETag {
+  const ZimPartETag({required this.partNumber, required this.eTag});
+
+  final int partNumber;
+  final String eTag;
+
+  Map<String, dynamic> toJson() => {
+        'partNumber': partNumber,
+        'eTag': eTag,
+      };
+
+  @override
+  String toString() => 'ZimPartETag(partNumber: $partNumber, eTag: $eTag)';
+}
+
 /// HTTP surface used by [ZimObjectUploader].
 ///
 /// Abstracted so the upload protocol (sign → PUT → access URL) can be unit
@@ -54,7 +72,10 @@ abstract class ZimUploadTransport {
   });
 
   /// HTTP PUT of the raw bytes to [url] (the presigned URL).
-  Future<void> put({
+  ///
+  /// Returns the response `ETag` header value (multipart part PUTs must
+  /// collect it for the complete call); null when the server sent none.
+  Future<String?> put({
     required String url,
     required Uint8List bytes,
     required String contentType,
@@ -65,6 +86,37 @@ abstract class ZimUploadTransport {
   Future<String> accessUrl({
     required String objectKey,
     required int expirySeconds,
+  });
+
+  /// `POST /object/part_size` — recommended multipart part size in bytes
+  /// for a file of [fileSize] bytes.
+  Future<int> partSize({required int fileSize});
+
+  /// `POST /object/initiate_multipart_upload` — starts a multipart upload
+  /// and returns its upload ID.
+  Future<String> initiateMultipart({required String objectKey});
+
+  /// `POST /object/auth_sign` with uploadID + partNumber — presigned PUT
+  /// URL for one part.
+  Future<String> authSignPart({
+    required String objectKey,
+    required String uploadID,
+    required int partNumber,
+    required int expirySeconds,
+  });
+
+  /// `POST /object/complete_multipart_upload` — assembles the parts.
+  Future<void> completeMultipart({
+    required String objectKey,
+    required String uploadID,
+    required List<ZimPartETag> parts,
+  });
+
+  /// `POST /object/abort_multipart_upload` — discards an incomplete
+  /// multipart upload (best-effort cleanup on failure paths).
+  Future<void> abortMultipart({
+    required String objectKey,
+    required String uploadID,
   });
 }
 
@@ -107,13 +159,13 @@ class ZimHttpUploadTransport implements ZimUploadTransport {
   }
 
   @override
-  Future<void> put({
+  Future<String?> put({
     required String url,
     required Uint8List bytes,
     required String contentType,
     void Function(int sent, int total)? onProgress,
   }) async {
-    await _putClient.put<void>(
+    final resp = await _putClient.put<dynamic>(
       url,
       data: bytes, // Uint8List is sent raw (no transformer, no JSON encoding).
       options: Options(
@@ -125,6 +177,7 @@ class ZimHttpUploadTransport implements ZimUploadTransport {
       ),
       onSendProgress: onProgress,
     );
+    return resp.headers.value('etag');
   }
 
   @override
@@ -144,6 +197,77 @@ class ZimHttpUploadTransport implements ZimUploadTransport {
     return url;
   }
 
+  @override
+  Future<int> partSize({required int fileSize}) async {
+    final resp = await httpClient.postRaw('/object/part_size', data: {
+      'size': fileSize,
+    });
+    final data = resp['data'];
+    if (data is Map) {
+      final value = data['partSize'];
+      if (value is num && value > 0) return value.toInt();
+    }
+    throw ZimSdkException(
+        SDKErrorCode.serverInternalError, 'part_size returned no partSize');
+  }
+
+  @override
+  Future<String> initiateMultipart({required String objectKey}) async {
+    final resp = await httpClient.postRaw('/object/initiate_multipart_upload',
+        data: {'objectKey': objectKey});
+    final data = resp['data'];
+    final uploadID = data is Map ? data['uploadID'] : null;
+    if (uploadID is String && uploadID.isNotEmpty) return uploadID;
+    throw ZimSdkException(SDKErrorCode.serverInternalError,
+        'initiate_multipart_upload returned no uploadID');
+  }
+
+  @override
+  Future<String> authSignPart({
+    required String objectKey,
+    required String uploadID,
+    required int partNumber,
+    required int expirySeconds,
+  }) async {
+    final resp = await httpClient.postRaw('/object/auth_sign', data: {
+      'objectKey': objectKey,
+      'method': 'PUT',
+      'expirySeconds': expirySeconds,
+      'uploadID': uploadID,
+      'partNumber': partNumber,
+    });
+    final url = _extractUrl(resp);
+    if (url == null || url.isEmpty) {
+      throw ZimSdkException(
+          SDKErrorCode.serverInternalError, 'auth_sign returned no url');
+    }
+    return url;
+  }
+
+  @override
+  Future<void> completeMultipart({
+    required String objectKey,
+    required String uploadID,
+    required List<ZimPartETag> parts,
+  }) async {
+    await httpClient.postRaw('/object/complete_multipart_upload', data: {
+      'objectKey': objectKey,
+      'uploadID': uploadID,
+      'parts': parts.map((p) => p.toJson()).toList(),
+    });
+  }
+
+  @override
+  Future<void> abortMultipart({
+    required String objectKey,
+    required String uploadID,
+  }) async {
+    await httpClient.postRaw('/object/abort_multipart_upload', data: {
+      'objectKey': objectKey,
+      'uploadID': uploadID,
+    });
+  }
+
   String? _extractUrl(Map<String, dynamic> envelope) {
     final data = envelope['data'];
     if (data is Map) {
@@ -161,6 +285,12 @@ class ZimHttpUploadTransport implements ZimUploadTransport {
 /// 1. `POST /object/auth_sign` with the object key → presigned **PUT** URL;
 /// 2. HTTP PUT the raw bytes to that URL;
 /// 3. `POST /object/access_url` → presigned **GET** URL stored in the message.
+///
+/// Files larger than [multipartThresholdBytes] use the multipart protocol
+/// instead: `part_size` → `initiate_multipart_upload` → per-part
+/// `auth_sign` PUTs (ETag collected per part) → `complete_multipart_upload`,
+/// with a best-effort abort on any failure. Small files keep the single
+/// PUT path byte-for-byte.
 class ZimObjectUploader {
   ZimObjectUploader({
     ZimUploadTransport? transport,
@@ -179,6 +309,20 @@ class ZimObjectUploader {
 
   /// How long the stored GET URL stays valid (7 days, the SigV4 maximum).
   static const int defaultAccessExpirySeconds = 7 * 24 * 3600;
+
+  /// Files strictly larger than this use multipart upload (S3's minimum
+  /// non-final part size is 5 MiB; a single part would be no smaller).
+  static const int multipartThresholdBytes = 5 * 1024 * 1024;
+
+  /// Local fallback for the server's part-size rule (5 MiB floor, grows
+  /// so a file never needs more than 10000 parts) — used when the
+  /// `part_size` endpoint is unreachable or returns nonsense.
+  static int localPartSize(int fileSize) {
+    const minPart = 5 * 1024 * 1024;
+    if (fileSize <= minPart) return minPart;
+    final byCount = (fileSize + 9999) ~/ 10000;
+    return max(minPart, byCount);
+  }
 
   /// Uploads [filePath] and returns the remote URL plus metadata.
   ///
@@ -211,19 +355,30 @@ class ZimObjectUploader {
         buildObjectKey(fileName: name, now: _clock(), uuid: _uuid());
 
     onProgress?.call(0, bytes.length);
-    final signedUrl = await _transport.authSign(
-      objectKey: objectKey,
-      method: 'PUT',
-      expirySeconds: signExpirySeconds,
-      name: name,
-      contentType: type,
-    );
-    await _transport.put(
-      url: signedUrl,
-      bytes: bytes,
-      contentType: type,
-      onProgress: onProgress,
-    );
+    final String signedUrl;
+    if (bytes.length > multipartThresholdBytes) {
+      signedUrl = await _uploadMultipart(
+        bytes: bytes,
+        objectKey: objectKey,
+        type: type,
+        signExpirySeconds: signExpirySeconds,
+        onProgress: onProgress,
+      );
+    } else {
+      signedUrl = await _transport.authSign(
+        objectKey: objectKey,
+        method: 'PUT',
+        expirySeconds: signExpirySeconds,
+        name: name,
+        contentType: type,
+      );
+      await _transport.put(
+        url: signedUrl,
+        bytes: bytes,
+        contentType: type,
+        onProgress: onProgress,
+      );
+    }
 
     String url;
     try {
@@ -246,6 +401,75 @@ class ZimObjectUploader {
       width: size?.width,
       height: size?.height,
     );
+  }
+
+  /// Multipart upload of [bytes] (already over the threshold). Returns
+  /// the first part's signed URL — only used to derive the public-object
+  /// fallback URL when `access_url` fails.
+  ///
+  /// Any failure after initiate aborts the upload (best-effort: abort
+  /// errors are swallowed so the original error surfaces).
+  Future<String> _uploadMultipart({
+    required Uint8List bytes,
+    required String objectKey,
+    required String type,
+    required int signExpirySeconds,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    int partSize;
+    try {
+      partSize = await _transport.partSize(fileSize: bytes.length);
+      if (partSize <= 0) partSize = localPartSize(bytes.length);
+    } on Exception {
+      partSize = localPartSize(bytes.length);
+    }
+
+    final uploadID = await _transport.initiateMultipart(objectKey: objectKey);
+    final parts = <ZimPartETag>[];
+    var firstSignedUrl = '';
+    try {
+      var partNumber = 0;
+      for (var start = 0; start < bytes.length; start += partSize) {
+        partNumber += 1;
+        final end = min(start + partSize, bytes.length);
+        final chunk = Uint8List.sublistView(bytes, start, end);
+        final url = await _transport.authSignPart(
+          objectKey: objectKey,
+          uploadID: uploadID,
+          partNumber: partNumber,
+          expirySeconds: signExpirySeconds,
+        );
+        if (partNumber == 1) firstSignedUrl = url;
+        final base = start;
+        final etag = await _transport.put(
+          url: url,
+          bytes: chunk,
+          contentType: type,
+          onProgress: onProgress == null
+              ? null
+              : (sent, _) => onProgress(base + sent, bytes.length),
+        );
+        if (etag == null || etag.isEmpty) {
+          throw ZimSdkException(SDKErrorCode.serverInternalError,
+              'part $partNumber PUT returned no ETag');
+        }
+        parts.add(ZimPartETag(partNumber: partNumber, eTag: etag));
+      }
+      await _transport.completeMultipart(
+        objectKey: objectKey,
+        uploadID: uploadID,
+        parts: parts,
+      );
+    } catch (e) {
+      try {
+        await _transport.abortMultipart(
+            objectKey: objectKey, uploadID: uploadID);
+      } on Exception {
+        // Best-effort cleanup; the original failure is what matters.
+      }
+      rethrow;
+    }
+    return firstSignedUrl;
   }
 
   /// Builds the bucket key: `msg/<yyyy-MM-dd>/<uuid><ext>`.

@@ -68,6 +68,11 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   对真实 RustFS 全链路验证（object_smoke 探针含 6MiB+尾部分片、complete 后字节一致、
   abort 后 complete 被拒）。剩余：zim_sdk（Dart）客户端仍走单次 PUT，大文件分片
   上传的客户端采用待跟进。
+- **zim_sdk multipart 客户端采用** ✅（Phase 115）：`object_uploader.dart` 大文件
+  （>5MiB）走 part_size → initiate → 分片 auth_sign PUT（收集 ETag）→ complete，
+  失败 abort 并重抛；小文件单 PUT 路径不变；part_size 不可达时本地规则兜底。
+  Dart 单测 +5（fake transport 全链路/失败 abort/小文件不触发/本地规则 + loopback
+  HTTP 线形状），media_upload 29/29、zim_sdk 全量 76 过。
 - **系统通知类型补齐 + WS 事件接线（后端）** ✅（Phase 112）：审计枚举 vs 事件订阅 vs
   客户端处理三方矩阵后补齐 —— 黑名单 1207/1208（自投递给 owner）、好友备注 1206
   （新 friend_remark_set 事件）、好友新增 1204（接受时双发，1201 保留）、用户资料 1303、

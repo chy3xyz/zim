@@ -28,7 +28,7 @@ Status values: **Done**, **In progress**, **Planned**, **Not started**,
 | Admin UI credential handling | Planned | Admin secret is stored client-side; move to a short-lived admin token or BFF and add a strict CSP |
 | Token revocation without the 10 s cache window | Planned | `forceLogout` is immediate; direct DB deletion can lag ≤10 s |
 | `open-im-chat` admin parity | In progress | zim implements a subset (blocks, registration, versions, defaults, notification accounts). Full chat-service parity is a separate product surface |
-| Multipart / chunked object upload | Done (server) | Server: part_size/initiate/auth_sign(parts)/complete/abort verified against RustFS E2E. Client (zim_sdk) still single-PUT; SDK adoption is a follow-up |
+| Multipart / chunked object upload | Done | Server: part_size/initiate/auth_sign(parts)/complete/abort verified against RustFS E2E. Client (zim_sdk): >5MiB files use multipart (part_size→initiate→part PUTs→complete, abort on failure); small files keep single PUT |
 | WS client event wiring (recall/read/friend/group) | In progress | Backend notifications exist; the bundled Flutter app still needs complete event wiring |
 | FCM/APNs production templates | Planned | Add provider-specific setup docs and opt-in integration tests with secrets |
 

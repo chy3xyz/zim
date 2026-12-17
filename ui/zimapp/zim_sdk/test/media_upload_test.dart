@@ -148,7 +148,82 @@ void main() {
       expect(result.height, 80);
     });
 
-    test('honours an explicit content type and file name', () async {
+    test('large file uses multipart: part_size → initiate → parts → complete',
+      () async {
+    final total = 5 * 1024 * 1024 + 12345;
+    final file = File('${tempDir.path}/big.bin');
+    final bytes = Uint8List.fromList(List<int>.filled(total, 7));
+    await file.writeAsBytes(bytes);
+
+    final transport = FakeUploadTransport();
+    final uploader = ZimObjectUploader(
+      transport: transport,
+      clock: () => DateTime(2026, 12, 3),
+      uuidGenerator: () => 'uuid-big',
+    );
+
+    final result = await uploader.uploadFile(filePath: file.path);
+
+    expect(transport.partSizeCalls, [total]);
+    expect(transport.initiates, ['msg/2026-12-03/uuid-big.bin']);
+    expect(transport.partSigns.map((s) => s.partNumber), [1, 2]);
+    expect(transport.partSigns.every((s) => s.uploadID == 'upload-123'), isTrue);
+    expect(transport.puts.map((p) => p.bytes.length),
+        [5 * 1024 * 1024, 12345]);
+    expect(transport.puts.first.bytes, bytes.sublist(0, 5 * 1024 * 1024));
+    expect(transport.completes, hasLength(1));
+    expect(transport.completes.single.uploadID, 'upload-123');
+    expect(
+      transport.completes.single.parts.map((p) => (p.partNumber, p.eTag)),
+      [(1, '"fake-etag-1"'), (2, '"fake-etag-2"')],
+    );
+    expect(transport.aborts, isEmpty);
+    // No single-PUT signing on the multipart path.
+    expect(transport.signs, isEmpty);
+    expect(result.size, total);
+    expect(result.url, transport.accessUrlValue);
+    expect(result.objectKey, 'msg/2026-12-03/uuid-big.bin');
+  });
+
+  test('part PUT failure aborts the multipart upload and rethrows', () async {
+    final file = File('${tempDir.path}/big.bin');
+    await file.writeAsBytes(List<int>.filled(5 * 1024 * 1024 + 10, 3));
+
+    final transport = FakeUploadTransport()..failOnPartNumber = 2;
+    final uploader = ZimObjectUploader(transport: transport);
+
+    await expectLater(
+      uploader.uploadFile(filePath: file.path),
+      throwsA(predicate((e) => e.toString().contains('part put failed'))),
+    );
+    expect(transport.aborts, ['upload-123']);
+    expect(transport.completes, isEmpty);
+  });
+
+  test('small file stays on the single PUT path (no multipart calls)',
+      () async {
+    final file = File('${tempDir.path}/small.txt');
+    await file.writeAsBytes(List<int>.filled(1024, 1));
+    final transport = FakeUploadTransport();
+    final uploader = ZimObjectUploader(transport: transport);
+
+    await uploader.uploadFile(filePath: file.path);
+
+    expect(transport.partSizeCalls, isEmpty);
+    expect(transport.initiates, isEmpty);
+    expect(transport.partSigns, isEmpty);
+    expect(transport.puts, hasLength(1));
+    expect(transport.signs, hasLength(1));
+  });
+
+  test('localPartSize mirrors the server rule (5MiB floor, 10000 cap)', () {
+    const mib = 1024 * 1024;
+    expect(ZimObjectUploader.localPartSize(0), 5 * mib);
+    expect(ZimObjectUploader.localPartSize(3 * mib), 5 * mib);
+    expect(ZimObjectUploader.localPartSize(60 * 1024 * 1024 * 1024), 6442451);
+  });
+
+  test('honours an explicit content type and file name', () async {
       final file = File('${tempDir.path}/voice.dat');
       await file.writeAsBytes([1, 2, 3]);
       final transport = FakeUploadTransport();
@@ -430,6 +505,133 @@ void main() {
         await serverDone;
       }
     });
+
+    test('multipart: part_size/initiate/part-sign/complete wire shapes',
+        () async {
+      final total = 5 * 1024 * 1024 + 100;
+      final file = File('${tempDir.path}/big.bin');
+      await file.writeAsBytes(List<int>.filled(total, 9));
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final base = 'http://127.0.0.1:${server.port}';
+      int? partSizeBodySize;
+      String? initiateKey;
+      final partSigns = <int>[];
+      final putLengths = <int>[];
+      Map<String, dynamic>? completeBody;
+      final serverDone = server.listen((request) async {
+        final path = request.uri.path;
+        if (path == '/object/part_size') {
+          final body = jsonDecode(await utf8.decoder.bind(request).join())
+              as Map<String, dynamic>;
+          partSizeBodySize = body['size'] as int;
+          request.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({
+              'errCode': 0,
+              'errMsg': '',
+              'data': {'partSize': 5 * 1024 * 1024},
+            }));
+          await request.response.close();
+          return;
+        }
+        if (path == '/object/initiate_multipart_upload') {
+          final body = jsonDecode(await utf8.decoder.bind(request).join())
+              as Map<String, dynamic>;
+          initiateKey = body['objectKey'] as String;
+          request.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({
+              'errCode': 0,
+              'errMsg': '',
+              'data': {'uploadID': 'up-loop-1'},
+            }));
+          await request.response.close();
+          return;
+        }
+        if (path == '/object/auth_sign') {
+          final body = jsonDecode(await utf8.decoder.bind(request).join())
+              as Map<String, dynamic>;
+          final key = body['objectKey'];
+          final partNumber = body['partNumber'] as int;
+          partSigns.add(partNumber);
+          request.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({
+              'errCode': 0,
+              'errMsg': '',
+              'data': {
+                'url': '$base/bucket/$key?partNumber=$partNumber'
+                    '&uploadId=up-loop-1&X-Amz-Signature=part$partNumber'
+              },
+            }));
+          await request.response.close();
+          return;
+        }
+        if (path == '/object/complete_multipart_upload') {
+          completeBody = jsonDecode(await utf8.decoder.bind(request).join())
+              as Map<String, dynamic>;
+          request.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'errCode': 0, 'errMsg': '', 'data': {}}));
+          await request.response.close();
+          return;
+        }
+        if (path == '/object/access_url') {
+          final body = jsonDecode(await utf8.decoder.bind(request).join())
+              as Map<String, dynamic>;
+          request.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({
+              'errCode': 0,
+              'errMsg': '',
+              'data': {
+                'url': '$base/get/${body['objectKey']}?X-Amz-Signature=acc'
+              },
+            }));
+          await request.response.close();
+          return;
+        }
+        // Presigned part PUT target: collect bytes, answer with ETag.
+        final partNo = request.uri.queryParameters['partNumber'] ?? '?';
+        final chunk = await request
+            .fold<List<int>>(<int>[], (acc, c) => acc..addAll(c));
+        putLengths.add(chunk.length);
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.set('etag', '"loop-etag-$partNo"');
+        await request.response.close();
+      }).asFuture<void>();
+
+      httpClient.init(baseUrl: base, token: 'im-token');
+      try {
+        final uploader = ZimObjectUploader(
+          transport: ZimHttpUploadTransport(),
+          clock: () => DateTime(2026, 12, 3),
+          uuidGenerator: () => 'loop-big',
+        );
+        final result = await uploader.uploadFile(filePath: file.path);
+
+        expect(partSizeBodySize, total);
+        expect(initiateKey, 'msg/2026-12-03/loop-big.bin');
+        expect(partSigns, [1, 2]);
+        expect(putLengths, [5 * 1024 * 1024, 100]);
+        expect(completeBody?['uploadID'], 'up-loop-1');
+        expect(completeBody?['objectKey'], 'msg/2026-12-03/loop-big.bin');
+        final parts = completeBody!['parts'] as List;
+        expect(parts, hasLength(2));
+        expect((parts[0] as Map)['partNumber'], 1);
+        expect((parts[0] as Map)['eTag'], '"loop-etag-1"');
+        expect((parts[1] as Map)['partNumber'], 2);
+        expect((parts[1] as Map)['eTag'], '"loop-etag-2"');
+        expect(result.size, total);
+        expect(result.url,
+            '$base/get/msg/2026-12-03/loop-big.bin?X-Amz-Signature=acc');
+      } finally {
+        await server.close(force: true);
+        await serverDone;
+      }
+    });
   });
 
   group('method channel wiring', () {
@@ -599,9 +801,18 @@ class FakeUploadTransport implements ZimUploadTransport {
       'http://storage.local/zim-files/msg/x.png?X-Amz-Signature=def';
   bool accessFails = false;
 
+  /// When set, the Nth part PUT (1-based) throws instead of recording.
+  int? failOnPartNumber;
+
   final signs = <FakeSignRequest>[];
   final puts = <FakePutRequest>[];
   final accessCalls = <(String, int)>[];
+  final partSizeCalls = <int>[];
+  final initiates = <String>[];
+  final partSigns = <({String uploadID, int partNumber})>[];
+  final completes =
+      <({String uploadID, List<ZimPartETag> parts})>[];
+  final aborts = <String>[];
 
   @override
   Future<String> authSign({
@@ -617,6 +828,46 @@ class FakeUploadTransport implements ZimUploadTransport {
   }
 
   @override
+  Future<int> partSize({required int fileSize}) async {
+    partSizeCalls.add(fileSize);
+    return 5 * 1024 * 1024;
+  }
+
+  @override
+  Future<String> initiateMultipart({required String objectKey}) async {
+    initiates.add(objectKey);
+    return 'upload-123';
+  }
+
+  @override
+  Future<String> authSignPart({
+    required String objectKey,
+    required String uploadID,
+    required int partNumber,
+    required int expirySeconds,
+  }) async {
+    partSigns.add((uploadID: uploadID, partNumber: partNumber));
+    return '$signedUrl&partNumber=$partNumber&uploadId=$uploadID';
+  }
+
+  @override
+  Future<void> completeMultipart({
+    required String objectKey,
+    required String uploadID,
+    required List<ZimPartETag> parts,
+  }) async {
+    completes.add((uploadID: uploadID, parts: parts));
+  }
+
+  @override
+  Future<void> abortMultipart({
+    required String objectKey,
+    required String uploadID,
+  }) async {
+    aborts.add(uploadID);
+  }
+
+  @override
   Future<String> accessUrl({
     required String objectKey,
     required int expirySeconds,
@@ -627,14 +878,18 @@ class FakeUploadTransport implements ZimUploadTransport {
   }
 
   @override
-  Future<void> put({
+  Future<String?> put({
     required String url,
     required Uint8List bytes,
     required String contentType,
     void Function(int sent, int total)? onProgress,
   }) async {
+    if (failOnPartNumber != null && puts.length + 1 == failOnPartNumber) {
+      throw Exception('part put failed');
+    }
     puts.add(FakePutRequest(url, bytes, contentType));
     onProgress?.call(bytes.length, bytes.length);
+    return '"fake-etag-${puts.length}"';
   }
 }
 

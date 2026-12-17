@@ -849,6 +849,33 @@ Edit `config/config.yaml`:
   open-im-chat 对等、FCM/APNs（证书）、/organization/user/del（上游契约）、
   zmodu #27/#28（补丁过渡中）、50k+ 多机压测
 
+## Phase 115: zmodu v0.43.19 升级（#27/#28 上游修复，删本地补丁）+ zim_sdk multipart 客户端采用
+
+- **上游状态**：#28 已在 v0.43.19 修复（recordSendFailure 改在 write_lock 作用域外调用，
+  commit c7bbb7d0 + 回归测试；未采纳 zim 的 tryLock 方案，理由是心跳短暂占锁时
+  tryLock 会放弃关闭）；#27 同版加固关闭（writeFullDeadline 分块写 + stop 共享收尾截止，
+  commit 3c427143）但维护者注明未复现原始 hang、属预防性加固。zim 两处防御
+  （teardown 先 disconnect 全 peer、脚本 trap SIGKILL 升级）继续保留
+- **升级执行**：zmodu v0.43.16 → v0.43.19（fingerprint 未变 0xde7987a02b121580，
+  零代码适配，119/119 测试直过）；全仓版本引用同步（workflow 两 job ref + env、
+  Dockerfile、docker-compose、README、main 横幅/启动 JSON）；删除
+  `scripts/patches/0001-bus-takeNodeSocket-tryLock.patch` 与 workflow 两处
+  "Apply zim zmodu patches" 步骤（补丁文件删除，本地 checkout 已切 v0.43.19 干净树）
+- **zim_sdk multipart 采用**（object_uploader.dart）：
+  - Transport 接口扩展 partSize/initiateMultipart/authSignPart/completeMultipart/
+    abortMultipart + ZimPartETag；put() 返回 ETag 头（签名变更，fake 同步更新）
+  - uploadFile：>5MiB 走分片（part_size→initiate→逐片 auth_sign+PUT 收集 ETag→
+    complete；任一步失败 abort 后重抛，abort 自身错误吞掉保原始错误；
+    part_size 不可达/非法值回退本地规则 localPartSize（5MiB 地板+10000 上限，
+    与服务端 calcPartSize 同规则）；进度按累计字节回调；小文件路径逐字不变
+  - MediaMessageUploader 无需改动（走 uploadFile 既有入口自动获得分片）
+- **验证**：dart analyze 干净；media_upload_test 29/29（新增 5：fake 全链路/失败 abort/
+  小文件不触发/localPartSize + loopback HTTP 线形状含分片字节计数与 complete 体断言）；
+  zim_sdk 全量 76 过 +1 跳过（backend 集成测试本地无后端跳过，CI frontend job 有后端实跑）；
+  ci.sh 十门禁全绿；GitHub CI 复跑全绿（zmodu v0.43.19 + 无补丁应用步骤）
+- 剩余：RTC 媒体面、open-im-chat 对等、FCM/APNs（证书）、/organization/user/del（上游契约）、
+  1304（待状态字典功能）、50k+ 多机压测、zmodu #27 原始 hang 未被上游完全复现（持续观察）
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
