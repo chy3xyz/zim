@@ -93,6 +93,10 @@ pub fn removeDepartmentMember(user_id: []const u8, department_id: []const u8) !u
     return root.getService().removeDepartmentMember(user_id, department_id);
 }
 
+pub fn removeUserFromAllDepartments(user_id: []const u8) !usize {
+    return root.getService().removeUserFromAllDepartments(user_id);
+}
+
 pub fn moveDepartmentMember(input: MoveMemberInput) !void {
     return root.getService().moveDepartmentMember(input);
 }

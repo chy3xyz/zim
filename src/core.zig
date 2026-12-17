@@ -808,6 +808,7 @@ pub const ErrorCode = struct {
     pub const object_complete_multipart: i32 = 10139;
     pub const object_abort_multipart: i32 = 10140;
     pub const object_part_size: i32 = 10141;
+    pub const delete_organization_user: i32 = 10142;
 
     // Module-specific bases (allocated in blocks of 100)
     pub const auth_base: i32 = 10100;

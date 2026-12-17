@@ -863,6 +863,27 @@ pub fn handleUpdateOrganizationUser(ctx: *http.Context, _: *GatewayRoutes.State)
 // Import (CSV upload or JSON payload) + template download
 // ============================================================
 
+pub fn handleDeleteOrganizationUser(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    // Go contract (organization.proto DeleteOrganizationUser): request
+    // {userID, operationID, opUserID}, response carries only the envelope.
+    // Cascade mirrors the Go model: remove every department membership
+    // first, then the organization user row — in zim's merged schema the
+    // account row created by /organization/user/add is that row, so it is
+    // deleted through the user module's cascade delete. Idempotent:
+    // deleting an unknown user is still errCode 0 (GORM Delete semantics).
+    const DelReq = struct {
+        userID: []const u8,
+    };
+    const req = ctx.bindJson(DelReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    _ = organization_mod.removeUserFromAllDepartments(req.userID) catch |err| {
+        return sendFail(ctx, core.ErrorCode.delete_organization_user, @errorName(err));
+    };
+    _ = user_mod.deleteUser(req.userID);
+    return sendOk(ctx, null);
+}
+
 const import_template =
     "department,parentDepartment,userID,nickname,account,password,position\n" ++
     "Engineering,,,Alice,alice,123456,Engineer\n" ++

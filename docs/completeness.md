@@ -60,14 +60,24 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   find/child/all/add/update/del/delete/sort/expand、成员 add/del/move/update、
   user/department、department/user、user/add、user/update 共 22 个 handler
   （`gateway/handlers/organization.zig`），且有服务层生命周期测试（部门树+成员 CRUD）
-  与 HTTP 契约测试（admin CRUD）覆盖。剩余仅 `/organization/user/del` 一项端点未实现——
-  open-im-chat Go 契约不在本仓 _ref 内，需拿到上游契约再补，不臆造。
+  与 HTTP 契约测试（admin CRUD）覆盖。`/organization/user/del` 已于 Phase 117
+  补齐（契约自公开镜像的企业版 proto 核实：DeleteOrganizationUserReq{userID}，
+  响应仅 envelope；级联=删全部部门成员关系+删账号（zim 模型下 add 即创建账号，
+  对称删除），幂等）。
 - **Multipart 分片上传（服务端）** ✅（Phase 111）：`/object/part_size`、
   `/object/initiate_multipart_upload`、`/object/auth_sign` 分片签名扩展、
   `/object/complete_multipart_upload`、`/object/abort_multipart_upload` 已实现并
   对真实 RustFS 全链路验证（object_smoke 探针含 6MiB+尾部分片、complete 后字节一致、
   abort 后 complete 被拒）。剩余：zim_sdk（Dart）客户端仍走单次 PUT，大文件分片
   上传的客户端采用待跟进。
+- **1304 用户状态变更审计结论（不实现）**：拉取公开 open-im-server 源码核实——
+  `UserStatusChangeNotification`（1304，载荷 UserStatusChangeTips{fromUserID,
+  toUserID, status, platformID}）在 OSS 中只有发送器定义与通知配置登记
+  （internal/rpc/user/notification.go），**无任何业务调用方**；zim_sdk 亦无
+  1304 类型常量与处理分支。触发器在企业版私有代码内不可见，场景为好友平台
+  上下线状态变更——zim 已由 2005 订阅机制（WsSubUserOnlineStatus 显式订阅+
+  pushOnlineStatusChange）覆盖该用户可见需求。复刻无证据的扇出语义只会制造
+  与企业版不一致的洪泛，故登记为「待企业版契约」，不臆造实现。
 - **zim_sdk multipart 客户端采用** ✅（Phase 115）：`object_uploader.dart` 大文件
   （>5MiB）走 part_size → initiate → 分片 auth_sign PUT（收集 ETag）→ complete，
   失败 abort 并重抛；小文件单 PUT 路径不变；part_size 不可达时本地规则兜底。

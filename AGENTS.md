@@ -903,6 +903,33 @@ Edit `config/config.yaml`:
 - 剩余：真实 LiveKit 部署联调（运维侧）、通话 UI（前端产品面）、SFU 录制 egress
   的真实存储落盘验证（harness 已覆盖起停形状，落盘由 LiveKit Egress 部署决定）
 
+## Phase 117: /organization/user/del 补齐（公开镜像核实契约）+ 1304 审计结论
+
+- **契约来源**：open-im-server-enterprise 为私有仓（ls-remote 确认不可达），公开
+  open-im-server/chat 无 organization 模块；改用公开镜像的企业版 proto
+  （williamtse/goim 的 pkg/proto/organization/organization.proto）核实：
+  `DeleteOrganizationUserReq{userID, operationID, opUserID}` / 响应仅 errCode+errMsg；
+  同镜像模型层级联语义：`DeleteUserInAllDepartment`（删该用户全部 department_members）
+  → 删 organization_users 行。旧 PHP SDK 的 delete_organization_user 路径为更老命名，
+  与现行 /user/add|update 体系不一致未采用
+- **zim 实现**：`POST /organization/user/del {userID}`（token 鉴权同兄弟端点），
+  handler 编排：`removeUserFromAllDepartments`（新 persistence/service/barrel）
+  → `user_mod.deleteUser`（zim 模型中 org-add 即创建账号，故对称删账号并走既有
+  注销级联；department_members 无用户 FK 故必须先删成员关系）
+  → `sendOk(null)`（Go 响应无 data 字段）；未知用户仍 errCode 0（GORM Delete 幂等语义）；
+  错误码新增 delete_organization_user=10142
+- **1304 审计（公开源码核实后不实现）**：open-im-server OSS 中
+  UserStatusChangeNotification 只有 notification.go 的发送器与 msg.go 的配置登记，
+  无业务调用方（触发器在企业版私有代码）；载荷为平台上下线状态
+  UserStatusChangeTips{fromUserID,toUserID,status,platformID}；zim_sdk 无 1304
+  常量/处理分支。zim 的好友在线状态需求已由 2005 显式订阅机制覆盖。无证据扇出
+  只会制造与企业版不一致的洪泛——登记为待企业版契约，不臆造（纠正 Phase 114
+  「状态字典」的错误猜测：1304 与状态字典无关）
+- **验证**：admin CRUD 契约测试扩展 user/del 段（级联删成员+账号断言、重复删除幂等），
+  全量 120/120 通过；ci.sh 十一门禁全绿；GitHub CI 复跑全绿（见提交记录）
+- 剩余：RTC 媒体面真机部署、open-im-chat 对等、FCM/APNs（证书）、1304（待企业契约）、
+  50k+ 多机压测、zmodu #27 原始 hang 持续观察
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

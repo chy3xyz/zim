@@ -388,6 +388,13 @@ pub const OrganizationPersistence = struct {
         return self.db.execParams(sql, &[_]db_mod.QueryParam{ .{ .string = user_id }, .{ .string = department_id } });
     }
 
+    /// Delete every department membership of a user (organization-user
+    /// deletion cascade step 1, mirroring Go `DeleteUserInAllDepartment`).
+    pub fn removeUserFromAllDepartments(self: *OrganizationPersistence, user_id: []const u8) !usize {
+        const sql = "DELETE FROM department_members WHERE user_id = $1";
+        return self.db.execParams(sql, &[_]db_mod.QueryParam{.{ .string = user_id }});
+    }
+
     /// Moves a member from `current_department_id` (when given) to
     /// `department_id` atomically.
     pub fn moveDepartmentMember(self: *OrganizationPersistence, input: model.MoveMemberInput) !void {

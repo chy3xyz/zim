@@ -5308,6 +5308,26 @@ test "organization: admin CRUD HTTP contract" {
     defer move_resp.deinit(kit_arena.allocator());
     try std.testing.expect(std.mem.indexOf(u8, move_resp.body, "\"errCode\":0") != null);
 
+    // /organization/user/del — cascade (memberships + account), idempotent
+    const del_user_body = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\"}}", .{new_uid});
+    var del_user_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/user/del", .{
+        .body = del_user_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer del_user_resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, del_user_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect((try user_mod.getUser(new_uid)) == null);
+    const dept_members = try org_mod.getDepartmentMembers(arena, dept_id);
+    for (dept_members) |dm| {
+        try std.testing.expect(!std.mem.eql(u8, dm.user_id, new_uid));
+    }
+    var del_user_resp2 = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/organization/user/del", .{
+        .body = del_user_body,
+        .headers = &.{mk(tok.token)},
+    });
+    defer del_user_resp2.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, del_user_resp2.body, "\"errCode\":0") != null);
+
     // /organization/import/template is public (window.open cannot send headers)
     var tpl = try zmodu.http.Testkit.dispatch(&holder.server, .GET, "/organization/import/template", null);
     defer tpl.deinit(kit_arena.allocator());

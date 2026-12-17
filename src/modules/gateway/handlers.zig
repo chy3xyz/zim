@@ -267,6 +267,7 @@ pub const GatewayRoutes = struct {
         // Admin users
         .{ .method = .POST, .path = "/organization/user/add", .handler = organization_h.handleAddOrganizationUser, .meta = .{} },
         .{ .method = .POST, .path = "/organization/user/update", .handler = organization_h.handleUpdateOrganizationUser, .meta = .{} },
+        .{ .method = .POST, .path = "/organization/user/del", .handler = organization_h.handleDeleteOrganizationUser, .meta = .{} },
     };
 
     const third_routes = [_]http.RouteSpec(State){

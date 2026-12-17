@@ -98,6 +98,10 @@ pub const OrganizationService = struct {
         return self.pers.removeDepartmentMember(user_id, department_id);
     }
 
+    pub fn removeUserFromAllDepartments(self: *OrganizationService, user_id: []const u8) !usize {
+        return self.pers.removeUserFromAllDepartments(user_id);
+    }
+
     pub fn moveDepartmentMember(self: *OrganizationService, input: model.MoveMemberInput) !void {
         if (!try self.pers.departmentExists(input.department_id)) return error.DepartmentNotFound;
         if (input.current_department_id) |current| {
