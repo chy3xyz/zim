@@ -130,4 +130,18 @@ if ! bash ../scripts/comet_smoke.sh > /tmp/zim-comet-smoke.log 2>&1; then
   exit 1
 fi
 
+echo "== [9/9] P4 multi-comet load + graceful drain (24 users, 2 comets)"
+if ! bash ../scripts/comet_load_smoke.sh 24 > /tmp/zim-comet-load-smoke.log 2>&1; then
+  echo "Comet load smoke failed — see /tmp/zim-comet-load-smoke.log"
+  tail -40 /tmp/zim-comet-load-smoke.log
+  exit 1
+fi
+
+echo "== [10/10] object storage E2E (RustFS container, docker-gated)"
+if ! bash ../scripts/object_smoke.sh > /tmp/zim-object-smoke.log 2>&1; then
+  echo "Object smoke failed — see /tmp/zim-object-smoke.log"
+  tail -40 /tmp/zim-object-smoke.log
+  exit 1
+fi
+
 echo "== CI PASS (all gates green)"

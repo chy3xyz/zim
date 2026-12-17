@@ -186,4 +186,13 @@ asyncio 客户端顺序握手（RFC6455 + `?sendID&token&platformID=1`）：
   握手 p50/p99 **0.83/1.36 ms**，RSS ≈ **2.98 GiB / 10k fd**（≈300KB/连接），
   `connections_rejected_total=0`。**生产以 Linux + ws_uring 为主路径**（zmodu
   `use_ws_uring` 消除 per-connection fiber）。
-- 100 万用户（≈100k 在线）容量规划见 [competitive-analysis.md](competitive-analysis.md)。
+- 100 万用户（≈100k 在线）容量规划见 [competitive-analysis.md](competitive-analysis.md).
+
+### P4 lite：多 comet 负载 + 优雅下线（macOS 本机，Debug 构建）
+
+`scripts/comet_load_smoke.sh`（1 logic + 2 zim-comet，确定性门禁冒烟，非极限压测）：
+40 用户跨双 comet 并行握手 **831/s**（24 用户轮次 1471/s）、40/40 GetMaxSeq 经
+comet→logic 往返、跨 comet 消息送达、comet1 SIGTERM 优雅下线后 comet2 存活 +
+难民用户重连成功，logic 侧 handled 计数与预期一致（40+2 补帧）。登录并行 8 线程
+40 用户 14.4s（Debug PBKDF2 为固有成本，ReleaseFast 约快一个数量级）。50k+/多机
+横向容量仍以 Linux ws-capacity 证据为准（zmodu #14）。

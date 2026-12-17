@@ -46,12 +46,22 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
 
 | 项 | 影响 | 预估 |
 |----|------|------|
-| 真实 RustFS 联调（客户端媒体上传已实现，本地 :9000 未运行） | 图片/视频/文件端到端验证 | 0.5–1 天 |
 | RTC 媒体面 + 通话 UI | 音视频不可用 | 4–8 周 |
 | open-im-chat 管理 API（35） | 管理后台版本/默认账号/组织不可用 | 1–2 周 |
-| 组织架构部门/成员 CRUD（15） | 企业组织管理不完整 | 3–5 天 |
 | 更多通知类型（资料变更/禁言/踢人细分） | 提示完整度 | 1–2 天 |
 | WS 客户端事件接线（撤回/已读/好友/群） | 前端实时性 | 3–5 天 |
 | 历史/增量同步时序 | 首登偶发缺失 | 2–3 天 |
 | Third multipart 分片上传 | 大文件上传 | 2–3 天 |
 | FCM/APNs 厂商投递 | 离线推送到手机 | 1 周 + 证书 |
+
+### 已核销（Phase 110，2026-12-16 复核）
+
+- **真实 RustFS 联调** ✅：`scripts/object_smoke.sh` 起 rustfs/rustfs 容器真实联调通过
+  （建桶 SigV4 → auth_sign PUT → access_url/auth_sign GET 字节一致 → DELETE 后 404），
+  进 CI [10/10] 门禁（docker-gated）。原清单行已移除。
+- **组织架构 CRUD（15）** ✅ 大部分已由企业面实现核销：组织 get/set/import、部门树
+  find/child/all/add/update/del/delete/sort/expand、成员 add/del/move/update、
+  user/department、department/user、user/add、user/update 共 22 个 handler
+  （`gateway/handlers/organization.zig`），且有服务层生命周期测试（部门树+成员 CRUD）
+  与 HTTP 契约测试（admin CRUD）覆盖。剩余仅 `/organization/user/del` 一项端点未实现——
+  open-im-chat Go 契约不在本仓 _ref 内，需拿到上游契约再补，不臆造。

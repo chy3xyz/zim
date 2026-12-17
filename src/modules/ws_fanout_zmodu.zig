@@ -337,6 +337,20 @@ fn teardown() void {
         t.join();
         g_thread = null;
     }
+    // Disconnect every peer BEFORE bus.deinit: closing the outboxes lets
+    // drain fibers finish their current batch and exit, instead of
+    // `stop()` awaiting a drain that keeps writing to a peer nobody tore
+    // down. (Observed once in the P4 load smoke: stop() awaited >15 min
+    // with a drain fiber parked in sendFramedBatch's writeFull despite
+    // SO_SNDTIMEO being configured — filed upstream; this is the cheap
+    // local mitigation, not a substitute for the bounded-write fix.)
+    if (g_bus) |*bus| {
+        if (bus.snapshotNodes(g_allocator)) |snap| {
+            var snapshot = snap;
+            defer snapshot.deinit();
+            for (g_peers.items) |peer| bus.disconnectNode(peer.id);
+        } else |_| {}
+    }
     if (g_bus) |*bus| bus.deinit();
     g_bus = null;
     deinitPeers();

@@ -112,7 +112,7 @@ jobs:
       - name: Smoke (boot + health + WS + signal)
         # Full parity with scripts/ci.sh [6/6]: real handshake + GetMaxSeq
         # protocol check, then the 1004 room-scoping assertions.
-        timeout-minutes: 8
+        timeout-minutes: 10
         working-directory: src
         run: |
           ./zig-out/bin/zim > /tmp/zim-ci.log 2>&1 &
@@ -134,6 +134,10 @@ jobs:
           # Phase 3: standalone zim-comet binary terminating all client
           # sockets, logic handled by the full zim binary.
           bash ../scripts/comet_smoke.sh
+          # P4 (lite): two comets under load + graceful comet drain.
+          bash ../scripts/comet_load_smoke.sh 24
+          # Object storage: RustFS container E2E (docker-gated skip).
+          bash ../scripts/object_smoke.sh
 
   docker:
     runs-on: ubuntu-latest

@@ -727,6 +727,31 @@ Edit `config/config.yaml`:
   comet HEALTHCHECK 覆盖提示；验证：zig build test 全过、audit/deadcode 0、ci.sh 八门禁全绿
   （含新增跨实例信令探针）、GitHub CI 复跑全绿
 
+## Phase 110: 产品化推进 —— P4 lite 多 comet 负载/下线验证 + RustFS 真实联调 + 停机挂死上游提报
+
+- **P4 lite**（`scripts/comet_load_smoke.sh` + `.py`，CI [9/9]，workflow 同步，步超时 8→10min）：
+  1 logic + 2 zim-comet 全互联 mesh；探针并行注册登录（PBKDF2 成本实测：Debug 40 用户串行 88s→
+  8 线程 14s）、好友配对、双 comet 并行握手（831–1471/s）、逐连接 GetMaxSeq 往返、
+  跨 comet 消息（comet1 用户→comet2 用户 2001 内容校验）、comet1 SIGTERM 优雅下线后
+  comet2 存活+难民重连；shell 断言 logic 侧 handled 计数达标且全程无 panic。50k+ 横向仍以
+  Linux ws-capacity（zmodu #14）为准，docs/benchmark.md 已同步口径
+- **探针踩坑**：接收方首个 2001 可能是好友通知帧（1203 notificationMsgs）而非目标消息——
+  按内容标记循环过滤至截止时间；脚本 trap 改为 TERM→5s→SIGKILL 升级（防停机挂死拖死门禁）
+- **停机挂死（真实缺陷）**：一次 load 运行中 logic 进程 SIGTERM 后在
+  `ws_fanout_zmodu.teardown → DistributedEventBus.deinit → stop → Group.await` 挂死 15+ 分钟，
+  sample 显示 drain fiber 停在 `sendFramedBatch` 的 `sockread.writeFull`（尽管已配
+  SO_SNDTIMEO 500ms）。zim 侧先行防御：teardown 先 `disconnectNode` 全部 peer 再 deinit；
+  已向 zmodu 提报 issue #27（chy3xyz/zmodu#27）附 sample 栈与复现条件，等待上游 bounded-write 修复
+- **RustFS 真实联调**（`scripts/object_smoke.sh` + `.py`，CI [10/10] docker-gated）：
+  rustfs/rustfs 容器（zim/zim-secret）真实联调通过——SigV4 建桶、`auth_sign` PUT 预签名上传、
+  `access_url`/`auth_sign` GET 字节一致、DELETE 后 GET 404。此前仅有 presign 规范串单测，
+  现全链路有真实 S3 服务证据；completeness.md 剩余清单据此核销该行
+- **组织架构缺口复核**：completeness「组织 CRUD（15）」已过时——22 个 handler（get/set/import、
+  部门树 CRUD+sort/expand、成员 CRUD/move、user/add/update）与服务层+HTTP 契约测试均已存在；
+  仅剩 `/organization/user/del` 一个端点：Go 上游契约不在本仓 _ref（工作区无 _ref 目录），
+  不臆造契约，待拿到上游定义再补（completeness.md 已注明）
+- 验证：zig build 全过、ci.sh 十门禁全绿（新增 [9/9] P4 load、[10/10] RustFS）、GitHub CI 复跑全绿
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

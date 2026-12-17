@@ -25,7 +25,7 @@ incrementally, in four phases, each individually shippable and rollback-able.
 | P1 | In-process interface separation: `ws_conn.zig` (connection layer) + handler seam in `websocket.zig`. Zero behavior change. | **Done** |
 | P2 | Client frames over the zmodu bus: `zim_req` / `zim_resp_{node}` topics + conn_id correlation. | **Done** |
 | P3 | Standalone `zim-comet` binary reusing `ws_conn` (comet ↔ logic over bus). | **Done** |
-| P4 | Horizontal validation: 50k+ WS connections across multiple comets. | Planned |
+| P4 | Horizontal validation: 50k+ WS connections across multiple comets. | Lite done (load+drain smoke); 50k soak remains |
 
 ## Phase 1 — what changed
 
@@ -235,13 +235,16 @@ Deployable as 1 process (today's shape, comet embedded) or 2+ processes
 
 Open follow-up: P4 horizontal validation (many-comet load/drain).
 
-## Phase 4 (planned) — horizontal validation
+## Phase 4 (lite validation complete; full-scale soak remains)
 
-- 50k+ WS connections spread across N comets (Linux/OrbStack, `use_ws_uring`),
-  verified handshake rate, fanout latency p99, graceful comet drain
-  (kicked/logged-out connections re-route through the bus).
-- Baseline reference: `docs/benchmark.md` WS section
-  (1,253 handshakes/s, ~146 KB RSS per WS conn).
+- `scripts/comet_load_smoke.sh` + `comet_load_smoke.py`: 1 logic + 2 pure
+  comets, N users (CI: 24, local: 40) spread across comets — parallel
+  handshakes (831–1,471/s on this Mac, Debug), a logic round-trip per
+  connection, one cross-comet message, then comet1 is SIGTERM-drained
+  while comet2 survivors and a reconnected refugee keep working. Log
+  assertions pin the handled-frame count on the logic node. Numbers in
+  `docs/benchmark.md`. The 50k+ multi-host soak still relies on the Linux
+  ws-capacity evidence (zmodu #14) and remains a deployment-side exercise.
 
 ## Notes & constraints
 
