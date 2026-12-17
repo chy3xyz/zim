@@ -37,7 +37,7 @@ Status values: **Done**, **In progress**, **Planned**, **Not started**,
 | Item | Status | Notes |
 |------|--------|-------|
 | Meeting control plane | Done | 22 endpoints, persisted rooms/participants, host authz, 1004 fanout, SFU token/webhook |
-| LiveKit media-plane integration | In progress | Client uses `livekit_client`; a real deployment has not been validated in CI |
+| LiveKit media-plane integration | Backend verified | Fake-SFU harness in CI (token mint/verify + Twirp shapes + signed webhook→1004 relay, ci.sh [11/11]); a real LiveKit deployment + client call UI remain operator/frontend work |
 | Bundled SFU / media server | External | zim does not ship an SFU; use LiveKit or another provider |
 | E2EE media | External | Not implemented; rely on the media server and transport security |
 | Recording pipeline | Planned | Control endpoints exist; storage/lifecycle of recordings is deployment-specific |

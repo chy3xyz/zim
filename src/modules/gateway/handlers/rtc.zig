@@ -964,8 +964,10 @@ fn notifyRoomPeers(room_id: []const u8, actor: []const u8, event: []const u8, id
 }
 
 /// `POST /rtc-meeting/sfu/webhook` — SFU (or a thin SFU bridge) reports room
-/// lifecycle. Auth is a shared secret header, not a zim token: the caller is
-/// infrastructure, and this path is whitelisted as public.
+/// lifecycle. Auth is either the static bridge secret header
+/// (`X-SFU-Secret`) or a LiveKit-signed webhook JWT (`Authorization:
+/// Bearer`, `verifyLiveKitWebhook`): the caller is infrastructure, and
+/// this path is whitelisted as public.
 ///
 /// Idempotency: SFU webhooks are at-least-once. Inserts use ON CONFLICT DO
 /// NOTHING and deletes are no-ops on replay; pushes are emitted only when the
@@ -973,16 +975,27 @@ fn notifyRoomPeers(room_id: []const u8, actor: []const u8, event: []const u8, id
 /// does not re-notify the room.
 pub fn handleRTCMeetingSfuWebhook(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const cfg = config_mod.getConfig().rtc;
-    if (cfg.webhook_secret.len == 0) {
+    if (cfg.webhook_secret.len == 0 and cfg.api_secret.len == 0) {
         return sendFail(ctx, 503, "SFU webhook is not configured");
-    }
-    const provided = ctx.header("x-sfu-secret") orelse "";
-    if (!core.secretEquals(provided, cfg.webhook_secret)) {
-        return sendFail(ctx, 401, "Unauthorized");
     }
     const body = ctx.body orelse return sendFail(ctx, 400, "empty body");
     if (body.len > sfu_webhook_max_body) {
         return sendFail(ctx, 413, "payload too large");
+    }
+    // Two auth channels: the static bridge secret header, or a real
+    // LiveKit-signed webhook JWT (HS256 + sha256(body) claim). Either
+    // one passing authorizes; both failing is a plain 401.
+    var authorized = false;
+    if (ctx.header("x-sfu-secret")) |provided| {
+        authorized = cfg.webhook_secret.len > 0 and core.secretEquals(provided, cfg.webhook_secret);
+    }
+    if (!authorized) {
+        if (ctx.header("authorization")) |auth| {
+            authorized = rtc_sfu.verifyLiveKitWebhook(core.getAllocator(), cfg, auth, body, core.unixNowSeconds());
+        }
+    }
+    if (!authorized) {
+        return sendFail(ctx, 401, "Unauthorized");
     }
 
     const event = rtc_sfu.parseWebhook(core.getAllocator(), body) catch |err| {

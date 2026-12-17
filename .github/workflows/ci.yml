@@ -138,6 +138,8 @@ jobs:
           bash ../scripts/comet_load_smoke.sh 24
           # Object storage: RustFS container E2E (docker-gated skip).
           bash ../scripts/object_smoke.sh
+          # RTC media plane: fake LiveKit SFU harness (tokens + webhooks).
+          bash ../scripts/rtc_sfu_smoke.sh
 
   docker:
     runs-on: ubuntu-latest

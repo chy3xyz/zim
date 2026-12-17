@@ -876,6 +876,33 @@ Edit `config/config.yaml`:
 - 剩余：RTC 媒体面、open-im-chat 对等、FCM/APNs（证书）、/organization/user/del（上游契约）、
   1304（待状态字典功能）、50k+ 多机压测、zmodu #27 原始 hang 未被上游完全复现（持续观察）
 
+## Phase 116: RTC 媒体面 —— LiveKit webhook JWT 验签 + fake SFU 全链路冒烟
+
+- **LiveKit webhook 验签**（此前仅静态 secret 头）：`verifyLiveKitWebhook` 按真实
+  LiveKit 方案校验 Bearer JWT——HS256(api_secret) 签名恒时比较、iss==api_key、
+  exp>now、sha256 claim==hex(SHA256(body))；解析失败一律 false 不 500。
+  handler 双通道认证：X-SFU-Secret 静态头 **或** LiveKit JWT 任一通过即授权；
+  两 secret 均未配置才 503（纯 LiveKit 部署可只配 api_secret）
+- **既有面复核**：token 签发（HS256+video grant，viewer 不可发布）、Twirp
+  create/delete room、moderation（RemoveParticipant/MutePublishedTrack/
+  UpdateParticipant 回退链）、egress 起停、webhook 解析（LiveKit 嵌套+flat 桥接
+  双形状）与幂等 planWebhook 均已存在且有 loopback FakeSfu 单测——本轮补的是
+  **进程级** harness：此前 webhook 转发只有解析层单测，无真实 HTTP→WS 端到端证据
+- **Fake SFU harness**（scripts/fake_sfu.py，stdlib）：Twirp 端点全量记录
+  （验签+grant 落盘断言）、/control/webhook 三模式注入（livekit 签名/static
+  secret/bad 签名）；探针（rtc_sfu_smoke.py）断言：CreateRoom/DeleteRoom 的
+  roomCreate grant、join token 的 iss/sub/room/exp 全 claims、joined/left/
+  finished 三事件经 1004+2001 双通道 relay 到 WS 客户端、坏签名 401 且零 relay
+- **踩坑**：①joined webhook 对已 HTTP 入会成员按 planWebhook 幂等不通知（设计正确，
+  探针改用纯 webhook 入会的 C 验证 relay）；②sendFail 恒 HTTP 200+envelope
+  errCode，探针坏签名断言须查 errCode 而非 HTTP 状态；③`zig build test` 不装 exe
+  的老坑再现（旧二进制跑冒烟假失败），冒烟前必 `zig build`
+- **验证**：新增 verifyLiveKitWebhook 单测（valid/篡改体/错密钥/过期/错 iss/无前缀/未配置
+  全覆盖，120/120 全过）；rtc_sfu_smoke.sh 全链路通过；ci.sh 新增 [11/11] 门禁 +
+  workflow 同步；completeness/ROADMAP 的 RTC 媒体面行更新为「后端已验、真机部署待运维」
+- 剩余：真实 LiveKit 部署联调（运维侧）、通话 UI（前端产品面）、SFU 录制 egress
+  的真实存储落盘验证（harness 已覆盖起停形状，落盘由 LiveKit Egress 部署决定）
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

@@ -144,4 +144,11 @@ if ! bash ../scripts/object_smoke.sh > /tmp/zim-object-smoke.log 2>&1; then
   exit 1
 fi
 
+echo "== [11/11] RTC media plane (fake SFU harness: tokens + webhook relay)"
+if ! bash ../scripts/rtc_sfu_smoke.sh > /tmp/zim-rtc-sfu-smoke.log 2>&1; then
+  echo "RTC SFU smoke failed — see /tmp/zim-rtc-sfu-smoke.log"
+  tail -40 /tmp/zim-rtc-sfu-smoke.log
+  exit 1
+fi
+
 echo "== CI PASS (all gates green)"

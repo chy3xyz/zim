@@ -723,6 +723,69 @@ fn firstString(obj: std.json.ObjectMap, keys: []const []const u8) ?[]const u8 {
     return null;
 }
 
+fn sha256Hex(data: []const u8) [64]u8 {
+    var hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data, &hash, .{});
+    return std.fmt.bytesToHex(hash, .lower);
+}
+
+/// Verify a LiveKit-signed webhook: `Authorization: Bearer <JWT>` HS256
+/// with `[rtc] api_secret`, `iss == api_key`, not expired, and the
+/// `sha256` claim equal to hex(SHA-256(body)) — the exact scheme real
+/// LiveKit servers use. Any malformation is simply `false` (the caller
+/// answers 401); this runs on the public webhook path, so it must never
+/// error-propagate parser failures as 500s.
+pub fn verifyLiveKitWebhook(
+    allocator: std.mem.Allocator,
+    cfg: config_mod.RtcConfig,
+    auth_header: []const u8,
+    body: []const u8,
+    now_seconds: i64,
+) bool {
+    if (cfg.api_key.len == 0 or cfg.api_secret.len == 0) return false;
+    if (!std.mem.startsWith(u8, auth_header, "Bearer ")) return false;
+    const token = auth_header["Bearer ".len..];
+
+    const first_dot = std.mem.indexOfScalar(u8, token, '.') orelse return false;
+    const last_dot = std.mem.lastIndexOfScalar(u8, token, '.') orelse return false;
+    if (first_dot == last_dot) return false;
+    const signing_input = token[0..last_dot];
+    const sig_b64 = token[last_dot + 1 ..];
+    if (sig_b64.len == 0) return false;
+
+    var mac: [std.crypto.auth.hmac.sha2.HmacSha256.mac_length]u8 = undefined;
+    std.crypto.auth.hmac.sha2.HmacSha256.create(&mac, signing_input, cfg.api_secret);
+    const expected_b64 = base64Url(allocator, &mac) catch return false;
+    defer allocator.free(expected_b64);
+    if (!core.secretEquals(sig_b64, expected_b64)) return false;
+
+    const payload_b64 = token[first_dot + 1 .. last_dot];
+    const payload = decodeSegment(allocator, payload_b64) catch return false;
+    defer allocator.free(payload);
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, payload, .{}) catch return false;
+    defer parsed.deinit();
+    if (parsed.value != .object) return false;
+    const obj = parsed.value.object;
+
+    const iss = obj.get("iss") orelse return false;
+    if (iss != .string or !core.secretEquals(iss.string, cfg.api_key)) return false;
+
+    const exp = obj.get("exp") orelse return false;
+    const exp_val: i64 = switch (exp) {
+        .integer => |i| i,
+        .float => |f| @as(i64, @intFromFloat(f)),
+        else => return false,
+    };
+    if (exp_val <= now_seconds) return false;
+
+    const sha_claim = obj.get("sha256") orelse return false;
+    if (sha_claim != .string) return false;
+    const body_hash = sha256Hex(body);
+    if (!core.secretEquals(sha_claim.string, body_hash[0..])) return false;
+
+    return true;
+}
+
 pub const WebhookPlan = struct {
     kind: WebhookKind,
     /// False when the event is a replay: state already converged, so no
@@ -946,6 +1009,65 @@ test "rtc_sfu: webhook replay plan is idempotent" {
 
     try testing.expect(!planWebhook(.ignored, true).notify);
     try testing.expectEqual(WebhookKind.participant_joined, joined.kind);
+}
+
+test "rtc_sfu: LiveKit webhook JWT verification (valid/tampered/expired)" {
+    const allocator = testing.allocator;
+    const cfg = testConfig("https://sfu.example.com");
+    const now: i64 = 1_700_000_100;
+    const body = "{\"event\":\"participant_joined\",\"room\":{\"name\":\"r1\"},\"participant\":{\"identity\":\"u1\"}}";
+
+    const mint = struct {
+        fn mint(alloc: std.mem.Allocator, secret: []const u8, iss: []const u8, exp: i64, payload_body: []const u8) ![]const u8 {
+            const hash = sha256Hex(payload_body);
+            const claims = try std.json.Stringify.valueAlloc(alloc, .{
+                .iss = iss,
+                .exp = exp,
+                .sha256 = hash[0..],
+            }, .{});
+            defer alloc.free(claims);
+            return signPayload(alloc, secret, claims);
+        }
+    }.mint;
+
+    const token = try mint(allocator, cfg.api_secret, cfg.api_key, now + 300, body);
+    defer allocator.free(token);
+    const auth = try std.fmt.allocPrint(allocator, "Bearer {s}", .{token});
+    defer allocator.free(auth);
+    // Positive: exact LiveKit scheme (HS256 + iss + exp + sha256(body)).
+    try testing.expect(verifyLiveKitWebhook(allocator, cfg, auth, body, now));
+
+    // Tampered body: sha256 claim no longer matches.
+    try testing.expect(!verifyLiveKitWebhook(allocator, cfg, auth, "{\"event\":\"participant_left\"}", now));
+
+    // Wrong signing secret.
+    const bad_token = try mint(allocator, "wrong-secret", cfg.api_key, now + 300, body);
+    defer allocator.free(bad_token);
+    const bad_auth = try std.fmt.allocPrint(allocator, "Bearer {s}", .{bad_token});
+    defer allocator.free(bad_auth);
+    try testing.expect(!verifyLiveKitWebhook(allocator, cfg, bad_auth, body, now));
+
+    // Expired token.
+    const old_token = try mint(allocator, cfg.api_secret, cfg.api_key, now - 1, body);
+    defer allocator.free(old_token);
+    const old_auth = try std.fmt.allocPrint(allocator, "Bearer {s}", .{old_token});
+    defer allocator.free(old_auth);
+    try testing.expect(!verifyLiveKitWebhook(allocator, cfg, old_auth, body, now));
+
+    // Wrong issuer even with a valid signature.
+    const alien_token = try mint(allocator, cfg.api_secret, "other-key", now + 300, body);
+    defer allocator.free(alien_token);
+    const alien_auth = try std.fmt.allocPrint(allocator, "Bearer {s}", .{alien_token});
+    defer allocator.free(alien_auth);
+    try testing.expect(!verifyLiveKitWebhook(allocator, cfg, alien_auth, body, now));
+
+    // Missing Bearer prefix / garbage.
+    try testing.expect(!verifyLiveKitWebhook(allocator, cfg, token, body, now));
+    try testing.expect(!verifyLiveKitWebhook(allocator, cfg, "Bearer not-a-jwt", body, now));
+    try testing.expect(!verifyLiveKitWebhook(allocator, cfg, "", body, now));
+
+    // Unconfigured media plane never verifies.
+    try testing.expect(!verifyLiveKitWebhook(allocator, .{}, auth, body, now));
 }
 
 test "rtc_sfu: room grants are scoped and signed" {
