@@ -50,7 +50,6 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
 | open-im-chat 管理 API（35） | 管理后台版本/默认账号/组织不可用 | 1–2 周 |
 | 历史/增量同步时序 | 首登偶发缺失 | 2–3 天 |
 | FCM/APNs 厂商投递 | 离线推送到手机 | 1 周 + 证书 |
-| 通知长尾：2155 群已读回执发送、1209/1210 好友信息变更、1304 状态变更、消息编辑推送 | 提示完整度 | 1–2 天 |
 
 ### 已核销（Phase 110，2026-12-16 复核）
 
@@ -78,3 +77,12 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   已不在成员表，否则 1508/1511/1504 永远送不到当事人（ack 证据：sdk_smoke 17 项断言全过，
   含 kicks/dismiss 的当事人收信）。zim_sdk 客户端各类型处理分支本已齐备（method_channel），
   本轮把后端接线补齐与之对齐；剩余长尾见上表（2155 发送侧、1209/1210、1304、编辑推送）。
+- **通知长尾四项** ✅（Phase 114，1304 除外）：2155 群已读回执的 seq 标记路径已接
+  （mark_msgs_as_read / mark_user_message_read 对 sg_ 会话走 trackGroupMessageRead，
+  与既有 track 端点同一发送路径，重复标记不重发）；1209 好友信息变更
+  （update_friends → friend_info_updated 事件 → owner 自投递）；1210 好友资料变更
+  （user_updated 时除 1303 自投递外向每位好友扇出）；message_modified 推送
+  （main 按 conversation+seq 回查行后以 2001 msgs 重推编辑后的 MsgData，
+  单聊含发送者同步、群聊含全员）。1304 用户状态变更经审计无触发面：zim 无
+  用户状态字典/自定义状态功能与端点，Go 的 1304 由该功能驱动，不臆造功能，
+  维持登记为未实现（需先实现状态字典功能本身）。

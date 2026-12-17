@@ -562,6 +562,122 @@ fn onUserUpdated(ev: core.Event) void {
     const content = std.json.Stringify.valueAlloc(allocator, .{ .userID = user_id }, .{}) catch return;
     defer allocator.free(content);
     sendTip(user_id, user_id, "", .user_info_updated, content);
+    // 1210 FriendsInfoUpdated: every friend's client refreshes its cached
+    // profile for this user. (1303 above is the self multi-device tip.)
+    const friends = friend.getFriends(user_id) catch return;
+    defer {
+        for (friends) |f| {
+            allocator.free(f.owner_user_id);
+            allocator.free(f.friend_user_id);
+            allocator.free(f.nickname);
+            allocator.free(f.face_url);
+            allocator.free(f.remark);
+            allocator.free(f.operator_user_id);
+            allocator.free(f.ex);
+        }
+        allocator.free(friends);
+    }
+    for (friends) |f| {
+        sendTip(user_id, f.friend_user_id, "", .friends_info_updated, content);
+    }
+}
+
+fn onFriendInfoUpdated(ev: core.Event) void {
+    core.logInfo("[EventBus] Friend info updated: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const owner = payloadField(obj, "owner");
+    const friend_id = payloadField(obj, "friend");
+    if (owner.len == 0 or friend_id.len == 0) return;
+    const content = std.json.Stringify.valueAlloc(allocator, .{
+        .ownerUserID = owner,
+        .friendUserID = friend_id,
+    }, .{}) catch return;
+    defer allocator.free(content);
+    sendTip(owner, owner, "", .friend_info_updated, content);
+}
+
+/// Message edit (message_modified): re-push the edited MsgData to the
+/// conversation so online clients upsert it by clientMsgID instead of
+/// waiting for the next pull (the row keeps its seq; only content and
+/// edit_time changed). Sender included for multi-device sync.
+fn onMessageModified(ev: core.Event) void {
+    core.logInfo("[EventBus] Message modified: {s}", .{ev.payload});
+    const allocator = core.getAllocator();
+    var parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch return;
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    const conversation_id = payloadField(obj, "conversation_id");
+    const seq: i64 = if (obj.get("seq")) |v| switch (v) {
+        .integer => |i| i,
+        .float => |f| @as(i64, @intFromFloat(f)),
+        else => 0,
+    } else 0;
+    if (conversation_id.len == 0 or seq == 0) return;
+
+    const result = db_postgres.getClient().queryParams(
+        "SELECT sender_id, receiver_id, group_id, client_msg_id, server_msg_id, content, seq, send_time, content_type, session_type FROM messages WHERE conversation_id = $1 AND seq = $2 LIMIT 1",
+        &.{ .{ .string = conversation_id }, .{ .int = seq } },
+    ) catch return;
+    defer {
+        for (result.rows) |row| {
+            for (row) |cell| allocator.free(cell);
+            allocator.free(row);
+        }
+        allocator.free(result.rows);
+    }
+    if (result.rows.len == 0 or result.rows[0].len < 10) return;
+    const row = result.rows[0];
+    const msg_data = sdkws.MsgData{
+        .send_id = row[0],
+        .recv_id = row[1],
+        .group_id = row[2],
+        .client_msg_id = row[3],
+        .server_msg_id = row[4],
+        .content = row[5],
+        .seq = std.fmt.parseInt(i64, row[6], 10) catch 0,
+        .send_time = std.fmt.parseInt(i64, row[7], 10) catch 0,
+        .content_type = std.fmt.parseInt(i32, row[8], 10) catch 0,
+        .session_type = std.fmt.parseInt(i32, row[9], 10) catch 0,
+    };
+    const sender_id = row[0];
+    const receiver_id = row[1];
+
+    switch (msg_data.session_type) {
+        1 => { // Single: receiver + sender sync.
+            const targets = [_][]const u8{ receiver_id, sender_id };
+            for (targets) |target| {
+                if (target.len == 0) continue;
+                if (ws_module.hasLocalClient(target)) {
+                    ws_module.pushMsgProtobuf(target, conversation_id, msg_data);
+                } else if (ws_fanout.isEnabled()) {
+                    ws_fanout.publishMessage(conversation_id, msg_data.server_msg_id, &.{target}, msg_data);
+                }
+            }
+        },
+        2 => { // Group: every member (sender included via membership).
+            const members = group.getGroupMembers(msg_data.group_id) catch return;
+            defer {
+                for (members) |m| allocator.free(m.user_id);
+                allocator.free(members);
+            }
+            var remote = std.ArrayList([]const u8).empty;
+            defer remote.deinit(allocator);
+            for (members) |member| {
+                if (ws_module.hasLocalClient(member.user_id)) {
+                    ws_module.pushMsgProtobuf(member.user_id, conversation_id, msg_data);
+                } else if (ws_fanout.isEnabled()) {
+                    remote.append(allocator, member.user_id) catch {};
+                }
+            }
+            if (ws_fanout.isEnabled() and remote.items.len > 0) {
+                ws_fanout.publishMessage(conversation_id, msg_data.server_msg_id, remote.items, msg_data);
+            }
+        },
+        else => {}, // Notification-session rows are tips, not editable chat messages.
+    }
 }
 
 fn onFriendRemarkSet(ev: core.Event) void {
@@ -669,6 +785,7 @@ fn subscribeEvents() !void {
     try eb.subscribeAsync(.user_online, onUserOnline, "gateway");
     try eb.subscribeAsync(.user_offline, onUserOffline, "gateway");
     try eb.subscribeAsync(.message_sent, onMessageSent, "push");
+    try eb.subscribeAsync(.message_modified, onMessageModified, "push");
     try eb.subscribeAsync(.message_recalled, onMessageRecalled, "push");
     try eb.subscribe(.message_deleted, onMessageDeleted, "push");
     try eb.subscribeAsync(.conversation_created, onConversationChanged, "gateway");
@@ -689,6 +806,7 @@ fn subscribeEvents() !void {
     try eb.subscribeAsync(.friend_declined, onFriendDeclined, "gateway");
     try eb.subscribeAsync(.friend_deleted, onFriendDeleted, "gateway");
     try eb.subscribeAsync(.friend_remark_set, onFriendRemarkSet, "gateway");
+    try eb.subscribeAsync(.friend_info_updated, onFriendInfoUpdated, "gateway");
     try eb.subscribeAsync(.black_added, onBlackAdded, "gateway");
     try eb.subscribeAsync(.black_removed, onBlackRemoved, "gateway");
 

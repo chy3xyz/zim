@@ -369,6 +369,15 @@ pub fn handleMarkMsgsAsRead(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
         if (!message_mod.markMessageRead(reader, req.conversationID, seq)) {
             return sendFail(ctx, core.ErrorCode.db_error, "failed to mark messages read");
         }
+        // Group conversations: seq-based marking must also feed the 2155
+        // read-receipt path (the dedicated track endpoint is not the only
+        // client entry point — SDKs mark read by seq here).
+        if (std.mem.startsWith(u8, req.conversationID, "sg_")) {
+            if (message_mod.getClientMsgIdBySeq(req.conversationID, seq)) |cid| {
+                defer core.getAllocator().free(cid);
+                _ = message_mod.trackGroupMessageRead(req.conversationID, cid, reader);
+            }
+        }
     }
     // Read receipt (Go: HasReadReceipt=2200 notification to the peer) — single
     // chats only; group read receipts use a separate mechanism.
@@ -408,6 +417,14 @@ pub fn handleMarkUserMessageRead(ctx: *http.Context, _: *GatewayRoutes.State) an
     };
     const reader = getReaderFromToken(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
     _ = message_mod.markMessageRead(reader, req.conversationID, req.seq) or return sendFail(ctx, core.ErrorCode.db_error, "failed to mark message read");
+    // Group conversations also feed the 2155 receipt path (see
+    // handleMarkMsgsAsRead).
+    if (std.mem.startsWith(u8, req.conversationID, "sg_")) {
+        if (message_mod.getClientMsgIdBySeq(req.conversationID, req.seq)) |cid| {
+            defer core.getAllocator().free(cid);
+            _ = message_mod.trackGroupMessageRead(req.conversationID, cid, reader);
+        }
+    }
     return sendOk(ctx, null);
 }
 

@@ -821,6 +821,34 @@ Edit `config/config.yaml`:
   循环等待（1501 与 1509 双通知在异步总线上本就无序，先前靠运气）
 - 验证：补丁后 P4 standalone 连跑 4/4、ci.sh 十门禁全绿、GitHub CI 复跑全绿（CI 应用补丁后）
 
+## Phase 114: 通知长尾 —— 2155 seq 路径 / 1209 / 1210 / 消息编辑推送
+
+- **2155 群已读回执**：发送路径本已存在（trackGroupMessageRead→sendGroupReadReceipt，
+  仅新增读行时发、载荷 groupID+msgIDList），但通用 seq 标记端点
+  （mark_msgs_as_read/mark_user_message_read）从未接它——SDK 按 seq 标记已读时
+  发送方永远收不到回执。本轮两端点对 sg_ 会话补 trackGroupMessageRead（按 seq
+  解析 clientMsgID），与 track 端点同一路径；既有契约测试以 track 端点断言的
+  「每消息一条 tip」行为保持，新增 seq 路径集成断言（含重复标记不重发）
+- **1209 好友信息变更**：friend/update_friends 服务补 friend_info_updated 事件
+  （core 枚举 + webhook 名同步），main 自投递 owner 的 1209 tip
+  （{ownerUserID, friendUserID}，与 1206 remark 同形态）
+- **1210 好友资料变更**：onUserUpdated 在 1303 自投递之外，向其每位好友
+  （friend.getFriends 全字段释放）扇出 1210（{userID}）
+- **消息编辑推送**：main 新增 onMessageModified 订阅（message_modified 此前仅
+  webhook 通用订阅）：按 conversation_id+seq 回查行，以 2001 msgs 重推编辑后
+  MsgData——单聊 receiver+发送者同步、群聊全员（含 fanout 远端），通知会话跳过；
+  客户端按 clientMsgID upsert 即生效（SDK 无需改动）
+- **1304 审计结论（不实现）**：zim 无用户状态字典/自定义状态功能（无端点无存储），
+  Go 的 1304 由该功能驱动——无触发面可接；登记为「需先实现状态字典功能」而非
+  通知接线缺口，completeness 已注明
+- **验证**：集成测试新增 seq 路径 2155（计数+重复不重发）与 updateFriend emit 断言
+  （119/119）；sdk_smoke 新增 2155/1209/1210/EDITPUSH 四项断言连跑 2/2 全过
+  （1210 目标改 D：black 步骤已删 A-B 好友行，B 不再是好友——addBlack 删除
+  好友关系的既有语义；编辑推送断言移至 black 之前同理）
+- 剩余：1304（待状态字典功能）、zim_sdk 客户端 multipart 采用、RTC 媒体面、
+  open-im-chat 对等、FCM/APNs（证书）、/organization/user/del（上游契约）、
+  zmodu #27/#28（补丁过渡中）、50k+ 多机压测
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

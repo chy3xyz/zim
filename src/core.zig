@@ -54,6 +54,7 @@ pub const EventType = enum {
     black_added,
     black_removed,
     friend_remark_set,
+    friend_info_updated,
     group_muted,
     group_member_info_changed,
 };

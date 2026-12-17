@@ -3098,6 +3098,128 @@ test "group read: members page, counts, pagination, membership" {
     try std.testing.expectEqual(@as(usize, 2), receipt_tips);
 }
 
+test "notifications tail: seq-marked group read emits 2155; updateFriend emits friend_info_updated" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const auth_mod = @import("modules/auth.zig");
+    const group_mod = @import("modules/group.zig");
+    const friend_mod = @import("modules/friend.zig");
+    const message_mod = @import("modules/message.zig");
+    const arena = ctx.arena_ptr.allocator();
+
+    const Capture = struct {
+        var alloc: std.mem.Allocator = undefined;
+        var enabled: bool = false;
+        var last: ?[]u8 = null;
+        fn onFriendInfo(ev: core.Event) void {
+            if (!enabled) return;
+            if (last) |old| alloc.free(old);
+            last = alloc.dupe(u8, ev.payload) catch null;
+        }
+        fn reset() void {
+            enabled = false;
+            if (last) |p| alloc.free(p);
+            last = null;
+        }
+    };
+    Capture.alloc = allocator;
+    try core.getEventBus().subscribe(.friend_info_updated, Capture.onFriendInfo, "test-notify-tail");
+    Capture.enabled = true;
+    defer Capture.reset();
+
+    const a = try ctx.register("tail_a");
+    const b = try ctx.register("tail_b");
+    const tok_b = try auth_mod.loginWithPassword(b, "test1234", 1);
+    const mk = struct {
+        fn hdr(t: []const u8) zmodu.http.Testkit.HeaderPair {
+            return .{ "token", t };
+        }
+    }.hdr;
+
+    const gid = try group_mod.createGroup(.{
+        .group_name = "Tail Group",
+        .creator_user_id = a,
+        .member_user_ids = &.{b},
+    });
+    defer {
+        core.getAllocator().free(gid.group_id);
+        core.getAllocator().free(gid.group_name);
+        core.getAllocator().free(gid.creator_user_id);
+    }
+    const cid = try ctx.uid("tailmsg");
+    const sent = try message_mod.sendMessage(.{
+        .send_id = a,
+        .group_id = gid.group_id,
+        .client_msg_id = cid,
+        .session_type = .group,
+        .content_type = .text,
+        .content = "tail receipt target",
+    });
+    const conv = try std.fmt.allocPrint(arena, "sg_{s}", .{gid.group_id});
+    const nconv = try std.fmt.allocPrint(arena, "n_{s}", .{gid.group_id});
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+
+    const countTips = struct {
+        fn count(msgs: []message_mod.Message) usize {
+            var n: usize = 0;
+            for (msgs) |m| {
+                if (m.content_type == .group_has_read_receipt) n += 1;
+            }
+            return n;
+        }
+    }.count;
+
+    // Seq-based marking (the generic SDK entry point) must feed 2155.
+    var mark1 = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/mark_msgs_as_read", .{
+        .body = try std.fmt.allocPrint(arena, "{{\"conversationID\":\"{s}\",\"seqs\":[{d}]}}", .{ conv, sent.seq }),
+        .headers = &.{mk(tok_b.token)},
+    });
+    defer mark1.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, mark1.body, "\"errCode\":0") != null);
+
+    const tips1 = try message_mod.getMessages(nconv, 0, 10);
+    try std.testing.expectEqual(@as(usize, 1), countTips(tips1));
+    for (tips1) |m| {
+        if (m.content_type != .group_has_read_receipt) continue;
+        try std.testing.expect(std.mem.indexOf(u8, m.content, "\"msgIDList\"") != null);
+        try std.testing.expect(std.mem.indexOf(u8, m.content, cid) != null);
+    }
+
+    // Repeat marking must not spawn duplicate 2155 tips.
+    var mark2 = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/msg/mark_msgs_as_read", .{
+        .body = try std.fmt.allocPrint(arena, "{{\"conversationID\":\"{s}\",\"seqs\":[{d}]}}", .{ conv, sent.seq }),
+        .headers = &.{mk(tok_b.token)},
+    });
+    defer mark2.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, mark2.body, "\"errCode\":0") != null);
+    const tips2 = try message_mod.getMessages(nconv, 0, 10);
+    try std.testing.expectEqual(@as(usize, 1), countTips(tips2));
+
+    // update_friends path emits friend_info_updated (1209 driver).
+    _ = try friend_mod.sendFriendRequest(a, b, "hi");
+    try friend_mod.respondFriendRequest(a, b, true, "");
+    if (Capture.last) |old| {
+        Capture.alloc.free(old);
+        Capture.last = null;
+    }
+    try std.testing.expect(try friend_mod.updateFriend(a, b, "new remark", true, null));
+    try std.testing.expect(Capture.last != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.last.?, a) != null);
+    try std.testing.expect(std.mem.indexOf(u8, Capture.last.?, b) != null);
+
+    _ = group_mod.dismissGroup(gid.group_id) catch {};
+    _ = friend_mod.deleteFriend(a, b) catch {};
+}
+
 // ============================================================
 // zent migration slice 4 (core-domain pilot): conversations —
 // typed SaveOrUpdateOnWith upsert with GREATEST monotonic

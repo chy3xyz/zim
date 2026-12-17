@@ -112,6 +112,27 @@ pub fn main(init: std.process.Init) !void {
     }, a.token);
     try expectNotify(&b, allocator, 1516, "MEMBERINFO 1516");
 
+    // Group read receipt (2155): A sends a group message over HTTP, B
+    // marks it read by seq (the generic SDK path), A gets the 2155 tip.
+    try postOk(allocator, io, api_port, "/msg/send_msg", .{
+        .sendID = uid_a,
+        .groupID = gid,
+        .clientMsgID = "sdk-grp-receipt",
+        .sessionType = 2,
+        .contentType = 101,
+        .content = "{\"content\":\"grp receipt\"}",
+    }, a.token);
+    const grp_push = (try b.recvPush()) orelse return error.NoPush;
+    defer grp_push.freeDecoded(allocator);
+    if (grp_push.content_type != 101) return error.PushContentTypeMismatch;
+    const sg_conv = try std.fmt.allocPrint(allocator, "sg_{s}", .{gid});
+    defer allocator.free(sg_conv);
+    try postOk(allocator, io, api_port, "/msg/mark_msgs_as_read", .{
+        .conversationID = sg_conv,
+        .seqs = &.{grp_push.seq},
+    }, b.token);
+    try expectNotify(&a, allocator, 2155, "GROUPRECEIPT 2155");
+
     // Late friend flow: 1203 to the target, then 1201 to the requester
     // and 1204 to BOTH sides on accept.
     const uid_d = try std.fmt.allocPrint(allocator, "zig_sdk_d_{s}", .{stamp});
@@ -136,6 +157,14 @@ pub fn main(init: std.process.Init) !void {
     try expectNotify(&a, allocator, 1204, "FRIENDADDED 1204 (requester)");
     try expectNotify(&d, allocator, 1204, "FRIENDADDED 1204 (target)");
 
+    // update_friends (remark/pin/ex) self-tip 1209 on the owner.
+    try postOk(allocator, io, api_port, "/friend/update_friends", .{
+        .ownerUserID = uid_a,
+        .friendUserIDs = &.{uid_d},
+        .remark = "dee",
+    }, a.token);
+    try expectNotify(&a, allocator, 1209, "FRIENDINFO 1209");
+
     // Remark self-tip (1206) on the owner.
     try postOk(allocator, io, api_port, "/friend/set_friend_remark", .{
         .ownerUserID = uid_a,
@@ -152,6 +181,32 @@ pub fn main(init: std.process.Init) !void {
         .conversations = &.{.{ .conversationID = si_conv, .isPinned = true }},
     }, a.token);
     try expectNotify(&a, allocator, 1300, "CONVCHANGE 1300");
+
+    // Message edit: A sends, B receives, A edits via HTTP — B's next push
+    // carries the same serverMsgID with the edited content.
+    const edit_text = try std.fmt.allocPrint(allocator, "edit me {s}", .{stamp});
+    defer allocator.free(edit_text);
+    var sent2 = try a.sendText(uid_b, edit_text);
+    defer sent2.deinit(allocator);
+    const first_push = (try b.recvPush()) orelse return error.NoPush;
+    defer first_push.freeDecoded(allocator);
+    if (!std.mem.eql(u8, first_push.server_msg_id, sent2.server_msg_id)) return error.PushServerMsgIDMismatch;
+    const edited_json = try std.fmt.allocPrint(allocator, "{{\"content\":\"edited {s}\"}}", .{stamp});
+    defer allocator.free(edited_json);
+    try postOk(allocator, io, api_port, "/msg/modify_message", .{
+        .conversationID = si_conv,
+        .seq = first_push.seq,
+        .userID = uid_a,
+        .newContent = edited_json,
+    }, a.token);
+    const edited_push = (try b.recvPush()) orelse return error.NoPush;
+    defer edited_push.freeDecoded(allocator);
+    if (!std.mem.eql(u8, edited_push.server_msg_id, sent2.server_msg_id)) return error.EditPushServerMsgIDMismatch;
+    if (!std.mem.eql(u8, edited_push.content, edited_json)) {
+        std.debug.print("EDIT PUSH MISMATCH content={s} want={s}\n", .{ edited_push.content, edited_json });
+        return error.EditPushContentMismatch;
+    }
+    std.debug.print("ZIG SDK EDITPUSH PASS (modified message re-pushed, seq={d})\n", .{edited_push.seq});
 
     // Third member C: invite (1509) then kick (1508) asserted on C.
     const uid_c = try std.fmt.allocPrint(allocator, "zig_sdk_c_{s}", .{stamp});
@@ -196,6 +251,10 @@ pub fn main(init: std.process.Init) !void {
         .nickname = "A Renamed",
     }, a.token);
     try expectNotify(&a, allocator, 1303, "USERINFO 1303");
+    // Friends learn the profile change via 1210. (B is no longer A's
+    // friend by now — the blacklist step removed the relation — so the
+    // 1210 assertion lands on D, who is still a friend.)
+    try expectNotify(&d, allocator, 1210, "FRIENDSUPDATED 1210");
 
     std.debug.print("ZIG SDK E2E PASS\n", .{});
 }

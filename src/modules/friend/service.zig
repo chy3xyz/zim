@@ -132,7 +132,14 @@ pub const FriendService = struct {
     }
 
     pub fn updateFriend(self: *FriendService, owner_user_id: []const u8, friend_user_id: []const u8, remark: ?[]const u8, is_pinned: ?bool, ex: ?[]const u8) !bool {
-        return try self.pers.updateFriend(owner_user_id, friend_user_id, remark, is_pinned, ex);
+        const result = try self.pers.updateFriend(owner_user_id, friend_user_id, remark, is_pinned, ex);
+        if (result) {
+            const eb = event_bus_mod.getEventBus();
+            const payload = try std.fmt.allocPrint(core.getAllocator(), "{{\"owner\":\"{s}\",\"friend\":\"{s}\"}}", .{ owner_user_id, friend_user_id });
+            defer core.getAllocator().free(payload);
+            eb.emit(.friend_info_updated, "friend", payload);
+        }
+        return result;
     }
 
     pub fn isFriend(self: *FriendService, user_id_1: []const u8, user_id_2: []const u8) bool {
