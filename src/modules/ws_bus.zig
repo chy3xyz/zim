@@ -592,7 +592,12 @@ fn onResp(topic: []const u8, source_node: []const u8, payload: []const u8) void 
 
     for (w.f) |f| {
         const bytes = b64Decode(a, f.p) catch continue;
-        _ = conn.deliverRawToConn(w.cid, f.x, bytes);
+        if (!conn.deliverRawToConn(w.cid, f.x, bytes)) {
+            // The originating connection is gone (or never was local):
+            // the frame is dropped by design, but say so — a handled-but-
+            // undelivered response is otherwise invisible in the logs.
+            core.logJson(.{ .event = "ws_bus_resp_undelivered", .module = "ws_bus", .level = "warn", .cid = w.cid, .rid = w.rid });
+        }
     }
     for (w.peers) |p| {
         const bytes = b64Decode(a, p.p) catch continue;

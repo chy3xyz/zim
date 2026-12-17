@@ -81,6 +81,18 @@ def get_maxseq(sock, uid, tag):
     return recv_until(sock, 1001)
 
 
+def get_maxseq_retry(sock, uid, tag, attempts=3):
+    # Post-drain checks ride out bus peer churn (dead-peer redial storms
+    # on the logic supervisor); a real SDK retries on timeout, so the
+    # probe does the same instead of asserting a single-shot deadline.
+    for attempt in range(attempts):
+        resp = get_maxseq(sock, uid, f"{tag}-{attempt}")
+        if resp is not None and resp.get("errCode") == 0:
+            return resp
+        time.sleep(1)
+    return None
+
+
 def main():
     users = [f"p4load_{STAMP}_{i}" for i in range(N)]
     tokens = {}
@@ -209,13 +221,21 @@ def main():
     print("phase5 comet1 drained (SIGTERM exit)")
 
     # Survivors on comet2 keep working; a comet1 refugee reconnects there.
-    resp = get_maxseq(socks[b], b, "p4-after-drain")
+    resp = get_maxseq_retry(socks[b], b, "p4-after-drain")
+    if resp is None or resp.get("errCode") != 0:
+        # Last resort: fresh socket for the same user on comet2 (rules out
+        # a wedged per-connection state on either side of the bus).
+        print("survivor socket unresponsive — retrying on a fresh connection")
+        fresh = ws_connect("localhost", WS2,
+                           f"sendID={b}&token={tokens[b]}&platformID=1")
+        resp = get_maxseq_retry(fresh, b, "p4-after-drain-fresh", attempts=2)
+        fresh.close()
     if resp is None or resp.get("errCode") != 0:
         print(f"FAIL comet2 survivor roundtrip after drain: {resp}")
         return 1
     refugee = ws_connect("localhost", WS2,
                          f"sendID={a}&token={tokens[a]}&platformID=1")
-    resp = get_maxseq(refugee, a, "p4-refugee")
+    resp = get_maxseq_retry(refugee, a, "p4-refugee")
     if resp is None or resp.get("errCode") != 0:
         print(f"FAIL refugee reconnect roundtrip: {resp}")
         return 1

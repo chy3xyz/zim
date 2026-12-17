@@ -774,6 +774,53 @@ Edit `config/config.yaml`:
 - 剩余：zim_sdk Dart 客户端仍单次 PUT，分片上传的客户端采用（大文件自动切换）待跟进；
   completeness.md/ROADMAP 已同步核销服务端口径
 
+## Phase 112: 系统通知类型补齐 + WS 事件接线（后端全类型打通）
+
+- **审计结论**：枚举已定义但未接线分两类——事件已发、main 未订阅（black 1207/1208 仅日志 handler、
+  user_updated 无订阅、group_deleted 无订阅、conversation updated/deleted 无订阅）与
+  服务未发事件（kick 与 quit 共用 removeMember 无区分、muteGroup/setGroupMemberInfo 无 emit、
+  setFriendRemark 无 emit）。zim_sdk 客户端对全部类型均有处理分支（method_channel.dart），
+  契约据此对齐不臆造
+- **新事件**（core.EventType 追加，webhook 穷尽 switch 同步补名）：friend_remark_set、
+  group_muted、group_member_info_changed；setFriendRemark/muteGroup/cancelMuteGroup/
+  setGroupMemberInfo 在结果为真时 emit 对应载荷
+- **kick 细分**：group 服务新增 kickMember（group_member_left 载荷加 kicked:true，before
+  webhook 沿用既有 quit 名不新增臆造名），gateway kick handler 改走 kickMember；
+  main 按 kicked 分支 1508 kickedUserIDList vs 1504 quitUserID
+- **接收集修复（核心 bug）**：群通知会话同步（Tx/Zent 双路）与 main 推送（session 3 群分支）
+  接收集改为「当前成员 ∪ 显式 receiver_id」；quit/kick 的 tip 改为 recv=当事人；
+  dismiss 的 group_deleted 载荷追加解散前成员快照（服务层事务前快照，7 字段 owned 字符串
+  完整释放），main 逐人直投 1511。修复前被踢/退出/解散者必然收不到（sdk_smoke 实测挂死复现）
+- **其余接线**：black 1207/1208 自投递 owner（客户端本地黑名单镜像以自身为 owner 落库）；
+  user_updated→1303 自投递；remark→1206 自投递；friend accept 追加 1204 双发（1201 保留）；
+  conversation created/updated/deleted→1300 自投递（重复 creator handler 改 async，
+  create/update/delete 均为用户发起路径，逐消息同步走 persistence 不 emit 无洪泛）
+- **验证**：新增集成测试断言 kick/mute/cancelMute/memberInfo/remark 五处 emit 载荷
+  （118/118 全过无泄漏）；sdk_smoke 扩展 17 项断言全过（1502/1514/1515/1516/1203/1201/
+  1204×2/1206/1300/1509/1508/1511/1207/1208/1303 + 原 1501）；ci.sh 十门禁全绿
+- 剩余长尾（已登记 completeness）：2155 群已读回执发送侧、1209/1210 好友信息变更、
+  1304 用户状态变更、message_modified 的 WS 推送（客户端以拉取同步为主）
+
+## Phase 113: zmodu bus 共享 drain 自死锁定位 + tryLock 补丁（P4 门禁暴露）
+
+- **复现链**：Phase 112 验证时 ci.sh [9/9] P4 负载冒烟在 comet1 下线后必然失败（standalone
+  却时好时坏）：logic 已处理存活帧（handled 计数齐）但响应永远不到 comet2；/metrics 实锤
+  logic→c2 outbox 堆积 14 帧 oldest 105s 不 drain，c1/c2 两 peer 全停摆
+- **根因（sample 栈确认）**：peer 死亡后共享 drain 在 `sendFramedBatch` 持 `Node.write_lock`
+  写失败 → `recordSendFailure` 达阈值 → `closeNodeSocket` → `takeNodeSocket` 对同一
+  非重入 `std.Io.Mutex` 再次 lock → drain fiber 自死锁；heartbeat fiber 随后卡在同一锁
+  （受害者）。与 #27（stop 挂死）同族：drain 永不退出则 `stop()` 的 Group.await 永不返回
+- **修复**：`takeNodeSocket` 改 `tryLock`（自持/争用返回 null，socket 留待后续 teardown
+  关闭——与函数头注释既定的 canceled-take 安全侧语义一致；destroyNode 仍会再试 close）。
+  补丁存 `scripts/patches/0001-bus-takeNodeSocket-tryLock.patch`（含说明头），本地
+  `~/zig_ws/zigmodu` 已应用（P4 连跑 4/4 通过，此前约 50% 挂死）；GitHub workflow 两 job
+  在 zmodu checkout 后自动 `git apply`（已对干净 v0.43.16 验证可应用）；上游已提报
+  **chy3xyz/zmodu#28** 附栈与修复建议，待发布修复版后删除补丁并升级 pin
+- **附带加固**：ws_bus onResp 投递失败新增 `ws_bus_resp_undelivered` 警告日志（此前静默丢）；
+  P4 探针 drain 后检查改有限重试（含新连接兜底）；sdk_smoke 的 1501 首帧断言改 expectNotify
+  循环等待（1501 与 1509 双通知在异步总线上本就无序，先前靠运气）
+- 验证：补丁后 P4 standalone 连跑 4/4、ci.sh 十门禁全绿、GitHub CI 复跑全绿（CI 应用补丁后）
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
