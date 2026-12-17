@@ -42,6 +42,28 @@ pub fn accessUrl(allocator: std.mem.Allocator, object_key: []const u8, expiry_se
     return root.getService().accessUrl(allocator, object_key, expiry_seconds);
 }
 
+pub const PartETag = service.ThirdService.PartETag;
+
+pub fn calcPartSize(file_size: i64) i64 {
+    return service.ThirdService.calcPartSize(file_size);
+}
+
+pub fn presignedPartUrl(allocator: std.mem.Allocator, object_key: []const u8, upload_id: []const u8, part_number: i32, expiry_seconds: u32) ![]const u8 {
+    return root.getService().presignedPartUrl(allocator, object_key, upload_id, part_number, expiry_seconds);
+}
+
+pub fn initiateMultipartUpload(allocator: std.mem.Allocator, object_key: []const u8) ![]u8 {
+    return root.getService().initiateMultipartUpload(allocator, object_key);
+}
+
+pub fn completeMultipartUpload(allocator: std.mem.Allocator, object_key: []const u8, upload_id: []const u8, parts: []const PartETag) !void {
+    return root.getService().completeMultipartUpload(allocator, object_key, upload_id, parts);
+}
+
+pub fn abortMultipartUpload(allocator: std.mem.Allocator, object_key: []const u8, upload_id: []const u8) !void {
+    return root.getService().abortMultipartUpload(allocator, object_key, upload_id);
+}
+
 pub fn saveFCMToken(user_id: []const u8, platform_id: i32, fcm_token: []const u8) !void {
     return root.getService().saveFCMToken(user_id, platform_id, fcm_token);
 }

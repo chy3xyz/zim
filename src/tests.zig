@@ -2544,6 +2544,75 @@ test "object storage: public_endpoint overrides host for URL and signature" {
     try std.testing.expect(std.mem.indexOf(u8, virtual.canonical_request, "host:zim-files.files.example.com:8443\n\nhost\nUNSIGNED-PAYLOAD") != null);
 }
 
+test "object storage: multipart part presign carries sorted uploadId/partNumber" {
+    const allocator = std.testing.allocator;
+    const cfg = storage_model.ObjectStorageConfig{
+        .endpoint = "rustfs.internal:9000",
+        .access_key = "rustfs-ak",
+        .secret_key = "rustfs-sk",
+        .bucket = "zim-files",
+        .region = "us-east-1",
+        .use_ssl = false,
+        .force_path_style = true,
+        .public_endpoint = "",
+    };
+    var signed = try presign_mod.presignPartAt(allocator, cfg, "uploads/chat/video.mp4", "upload-abc-123", 3, 3600, 1767225600);
+    defer signed.deinit(allocator);
+
+    // Canonical query must be SigV4-sorted: X-Amz-* first, then
+    // partNumber, then uploadId — in both the hashed request and the URL.
+    const signed_headers_at = std.mem.indexOf(u8, signed.canonical_request, "X-Amz-SignedHeaders=host").?;
+    const part_at = std.mem.indexOf(u8, signed.canonical_request, "partNumber=3").?;
+    const upload_at = std.mem.indexOf(u8, signed.canonical_request, "uploadId=upload-abc-123").?;
+    try std.testing.expect(signed_headers_at < part_at and part_at < upload_at);
+    try std.testing.expect(std.mem.indexOf(u8, signed.url, "&partNumber=3&uploadId=upload-abc-123&X-Amz-Signature=") != null);
+    try std.testing.expect(std.mem.startsWith(u8, signed.canonical_request, "PUT\n/zim-files/uploads/chat/video.mp4\n"));
+}
+
+test "object storage: server request signing is deterministic (initiate shape)" {
+    const allocator = std.testing.allocator;
+    const cfg = storage_model.ObjectStorageConfig{
+        .endpoint = "rustfs.internal:9000",
+        .access_key = "rustfs-ak",
+        .secret_key = "rustfs-sk",
+        .bucket = "zim-files",
+        .region = "us-east-1",
+        .use_ssl = false,
+        .force_path_style = true,
+        .public_endpoint = "files.example.com:8443",
+    };
+    // Server-side calls always target the INTERNAL endpoint, never the
+    // public override.
+    var signed = try presign_mod.signServerRequestAt(allocator, cfg, "POST", "uploads/chat/video.mp4", &.{.{ .name = "uploads", .value = "" }}, "", 1767225600);
+    defer signed.deinit(allocator);
+
+    try std.testing.expectEqualStrings("http://rustfs.internal:9000/zim-files/uploads/chat/video.mp4?uploads=", signed.url);
+    try std.testing.expectEqualStrings("20260101T000000Z", signed.amz_date);
+    // SHA-256 of the empty payload is a well-known constant.
+    try std.testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", signed.content_sha256);
+    try std.testing.expect(std.mem.startsWith(u8, signed.authorization, "AWS4-HMAC-SHA256 Credential=rustfs-ak/20260101/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="));
+    const sig = signed.authorization[std.mem.lastIndexOfScalar(u8, signed.authorization, '=').? + 1 ..];
+    try std.testing.expectEqual(@as(usize, 64), sig.len);
+
+    // Query params are canonicalized sorted regardless of input order.
+    var complete = try presign_mod.signServerRequestAt(allocator, cfg, "POST", "uploads/chat/video.mp4", &.{
+        .{ .name = "uploadId", .value = "u-1" },
+        .{ .name = "partNumber", .value = "2" },
+    }, "<CompleteMultipartUpload/>", 1767225600);
+    defer complete.deinit(allocator);
+    try std.testing.expect(std.mem.indexOf(u8, complete.url, "?partNumber=2&uploadId=u-1") != null);
+}
+
+test "object storage: calcPartSize floors at 5MiB and caps at 10000 parts" {
+    const third_mod = @import("modules/third.zig");
+    const mib: i64 = 1024 * 1024;
+    try std.testing.expectEqual(@as(i64, 5 * mib), third_mod.calcPartSize(0));
+    try std.testing.expectEqual(@as(i64, 5 * mib), third_mod.calcPartSize(3 * mib));
+    try std.testing.expectEqual(@as(i64, 5 * mib), third_mod.calcPartSize(5 * mib));
+    // 60 GiB at the floor would need 12288 parts > cap -> grow the part.
+    try std.testing.expectEqual(@as(i64, 6442451), third_mod.calcPartSize(60 * 1024 * 1024 * 1024));
+}
+
 // ============================================================
 // Cross-domain handler contract: statistics/office/rtc/
 // organization/third endpoints respond with the OpenIM envelope

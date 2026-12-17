@@ -167,6 +167,68 @@ def main():
             return 1
     print("presigned DELETE ok (GET now 404)")
 
+    # ── Multipart: initiate -> presigned part PUTs -> complete -> GET ──
+    # 6 MiB first part (S3 minimum for non-final parts) + a short tail.
+    part1 = b"0123456789abcdef" * (6 * 1024 * 1024 // 16)
+    tail = f"--multipart-tail-{os.getpid()}".encode()
+    mp_content = part1 + tail
+    mp_key = f"smoke/multipart-e2e-{os.getpid()}.bin"
+
+    init_resp = http_post("/object/initiate_multipart_upload", tok, {"objectKey": mp_key})
+    if init_resp.get("errCode") != 0:
+        print(f"FAIL initiate_multipart_upload: {init_resp}")
+        return 1
+    upload_id = init_resp["data"]["uploadID"]
+    print(f"multipart initiated uploadID={upload_id[:24]}...")
+
+    parts_meta = []
+    for part_no, chunk in ((1, part1), (2, tail)):
+        part_url = api_url("/object/auth_sign", tok, {
+            "objectKey": mp_key, "method": "PUT", "uploadID": upload_id,
+            "partNumber": part_no, "expirySeconds": 3600})
+        req = urllib.request.Request(part_url, data=chunk, method="PUT")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            etag = resp.headers.get("ETag")
+            if resp.status != 200 or not etag:
+                print(f"FAIL part {part_no} PUT status={resp.status} etag={etag}")
+                return 1
+        parts_meta.append({"partNumber": part_no, "eTag": etag})
+        print(f"part {part_no} uploaded etag={etag}")
+
+    comp_resp = http_post("/object/complete_multipart_upload", tok, {
+        "objectKey": mp_key, "uploadID": upload_id, "parts": parts_meta})
+    if comp_resp.get("errCode") != 0:
+        print(f"FAIL complete_multipart_upload: {comp_resp}")
+        return 1
+    print("multipart completed")
+
+    mp_url = api_url("/object/access_url", tok,
+                     {"objectKey": mp_key, "expirySeconds": 3600})
+    status, got = http_bytes(mp_url)
+    if status != 200 or got != mp_content:
+        print(f"FAIL multipart GET status={status} len={len(got)} want={len(mp_content)}")
+        return 1
+    print("multipart GET bytes identical")
+
+    # Abort path: an aborted upload must not be completable afterwards.
+    init2 = http_post("/object/initiate_multipart_upload", tok, {"objectKey": mp_key + ".abort"})
+    if init2.get("errCode") != 0:
+        print(f"FAIL second initiate: {init2}")
+        return 1
+    uid2 = init2["data"]["uploadID"]
+    abort_resp = http_post("/object/abort_multipart_upload", tok,
+                           {"objectKey": mp_key + ".abort", "uploadID": uid2})
+    if abort_resp.get("errCode") != 0:
+        print(f"FAIL abort_multipart_upload: {abort_resp}")
+        return 1
+    comp2 = http_post("/object/complete_multipart_upload", tok, {
+        "objectKey": mp_key + ".abort", "uploadID": uid2,
+        "parts": [{"partNumber": 1, "eTag": "\"deadbeef\""}]})
+    if comp2.get("errCode") == 0:
+        print("FAIL completing an aborted upload unexpectedly succeeded")
+        return 1
+    print("multipart abort ok (complete afterwards rejected)")
+
     print("OBJECT SMOKE PASS")
     return 0
 

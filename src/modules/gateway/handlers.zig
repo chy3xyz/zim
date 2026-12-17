@@ -276,8 +276,12 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/third/logs/upload", .handler = third_h.handleUploadLogs, .meta = .{} },
         .{ .method = .POST, .path = "/third/logs/search", .handler = third_h.handleSearchLogs, .meta = .{} },
         .{ .method = .POST, .path = "/object/part_limit", .handler = third_h.handleObjectPartLimit, .meta = .{} },
+        .{ .method = .POST, .path = "/object/part_size", .handler = third_h.handleObjectPartSize, .meta = .{} },
         .{ .method = .POST, .path = "/object/auth_sign", .handler = third_h.handleObjectAuthSign, .meta = .{} },
         .{ .method = .POST, .path = "/object/access_url", .handler = third_h.handleObjectAccessUrl, .meta = .{} },
+        .{ .method = .POST, .path = "/object/initiate_multipart_upload", .handler = third_h.handleInitiateMultipartUpload, .meta = .{} },
+        .{ .method = .POST, .path = "/object/complete_multipart_upload", .handler = third_h.handleCompleteMultipartUpload, .meta = .{} },
+        .{ .method = .POST, .path = "/object/abort_multipart_upload", .handler = third_h.handleAbortMultipartUpload, .meta = .{} },
     };
 
     const statistics_routes = [_]http.RouteSpec(State){

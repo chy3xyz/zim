@@ -51,7 +51,6 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
 | 更多通知类型（资料变更/禁言/踢人细分） | 提示完整度 | 1–2 天 |
 | WS 客户端事件接线（撤回/已读/好友/群） | 前端实时性 | 3–5 天 |
 | 历史/增量同步时序 | 首登偶发缺失 | 2–3 天 |
-| Third multipart 分片上传 | 大文件上传 | 2–3 天 |
 | FCM/APNs 厂商投递 | 离线推送到手机 | 1 周 + 证书 |
 
 ### 已核销（Phase 110，2026-12-16 复核）
@@ -65,3 +64,9 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   （`gateway/handlers/organization.zig`），且有服务层生命周期测试（部门树+成员 CRUD）
   与 HTTP 契约测试（admin CRUD）覆盖。剩余仅 `/organization/user/del` 一项端点未实现——
   open-im-chat Go 契约不在本仓 _ref 内，需拿到上游契约再补，不臆造。
+- **Multipart 分片上传（服务端）** ✅（Phase 111）：`/object/part_size`、
+  `/object/initiate_multipart_upload`、`/object/auth_sign` 分片签名扩展、
+  `/object/complete_multipart_upload`、`/object/abort_multipart_upload` 已实现并
+  对真实 RustFS 全链路验证（object_smoke 探针含 6MiB+尾部分片、complete 后字节一致、
+  abort 后 complete 被拒）。剩余：zim_sdk（Dart）客户端仍走单次 PUT，大文件分片
+  上传的客户端采用待跟进。

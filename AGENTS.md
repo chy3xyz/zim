@@ -752,6 +752,28 @@ Edit `config/config.yaml`:
   不臆造契约，待拿到上游定义再补（completeness.md 已注明）
 - 验证：zig build 全过、ci.sh 十门禁全绿（新增 [9/9] P4 load、[10/10] RustFS）、GitHub CI 复跑全绿
 
+## Phase 111: Multipart 分片上传（服务端）对 RustFS 全链路落地
+
+- **新增端点**（对齐 Go third 契约命名）：`POST /object/part_size`（5MiB 地板、10000 分片上限
+  生长规则，纯函数 calcPartSize + 单测）、`POST /object/initiate_multipart_upload` →
+  `{uploadID}`、`POST /object/complete_multipart_upload`（parts 按 partNumber 排序后拼
+  CompleteMultipartUpload XML，ETag 去引号规范化+XML 转义；200-with-embedded-Error 视为失败）、
+  `POST /object/abort_multipart_upload`；`/object/auth_sign` 扩展 uploadID+partNumber →
+  分片预签名 PUT（两者缺一 400、非 PUT 400，向后兼容）
+- **签名双通道**（presign.zig）：预签名新增 presignPartAt（canonical query 按 SigV4 排序
+  partNumber/uploadId 拼入，既有 presignAt 重构为 presignInternal 共用）；服务端执行请求新增
+  signServerRequestAt（头认证 Authorization+X-Amz-Date+X-Amz-Content-Sha256，canonical query
+  排序，**内部 endpoint** 签名——public_endpoint 只影响客户端 URL 不劫持服务端调用）
+- **服务端执行**（third/service.zig）：curl 子进程模式（仓内既有范式）——body 与 header 配置均走
+  0600 临时文件（core.writePrivateTempFile/writeCurlHeaderConfig），secret 不进 argv；
+  initiate 响应 `<UploadId>` 提取；错误码新增 10138-10141
+- **验证**：新增单测 3 个（分片预签名规范串排序、服务端签名确定性含空 payload SHA256 常量与
+  内部 host、calcPartSize 边界）——过程中抓到 signServerRequestAt 成功路径 host/canonical_uri
+  errdefer 不释放的 4 处泄漏已修，117/117 无泄漏全过；object_smoke 探针扩展 multipart 阶段
+  （6MiB+短尾双分片 → complete → GET 字节一致 → abort 后 complete 被拒）对真实 RustFS 通过
+- 剩余：zim_sdk Dart 客户端仍单次 PUT，分片上传的客户端采用（大文件自动切换）待跟进；
+  completeness.md/ROADMAP 已同步核销服务端口径
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

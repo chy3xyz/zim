@@ -55,11 +55,23 @@ pub fn handleObjectAuthSign(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
         objectKey: []const u8,
         method: []const u8 = "GET",
         expirySeconds: u32 = 3600,
+        // Multipart part signing: when both are present the URL is a
+        // presigned part PUT (canonical query carries uploadId +
+        // partNumber); without them this is the single-object presign.
+        uploadID: ?[]const u8 = null,
+        partNumber: ?i32 = null,
     };
     const req = ctx.bindJson(SignReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const url = third_mod.presignedUrl(core.getAllocator(), req.method, req.objectKey, req.expirySeconds) catch |err| {
+    const url = if (req.uploadID != null or req.partNumber != null) blk: {
+        const upload_id = req.uploadID orelse return sendFail(ctx, 400, "uploadID required with partNumber");
+        const part_number = req.partNumber orelse return sendFail(ctx, 400, "partNumber required with uploadID");
+        if (!std.mem.eql(u8, req.method, "PUT")) return sendFail(ctx, 400, "multipart part signing requires PUT");
+        break :blk third_mod.presignedPartUrl(core.getAllocator(), req.objectKey, upload_id, part_number, req.expirySeconds) catch |err| {
+            return sendFail(ctx, core.ErrorCode.object_auth_sign, @errorName(err));
+        };
+    } else third_mod.presignedUrl(core.getAllocator(), req.method, req.objectKey, req.expirySeconds) catch |err| {
         return sendFail(ctx, core.ErrorCode.object_auth_sign, @errorName(err));
     };
     defer core.getAllocator().free(url);
@@ -68,6 +80,74 @@ pub fn handleObjectAuthSign(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
 
 pub fn handleObjectPartLimit(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     return sendOk(ctx, .{ .minPartSize = 1024 * 1024, .maxPartSize = 100 * 1024 * 1024, .maxNumSize = 10000 });
+}
+
+pub fn handleObjectPartSize(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const SizeReq = struct {
+        size: ?i64 = null,
+        fileSize: ?i64 = null,
+    };
+    const req = ctx.bindJson(SizeReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    const file_size = req.size orelse req.fileSize orelse 0;
+    return sendOk(ctx, .{ .partSize = third_mod.calcPartSize(file_size) });
+}
+
+pub fn handleInitiateMultipartUpload(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const InitReq = struct {
+        objectKey: []const u8,
+    };
+    const req = ctx.bindJson(InitReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    const upload_id = third_mod.initiateMultipartUpload(core.getAllocator(), req.objectKey) catch |err| {
+        return sendFail(ctx, core.ErrorCode.object_initiate_multipart, @errorName(err));
+    };
+    defer core.getAllocator().free(upload_id);
+    return sendOk(ctx, .{ .uploadID = upload_id });
+}
+
+pub fn handleCompleteMultipartUpload(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Part = struct {
+        partNumber: i32,
+        eTag: []const u8,
+    };
+    const CompleteReq = struct {
+        objectKey: []const u8,
+        uploadID: []const u8,
+        parts: []const Part,
+    };
+    const req = ctx.bindJson(CompleteReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    if (req.parts.len == 0) return sendFail(ctx, 400, "parts required");
+
+    const allocator = ctx.arenaAlloc();
+    const parts = allocator.alloc(third_mod.PartETag, req.parts.len) catch {
+        return sendFail(ctx, core.ErrorCode.object_complete_multipart, "OutOfMemory");
+    };
+    for (req.parts, 0..) |p, i| {
+        parts[i] = .{ .part_number = p.partNumber, .e_tag = p.eTag };
+    }
+    third_mod.completeMultipartUpload(core.getAllocator(), req.objectKey, req.uploadID, parts) catch |err| {
+        return sendFail(ctx, core.ErrorCode.object_complete_multipart, @errorName(err));
+    };
+    return sendOk(ctx, .{});
+}
+
+pub fn handleAbortMultipartUpload(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const AbortReq = struct {
+        objectKey: []const u8,
+        uploadID: []const u8,
+    };
+    const req = ctx.bindJson(AbortReq) catch |err| {
+        return sendFail(ctx, 400, @errorName(err));
+    };
+    third_mod.abortMultipartUpload(core.getAllocator(), req.objectKey, req.uploadID) catch |err| {
+        return sendFail(ctx, core.ErrorCode.object_abort_multipart, @errorName(err));
+    };
+    return sendOk(ctx, .{});
 }
 
 pub fn handleSearchLogs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
