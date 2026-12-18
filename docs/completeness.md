@@ -70,8 +70,16 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   邀请码（add/gen/del/search + needInvitationCodeRegister 配置门控的注册强制校验与消费）、
   小程序 applet CRUD、default user/group find、application latest_version、
   client_config set/del（get 增补 config map 向后兼容）、statistic
-  new_user/login 计数。剩余管理面缺口：import/xlsx、/config 配置中心与 /restart
-  （运维面，zim 已有热加载替代）、bot 服务。
+  new_user/login 计数。剩余管理面缺口：bot 服务。
+- **用户导入 + 配置中心** ✅（Phase 120，契约自公开 chat admin RPC/源码核实）：
+  纯 Zig XLSX 读写器（ZIP stored/deflate、sharedStrings/inlineStr、按 Go column
+  标签映射表头、空行终止）+ `/user/import/json`、`/user/import/xlsx`
+  （xlsx2user 校验消息与 Go 逐字对齐、密码存 MD5）、`GET /user/import/xlsx`
+  模板（公开 GET + ETag/304）；`/config/get_config_list|get_config|set_config|
+  set_configs|reset_config|get_enable_config_manager|set_enable_config_manager` +
+  `/restart`（migration 023 config_documents，默认禁用的启用门控同 Go 无 etcd
+  语义；get 返回覆盖或实时 config.yaml 段落序列化；restart 为热加载）。
+  导入后默认好友/默认群 best-effort 接入。
 - **多管理员账号体系** ✅（Phase 119）：admin_accounts 表（level 100 超管/80 二级，
   种子管理员自动镜像）+ /account/add_admin|del_admin|search|info|update|
   change_password|add_user 全套对等端点（契约自公开 chat admin proto/RPC 核实；

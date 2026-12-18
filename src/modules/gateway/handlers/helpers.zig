@@ -89,6 +89,16 @@ pub fn isPublicPath(path: []const u8) bool {
     return false;
 }
 
+/// Method-aware variant: the xlsx import template download is public
+/// (GET, like Go's BatchImportTemplate), while POSTing imports on the
+/// same path stays behind token + admin-secret checks in the handler.
+pub fn isPublicPathForMethod(path: []const u8, method: anytype) bool {
+    if (std.mem.eql(u8, path, "/user/import/xlsx")) {
+        return std.mem.eql(u8, @tagName(method), "GET");
+    }
+    return isPublicPath(path);
+}
+
 pub fn getBearerToken(ctx: *http.Context) ?[]const u8 {
     if (ctx.header("token")) |v| return v;
     if (ctx.header("authorization")) |v| {

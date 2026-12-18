@@ -16,6 +16,8 @@ const config_mod = @import("../../config.zig");
 const group_mod = @import("../../group.zig");
 const user_mod = @import("../../user.zig");
 const user_model = @import("../../user/model.zig");
+const friend_mod = @import("../../friend.zig");
+const xlsx = @import("xlsx.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const dto = @import("../dto.zig");
 const helpers = @import("helpers.zig");
@@ -1359,5 +1361,395 @@ pub fn handleAddUserAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     if (isHex32(req.user.password)) {
         _ = user_mod.updatePassword(created.user_id, req.user.password);
     }
+    return sendOk(ctx, null);
+}
+
+// ============================================================
+// Phase 120: user import (JSON + XLSX) and the config center
+// (/config/*). Contracts verified against public open-im-chat:
+// internal/api/admin/admin.go (ImportUserByJson/ImportUserByXlsx/
+// BatchImportTemplate/xlsx2user/registerChatUser),
+// internal/api/admin/config_manager.go, pkg/common/apistruct.
+// ============================================================
+
+const RegisterUserInfo = struct {
+    userID: ?[]const u8 = null,
+    nickname: []const u8 = "",
+    faceURL: ?[]const u8 = null,
+    birth: i64 = 0,
+    gender: i32 = 0,
+    areaCode: ?[]const u8 = null,
+    phoneNumber: ?[]const u8 = null,
+    email: ?[]const u8 = null,
+    account: ?[]const u8 = null,
+    password: []const u8 = "",
+};
+
+fn md5Hex(allocator: std.mem.Allocator, data: []const u8) ![]u8 {
+    var h = std.crypto.hash.Md5.init(.{});
+    h.update(data);
+    var digest: [16]u8 = undefined;
+    h.final(&digest);
+    return std.fmt.allocPrint(allocator, "{x}", .{digest});
+}
+
+/// Shared registration step for JSON/XLSX import (Go registerChatUser):
+/// create the account, then best-effort default-friend/group onboarding.
+/// `password_prehashed` = caller already stored a 32-hex MD5 digest.
+fn registerImportedUser(info: RegisterUserInfo, password_prehashed: bool) !void {
+    if (info.password.len == 0) return error.PasswordEmpty;
+    const allocator = core.getAllocator();
+    const user_id_owned = info.userID orelse info.account orelse info.phoneNumber orelse info.email orelse
+        try user_model.generateUserID(allocator);
+    defer if (info.userID == null and info.account == null and info.phoneNumber == null and info.email == null)
+        allocator.free(user_id_owned);
+
+    const created = try user_mod.createUser(.{
+        .user_id = user_id_owned,
+        .nickname = info.nickname,
+        .face_url = info.faceURL orelse "",
+        .gender = @intCast(std.math.clamp(@as(i64, info.gender), -32768, 32767)),
+        .area_code = info.areaCode orelse "",
+        .telephone = info.phoneNumber orelse "",
+        .password = if (password_prehashed) null else info.password,
+    });
+    if (password_prehashed) {
+        _ = user_mod.updatePassword(created.user_id, info.password);
+    }
+    if (info.birth != 0) {
+        _ = user_mod.updateUser(created.user_id, .{ .birth = info.birth }) catch {};
+    }
+
+    // Default friends/groups (best effort, like Go's registerChatUser).
+    if (admin_mod.persistence.listDefaultUsers(allocator, "", 0, 10_000)) |defaults| {
+        defer {
+            for (defaults) |d| allocator.free(d.id);
+            allocator.free(defaults);
+        }
+        var ids: std.ArrayList([]const u8) = .empty;
+        defer ids.deinit(allocator);
+        for (defaults) |d| if (!std.mem.eql(u8, d.id, created.user_id)) try ids.append(allocator, d.id);
+        if (ids.items.len > 0) _ = friend_mod.importFriends(created.user_id, ids.items) catch {};
+    } else |_| {}
+    if (admin_mod.persistence.listDefaultGroups(allocator, "", 0, 10_000)) |groups| {
+        defer {
+            for (groups) |g| allocator.free(g.id);
+            allocator.free(groups);
+        }
+        for (groups) |g| {
+            group_mod.addMember(g.id, created.user_id, created.user_id) catch {};
+        }
+    } else |_| {}
+}
+
+pub fn handleImportUserJson(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        users: []RegisterUserInfo,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (req.users.len == 0) return sendFail(ctx, 400, "users is empty");
+    for (req.users) |u| {
+        registerImportedUser(u, false) catch |err| {
+            return sendFail(ctx, core.ErrorCode.import_user, @errorName(err));
+        };
+    }
+    return sendOk(ctx, null);
+}
+
+/// Go xlsxBirth: split on the last non-digit separator; invalid -> now.
+fn xlsxBirthSeconds(s: []const u8) i64 {
+    const now: i64 = @intCast(@divTrunc(core.unixNowMillis(), 1000));
+    if (s.len == 0) return now;
+    var sep: u8 = 0;
+    for (s) |b| {
+        if (b < '0' or b > '9') sep = b;
+    }
+    if (sep == 0) return now;
+    var parts = std.mem.splitScalar(u8, s, sep);
+    const y = parts.next() orelse return now;
+    const m = parts.next() orelse return now;
+    const d = parts.next() orelse return now;
+    if (parts.next() != null) return now;
+    const year = std.fmt.parseInt(i64, y, 10) catch return now;
+    const month = std.fmt.parseInt(i64, m, 10) catch return now;
+    const day = std.fmt.parseInt(i64, d, 10) catch return now;
+    if (year < 1900 or month < 1 or month > 12 or day < 1 or day > 31) return now;
+    // Days-from-civil (Howard Hinnant's algorithm), epoch seconds at 00:00 UTC.
+    const yy: i64 = if (month <= 2) year - 1 else year;
+    const era: i64 = @divFloor(yy, 400);
+    const yoe: i64 = yy - era * 400;
+    const mp: i64 = @mod(month + 9, 12);
+    const doy: i64 = @divFloor(153 * mp + 2, 5) + day - 1;
+    const doe: i64 = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
+    const days: i64 = era * 146097 + doe - 719468;
+    return days * 86_400;
+}
+
+pub fn handleImportUserXlsx(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const allocator = core.getAllocator();
+
+    var form = ctx.multipart(.{}) catch |err| {
+        return sendFail(ctx, core.ErrorCode.import_user, @errorName(err));
+    };
+    defer form.deinit();
+    const part = form.file("data") orelse blk: {
+        for (form.parts.items) |*p| {
+            if (p.filename != null) break :blk p;
+        }
+        return sendFail(ctx, 400, "file part 'data' required");
+    };
+    if (part.data.len > 16 * 1024 * 1024) {
+        return sendFail(ctx, core.ErrorCode.import_user, "xlsx file too large");
+    }
+
+    const rows = xlsx.parseUserSheet(allocator, part.data) catch |err| {
+        const msg = try std.fmt.allocPrint(allocator, "xlsx file parse error {s}", .{@errorName(err)});
+        defer allocator.free(msg);
+        return sendFail(ctx, core.ErrorCode.import_user, msg);
+    };
+    defer xlsx.freeUserRows(allocator, rows);
+    if (rows.len == 0) return sendFail(ctx, 400, "users is empty");
+
+    // xlsx2user validation (messages mirror Go).
+    for (rows) |r| {
+        if (r.nickname.len == 0) return sendFail(ctx, 400, "nickname is empty");
+        if (r.area_code.len == 0 or r.phone_number.len == 0) {
+            return sendFail(ctx, 400, "areaCode or phoneNumber is empty");
+        }
+        if (r.password.len == 0) return sendFail(ctx, 400, "password is empty");
+        if (r.area_code[0] != '+') return sendFail(ctx, 400, "areaCode format error");
+        _ = std.fmt.parseInt(u16, r.area_code[1..], 10) catch {
+            return sendFail(ctx, 400, "areaCode format error");
+        };
+    }
+
+    for (rows) |r| {
+        const md5pw = try md5Hex(allocator, r.password);
+        defer allocator.free(md5pw);
+        registerImportedUser(.{
+            .userID = if (r.user_id.len > 0) r.user_id else null,
+            .nickname = r.nickname,
+            .faceURL = if (r.face_url.len > 0) r.face_url else null,
+            .birth = xlsxBirthSeconds(r.birth),
+            .gender = std.fmt.parseInt(i32, r.gender, 10) catch 0,
+            .areaCode = r.area_code,
+            .phoneNumber = r.phone_number,
+            .email = if (r.email.len > 0) r.email else null,
+            .account = if (r.account.len > 0) r.account else null,
+            .password = md5pw,
+        }, true) catch |err| {
+            return sendFail(ctx, core.ErrorCode.import_user, @errorName(err));
+        };
+    }
+    return sendOk(ctx, null);
+}
+
+pub fn handleImportTemplate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const allocator = ctx.allocator;
+    const bytes = try xlsx.buildTemplate(allocator);
+    const etag = try md5Hex(allocator, bytes);
+    if (ctx.header("if-none-match")) |inm| {
+        if (std.mem.eql(u8, inm, etag)) {
+            ctx.status_code = 304;
+            ctx.responded = true;
+            return;
+        }
+    }
+    ctx.status_code = 200;
+    try ctx.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    try ctx.setHeader("Content-Disposition", "attachment; filename=template.xlsx");
+    try ctx.setHeader("Content-Transfer-Encoding", "binary");
+    try ctx.setHeader("Content-Description", "File Transfer");
+    try ctx.setHeader("ETag", etag);
+    var len_buf: [24]u8 = undefined;
+    const len_str = try std.fmt.bufPrint(&len_buf, "{d}", .{bytes.len});
+    try ctx.setHeader("Content-Length", len_str);
+    try ctx.response_body.appendSlice(allocator, bytes);
+    ctx.responded = true;
+}
+
+// ============================================================
+// Config center (/config/*) — zim design (documented deviation):
+// Go manages per-file configs in etcd with a watcher-restart model.
+// zim has one config.yaml + DB hot-reload, so the config center keeps
+// one JSON document per section in config_documents; get returns the
+// override when present, else the live section serialization. Set is
+// gated by the enable flag (default off, like Go without etcd).
+// configNames are zim section names (Go's *.yml names have no zim
+// counterpart in a single-file config).
+// ============================================================
+
+const config_sections = [_][]const u8{
+    "database", "gateway", "jwt",            "metrics", "admin",   "auth",
+    "redis",    "queue",   "object_storage", "push",    "webhook", "rtc",
+    "log",      "cluster",
+};
+
+fn isConfigSection(name: []const u8) bool {
+    for (config_sections) |s| {
+        if (std.mem.eql(u8, s, name)) return true;
+    }
+    return false;
+}
+
+fn sectionJson(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
+    const cfg = config_mod.getConfig();
+    const V = std.json.Stringify;
+    if (std.mem.eql(u8, name, "database")) return V.valueAlloc(allocator, cfg.database, .{});
+    if (std.mem.eql(u8, name, "gateway")) return V.valueAlloc(allocator, cfg.gateway, .{});
+    if (std.mem.eql(u8, name, "jwt")) return V.valueAlloc(allocator, cfg.jwt, .{});
+    if (std.mem.eql(u8, name, "metrics")) return V.valueAlloc(allocator, cfg.metrics, .{});
+    if (std.mem.eql(u8, name, "admin")) return V.valueAlloc(allocator, cfg.admin, .{});
+    if (std.mem.eql(u8, name, "auth")) return V.valueAlloc(allocator, cfg.auth, .{});
+    if (std.mem.eql(u8, name, "redis")) return V.valueAlloc(allocator, cfg.redis, .{});
+    if (std.mem.eql(u8, name, "queue")) return V.valueAlloc(allocator, cfg.queue, .{});
+    if (std.mem.eql(u8, name, "object_storage")) return V.valueAlloc(allocator, cfg.object_storage, .{});
+    if (std.mem.eql(u8, name, "push")) return V.valueAlloc(allocator, cfg.push, .{});
+    if (std.mem.eql(u8, name, "webhook")) return V.valueAlloc(allocator, cfg.webhook, .{});
+    if (std.mem.eql(u8, name, "rtc")) return V.valueAlloc(allocator, cfg.rtc, .{});
+    if (std.mem.eql(u8, name, "log")) return V.valueAlloc(allocator, cfg.log, .{});
+    if (std.mem.eql(u8, name, "cluster")) return V.valueAlloc(allocator, cfg.cluster, .{});
+    return error.UnknownSection;
+}
+
+fn validateConfigData(data: []const u8) bool {
+    var parsed = std.json.parseFromSlice(std.json.Value, core.getAllocator(), data, .{}) catch return false;
+    defer parsed.deinit();
+    return parsed.value == .object;
+}
+
+const SetConfigReq = struct {
+    configName: []const u8,
+    data: []const u8,
+};
+
+pub fn handleGetConfigList(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const environment = "zim"; // Go runtimeenv equivalent (single deployment target)
+    return sendOk(ctx, .{
+        .environment = environment,
+        .version = "0.4.0",
+        .configNames = &config_sections,
+    });
+}
+
+pub fn handleGetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        configName: []const u8,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (!isConfigSection(req.configName)) {
+        return sendFail(ctx, core.ErrorCode.config_manager, "config name not found");
+    }
+    const data = admin_mod.persistence.getConfigDocument(req.configName) orelse
+        try sectionJson(core.getAllocator(), req.configName);
+    // Go returns the marshaled config as a JSON *string* in data.
+    return sendOk(ctx, data);
+}
+
+pub fn handleSetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const req = ctx.bindJson(SetConfigReq) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (!admin_mod.persistence.configManagerEnabled()) {
+        return sendFail(ctx, core.ErrorCode.config_manager, "config manager is not enabled");
+    }
+    if (!isConfigSection(req.configName)) {
+        return sendFail(ctx, core.ErrorCode.config_manager, "config name not found");
+    }
+    if (!validateConfigData(req.data)) {
+        return sendFail(ctx, core.ErrorCode.config_manager, "data is not a JSON object");
+    }
+    admin_mod.persistence.setConfigDocument(req.configName, req.data) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, null);
+}
+
+pub fn handleSetConfigs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        configs: []SetConfigReq,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (!admin_mod.persistence.configManagerEnabled()) {
+        return sendFail(ctx, core.ErrorCode.config_manager, "config manager is not enabled");
+    }
+    // Validate everything before storing anything (Go builds the etcd
+    // txn ops first, then commits atomically).
+    for (req.configs) |c| {
+        if (!isConfigSection(c.configName)) {
+            return sendFail(ctx, core.ErrorCode.config_manager, "config name not found");
+        }
+        if (!validateConfigData(c.data)) {
+            return sendFail(ctx, core.ErrorCode.config_manager, "data is not a JSON object");
+        }
+    }
+    for (req.configs) |c| {
+        admin_mod.persistence.setConfigDocument(c.configName, c.data) catch |err| {
+            return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+        };
+    }
+    return sendOk(ctx, null);
+}
+
+pub fn handleResetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        configName: ?[]const u8 = null,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    if (!admin_mod.persistence.configManagerEnabled()) {
+        return sendFail(ctx, core.ErrorCode.config_manager, "config manager is not enabled");
+    }
+    if (req.configName) |name| {
+        if (!isConfigSection(name)) {
+            return sendFail(ctx, core.ErrorCode.config_manager, "config name not found");
+        }
+        admin_mod.persistence.deleteConfigDocument(name) catch |err| {
+            return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+        };
+    } else {
+        // Go resets every config back to its file values.
+        admin_mod.persistence.clearConfigDocuments() catch |err| {
+            return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+        };
+    }
+    return sendOk(ctx, null);
+}
+
+pub fn handleGetEnableConfigManager(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    return sendOk(ctx, .{ .enable = admin_mod.persistence.configManagerEnabled() });
+}
+
+pub fn handleSetEnableConfigManager(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    const Req = struct {
+        enable: bool,
+    };
+    const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    const was_enabled = admin_mod.persistence.configManagerEnabled();
+    if (req.enable and !was_enabled) {
+        // Go: enabling the config center pushes all file configs into
+        // etcd. zim equivalent: drop any stale overrides so the live
+        // config.yaml values are the desired state again.
+        admin_mod.persistence.clearConfigDocuments() catch {};
+    }
+    admin_mod.persistence.setConfigManagerEnabled(req.enable) catch |err| {
+        return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
+    };
+    return sendOk(ctx, null);
+}
+
+pub fn handleRestart(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    // Deviation: zim has no etcd-watched process group to signal; the
+    // panel restart button reloads the live config (file hot-reload
+    // already covers config changes without a process restart).
+    if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin secret required");
+    config_mod.reload();
+    core.logJson(.{ .event = "admin_restart_reload", .module = "admin", .level = "info" });
     return sendOk(ctx, null);
 }

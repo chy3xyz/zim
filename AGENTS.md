@@ -990,6 +990,43 @@ Edit `config/config.yaml`:
   （zim 热加载已覆盖运维面；UI 面板如需可另行补）、bot 服务、管理员
   token 与 secret 头的双轨模型统一（当前 secret 仍是根凭据）
 
+## Phase 120: 用户导入（JSON/XLSX/模板）+ 配置中心（/config/*）
+
+- **契约来源**：公开 open-im-chat `internal/api/admin/admin.go`（ImportUserByJson/
+  ImportUserByXlsx/BatchImportTemplate/xlsx2user/registerChatUser）、
+  `config_manager.go`、`pkg/common/apistruct/config_manager.go`、
+  `pkg/common/xlsx/`（column 标签映射 + 空行终止规则 + sheet 名 "user"）
+- **XLSX 读写器**（`gateway/handlers/xlsx.zig`，纯 Zig）：ZIP 中央目录解析 +
+  stored/deflate（std.compress.flate raw）条目解压；sharedStrings 与 inlineStr
+  单元格；workbook.xml + rels 定位名为 "user" 的工作表（回退 sheet1.xml）；
+  表头按 Go `column` 标签名映射列（顺序无关）；首个全空行终止（Go ParseSheet
+  规则）；写侧生成 stored ZIP（inlineStr），下载模板与测试共用。单测 3 个
+  （模板往返、乱序表头+空行终止+XML 实体、非 ZIP 拒绝）
+- **用户导入端点**：`POST /user/import/json` 改为 admin 面 Go 契约
+  （`{users:[RegisterUserInfo...]}`，空列表 400 "users is empty"，逐个创建 +
+  默认好友/默认群 best-effort 入群）；`POST /user/import/xlsx`（multipart
+  `data` 文件字段，xlsx2user 校验消息逐字对齐 Go：nickname/areaCode/
+  phoneNumber/password 空与 areaCode 格式、birth 解析 Go xlsxBirth 同构算法、
+  xlsx 密码按 Go 约定存 MD5）；`GET /user/import/xlsx` 模板下载（公开 GET，
+  方法感知 isPublicPathForMethod；ETag=MD5，If-None-Match → 304）；
+  错误码 core.ErrorCode.import_user=10143 / config_manager=10144
+- **配置中心**（migration 023 config_documents 表，zim 设计偏差已注明）：
+  `/config/get_config_list`（configNames=zim 段落名 database/gateway/jwt/
+  metrics/admin/auth/redis/queue/object_storage/push/webhook/rtc/log/cluster +
+  environment/version）、`/config/get_config`（有覆盖读覆盖文档，否则实时序列化
+  当前 config.yaml 段落，data 为 JSON 字符串同 Go）、`/config/set_config`、
+  `/config/set_configs`（先全量校验后写入，JSON 对象校验）、`/config/reset_config`
+  （可按段或清空全部覆盖）、`/config/get_enable_config_manager`、
+  `/config/set_enable_config_manager`（默认关，未启用时 set/reset 拒绝——同 Go
+  无 etcd 时 "only etcd support set config"；启用时清空旧覆盖，等价 Go 把文件
+  配置灌入 etcd）；`POST /restart` 退回热加载（requireAdmin → config_mod.reload）
+- **验证**：新增集成测试（JSON 导入可登录、xlsx multipart 导入 + MD5 存储 +
+  缺 areaCode 拒绝、模板 GET 公开且解析回示例、config list/get 默认值、
+  disabled set 拒绝、enable 后 set/get 覆盖、batch 全量校验原子、reset 回落、
+  get_enable、/restart 鉴权门控）与 3 个 xlsx 单测；**126/126 全过**、
+  ci.sh 十一门禁全绿
+- 剩余管理面：bot 服务；管理员 token 与 secret 头双轨统一（secret 仍为根凭据）
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

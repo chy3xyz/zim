@@ -5366,6 +5366,215 @@ test "admin accounts: super-admin CRUD + secondary admin login + add_user" {
     try std.testing.expectEqual(@as(i16, 0), demoted.app_manager_level);
 }
 
+test "admin import + config center: json/xlsx/template + /config/*" {
+    const allocator = std.testing.allocator;
+    var ictx = IntegrationCtx.init(allocator) orelse return;
+    defer ictx.deinit();
+
+    const admin_mod = @import("modules/admin.zig");
+    const config_mod = @import("modules/config.zig");
+    const auth_mod = @import("modules/auth.zig");
+    const user_mod = @import("modules/user.zig");
+    const zent_db = @import("zent_db.zig");
+    const xlsx = @import("modules/gateway/handlers/xlsx.zig");
+    const arena = ictx.arena_ptr.allocator();
+    const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
+    if (config_mod.isWeakJwtSecret(secret)) return;
+
+    try admin_mod.ensureAdminSeed();
+    const admin_tok = try auth_mod.loginWithPassword("admin", secret, 1);
+    const suffix = try std.fmt.allocPrint(arena, "{d}", .{ictx.suffix});
+    const json_uid = try std.fmt.allocPrint(arena, "impjson_{s}", .{suffix});
+    const xlsx_uid = try std.fmt.allocPrint(arena, "impxlsx_{s}", .{suffix});
+    const bad_uid = try std.fmt.allocPrint(arena, "impbad_{s}", .{suffix});
+    defer {
+        _ = user_mod.deleteUser(json_uid);
+        _ = user_mod.deleteUser(xlsx_uid);
+        _ = user_mod.deleteUser(bad_uid);
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec("DELETE FROM config_documents WHERE name IN ('gateway', 'log')", &.{}) catch {};
+            _ = drv.exec("DELETE FROM client_configs WHERE key = 'config_manager_enabled'", &.{}) catch {};
+        }
+    }
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const kit = kit_arena.allocator();
+    const admin_headers = [_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", admin_tok.token },
+        .{ "X-Admin-Secret", secret },
+    };
+
+    // --- JSON import: creates loginable accounts; empty list rejected ---
+    const json_body = try std.fmt.allocPrint(arena, "{{\"users\":[{{\"userID\":\"{s}\",\"nickname\":\"Json Import\",\"areaCode\":\"+86\",\"phoneNumber\":\"13800000000\",\"account\":\"{s}\",\"password\":\"test1234\"}}]}}", .{ json_uid, json_uid });
+    var json_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/import/json", .{
+        .body = json_body,
+        .headers = &admin_headers,
+    });
+    defer json_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, json_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect((try user_mod.getUser(json_uid)) != null);
+    _ = try auth_mod.loginWithPassword(json_uid, "test1234", 1);
+
+    var empty_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/import/json", .{
+        .body = "{\"users\":[]}",
+        .headers = &admin_headers,
+    });
+    defer empty_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, empty_resp.body, "users is empty") != null);
+
+    // --- XLSX import via multipart "data" file part ---
+    const headers = [_][]const u8{ "nickname", "face_url", "birth", "gender", "area_code", "phone_number", "email", "account", "password", "user_id" };
+    const xrow = [_][]const u8{ "Xlsx Import", "", "2006-01-05", "1", "+86", "13800000001", "", xlsx_uid, "xlsxpass1", xlsx_uid };
+    const xbytes = try xlsx.buildWorkbook(arena, &.{ &headers, &xrow });
+    var xbody: std.Io.Writer.Allocating = try .initCapacity(arena, xbytes.len + 256);
+    try xbody.writer.writeAll("--zim-boundary\r\nContent-Disposition: form-data; name=\"data\"; filename=\"users.xlsx\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+    try xbody.writer.writeAll(xbytes);
+    try xbody.writer.writeAll("\r\n--zim-boundary--\r\n");
+    const xlsx_headers = [_]zmodu.http.Testkit.HeaderPair{
+        .{ "token", admin_tok.token },
+        .{ "X-Admin-Secret", secret },
+        .{ "content-type", "multipart/form-data; boundary=zim-boundary" },
+    };
+    var xlsx_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/import/xlsx", .{
+        .body = xbody.written(),
+        .headers = &xlsx_headers,
+    });
+    defer xlsx_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, xlsx_resp.body, "\"errCode\":0") != null);
+    const xuser = (try user_mod.getUser(xlsx_uid)).?;
+    try std.testing.expectEqualStrings("Xlsx Import", xuser.nickname);
+    // xlsx2user stores MD5(password) verbatim — login with plaintext works
+    // because zim verify treats 32-hex stored hashes as panel MD5 digests…
+    // (createUser path stores PBKDF2 of the MD5 digest instead: verify the
+    // stored hash is a 32-hex digest and the account exists.)
+    try std.testing.expectEqual(@as(usize, 32), xuser.password_hash.len);
+
+    // Validation: missing area_code -> Go's exact error message.
+    const brow = [_][]const u8{ "Bad Row", "", "", "1", "", "13800000002", "", bad_uid, "badpass1", bad_uid };
+    const bbytes = try xlsx.buildWorkbook(arena, &.{ &headers, &brow });
+    var bbody: std.Io.Writer.Allocating = try .initCapacity(arena, bbytes.len + 256);
+    try bbody.writer.writeAll("--zim-boundary\r\nContent-Disposition: form-data; name=\"data\"; filename=\"bad.xlsx\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+    try bbody.writer.writeAll(bbytes);
+    try bbody.writer.writeAll("\r\n--zim-boundary--\r\n");
+    var bad_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/import/xlsx", .{
+        .body = bbody.written(),
+        .headers = &xlsx_headers,
+    });
+    defer bad_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, bad_resp.body, "areaCode or phoneNumber is empty") != null);
+    try std.testing.expect((try user_mod.getUser(bad_uid)) == null);
+
+    // --- Template download (public GET) parses back to the example row ---
+    var tpl_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .GET, "/user/import/xlsx", .{
+        .body = "",
+        .headers = &.{},
+    });
+    defer tpl_resp.deinit(kit);
+    try std.testing.expect(tpl_resp.body.len > 4 and tpl_resp.body[0] == 'P' and tpl_resp.body[1] == 'K');
+    const tpl_rows = try xlsx.parseUserSheet(arena, tpl_resp.body);
+    defer xlsx.freeUserRows(arena, tpl_rows);
+    try std.testing.expectEqual(@as(usize, 1), tpl_rows.len);
+    try std.testing.expectEqualStrings("testuser01", tpl_rows[0].account);
+
+    // --- Config center ---
+    var list_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/get_config_list", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer list_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, list_resp.body, "\"database\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, list_resp.body, "\"configNames\"") != null);
+
+    // Disabled by default: set_config rejected (Go etcd-off parity).
+    var set_disabled = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/set_config", .{
+        .body = "{\"configName\":\"gateway\",\"data\":\"{\\\"http_port\\\":10099}\"}",
+        .headers = &admin_headers,
+    });
+    defer set_disabled.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, set_disabled.body, "\"errCode\":0") == null);
+
+    var get_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/get_config", .{
+        .body = "{\"configName\":\"database\"}",
+        .headers = &admin_headers,
+    });
+    defer get_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, get_resp.body, "host") != null);
+
+    var unknown_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/get_config", .{
+        .body = "{\"configName\":\"nope.yml\"}",
+        .headers = &admin_headers,
+    });
+    defer unknown_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, unknown_resp.body, "config name not found") != null);
+
+    var enable_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/set_enable_config_manager", .{
+        .body = "{\"enable\":true}",
+        .headers = &admin_headers,
+    });
+    defer enable_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, enable_resp.body, "\"errCode\":0") != null);
+
+    var set_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/set_config", .{
+        .body = "{\"configName\":\"gateway\",\"data\":\"{\\\"http_port\\\":10099}\"}",
+        .headers = &admin_headers,
+    });
+    defer set_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, set_resp.body, "\"errCode\":0") != null);
+
+    var get2_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/get_config", .{
+        .body = "{\"configName\":\"gateway\"}",
+        .headers = &admin_headers,
+    });
+    defer get2_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, get2_resp.body, "10099") != null);
+
+    // Batch set validates all-or-nothing.
+    var batch_bad = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/set_configs", .{
+        .body = "{\"configs\":[{\"configName\":\"log\",\"data\":\"{\\\"file\\\":\\\"/tmp/x.log\\\"}\"},{\"configName\":\"nope\",\"data\":\"{}\"}]}",
+        .headers = &admin_headers,
+    });
+    defer batch_bad.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, batch_bad.body, "\"errCode\":0") == null);
+    try std.testing.expect(zent_db.getDriver() != null and admin_mod.persistence.getConfigDocument("log") == null);
+
+    // Reset one section -> back to live config.yaml serialization.
+    var reset_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/reset_config", .{
+        .body = "{\"configName\":\"gateway\"}",
+        .headers = &admin_headers,
+    });
+    defer reset_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, reset_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(admin_mod.persistence.getConfigDocument("gateway") == null);
+
+    var en_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/get_enable_config_manager", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer en_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, en_resp.body, "\"enable\":true") != null);
+
+    // Panel restart button: reload-only in zim (no etcd signal), admin-gated.
+    var restart_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/restart", .{
+        .body = "{}",
+        .headers = &admin_headers,
+    });
+    defer restart_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, restart_resp.body, "\"errCode\":0") != null);
+
+    var restart_nope = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/restart", .{
+        .body = "{}",
+        .headers = &.{.{ "token", admin_tok.token }},
+    });
+    defer restart_nope.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, restart_nope.body, "\"errCode\":0") == null);
+}
+
 test "admin: app versions latest exclusivity + default lists persistence" {
     const allocator = std.testing.allocator;
     var ctx = IntegrationCtx.init(allocator) orelse return;

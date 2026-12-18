@@ -29,6 +29,7 @@ const admin_h = @import("handlers/adminapi.zig");
 // Forwarded for modules/gateway.zig (keeps the public surface unchanged).
 pub const sendFail = helpers.sendFail;
 pub const isPublicPath = helpers.isPublicPath;
+pub const isPublicPathForMethod = helpers.isPublicPathForMethod;
 pub const getBearerToken = helpers.getBearerToken;
 
 pub const GatewayRoutes = struct {
@@ -355,7 +356,18 @@ pub const GatewayRoutes = struct {
         // Account-service user management aliases
         .{ .method = .POST, .path = "/user/update", .handler = account_h.handleAccountUpdate, .meta = .{} },
         .{ .method = .POST, .path = "/user/password/reset", .handler = admin_h.handleAdminResetPassword, .meta = .{} },
-        .{ .method = .POST, .path = "/user/import/json", .handler = user_h.handleUserRegister, .meta = .{} },
+        .{ .method = .POST, .path = "/user/import/json", .handler = admin_h.handleImportUserJson, .meta = .{} },
+        // Phase 120: user import (xlsx) + config center (/config/*)
+        .{ .method = .POST, .path = "/user/import/xlsx", .handler = admin_h.handleImportUserXlsx, .meta = .{} },
+        .{ .method = .GET, .path = "/user/import/xlsx", .handler = admin_h.handleImportTemplate, .meta = .{ .auth = .public } },
+        .{ .method = .POST, .path = "/config/get_config_list", .handler = admin_h.handleGetConfigList, .meta = .{} },
+        .{ .method = .POST, .path = "/config/get_config", .handler = admin_h.handleGetConfig, .meta = .{} },
+        .{ .method = .POST, .path = "/config/set_config", .handler = admin_h.handleSetConfig, .meta = .{} },
+        .{ .method = .POST, .path = "/config/set_configs", .handler = admin_h.handleSetConfigs, .meta = .{} },
+        .{ .method = .POST, .path = "/config/reset_config", .handler = admin_h.handleResetConfig, .meta = .{} },
+        .{ .method = .POST, .path = "/config/get_enable_config_manager", .handler = admin_h.handleGetEnableConfigManager, .meta = .{} },
+        .{ .method = .POST, .path = "/config/set_enable_config_manager", .handler = admin_h.handleSetEnableConfigManager, .meta = .{} },
+        .{ .method = .POST, .path = "/restart", .handler = admin_h.handleRestart, .meta = .{} },
         // Phase 118: open-im-chat admin parity batch
         .{ .method = .POST, .path = "/forbidden/ip/add", .handler = admin_h.handleAddIpForbidden, .meta = .{} },
         .{ .method = .POST, .path = "/forbidden/ip/del", .handler = admin_h.handleDelIpForbidden, .meta = .{} },

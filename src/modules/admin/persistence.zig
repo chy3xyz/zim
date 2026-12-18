@@ -996,7 +996,7 @@ pub fn getClientConfigMap(allocator: std.mem.Allocator) ![]KvRow {
         KvRow,
         allocator,
         drv,
-        "SELECT key, value FROM client_configs WHERE key NOT IN ('allow_register') ORDER BY key",
+        "SELECT key, value FROM client_configs WHERE key NOT IN ('allow_register', 'config_manager_enabled') ORDER BY key",
         &.{},
     );
     return rows.toOwnedSlice();
@@ -1226,4 +1226,68 @@ pub fn changeAdminPasswordHash(user_id: []const u8, password_hash: []const u8) !
         "UPDATE admin_accounts SET password_hash = $2 WHERE user_id = $1",
         &.{ .{ .string = user_id }, .{ .string = password_hash } },
     );
+}
+
+// ============================================================
+// Phase 120: config-center documents (/config/*)
+// One JSON document per config section; absent = config.yaml value.
+// The enable flag mirrors Go's etcd EnableConfigCenterKey.
+// ============================================================
+
+pub const ConfigDocRow = struct {
+    name: []const u8,
+    data: []const u8,
+};
+
+pub fn getConfigDocument(name: []const u8) ?[]const u8 {
+    const drv = zent_db.getDriver() orelse return null;
+    const row = (zent.sql_scan.queryOne(
+        struct { data: []const u8 },
+        core.getAllocator(),
+        drv,
+        "SELECT data FROM config_documents WHERE name = $1",
+        &.{.{ .string = name }},
+    ) catch return null) orelse return null;
+    return row.data;
+}
+
+pub fn setConfigDocument(name: []const u8, data: []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec(
+        "INSERT INTO config_documents (name, data, updated_at) VALUES ($1, $2, NOW()) " ++
+            "ON CONFLICT (name) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()",
+        &.{ .{ .string = name }, .{ .string = data } },
+    );
+}
+
+pub fn deleteConfigDocument(name: []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec("DELETE FROM config_documents WHERE name = $1", &.{.{ .string = name }});
+}
+
+pub fn clearConfigDocuments() !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec("DELETE FROM config_documents", &.{});
+}
+
+pub fn getClientConfigValue(key: []const u8) ?[]const u8 {
+    const drv = zent_db.getDriver() orelse return null;
+    const row = (zent.sql_scan.queryOne(
+        struct { value: []const u8 },
+        core.getAllocator(),
+        drv,
+        "SELECT value FROM client_configs WHERE key = $1",
+        &.{.{ .string = key }},
+    ) catch return null) orelse return null;
+    return row.value;
+}
+
+/// Mirrors Go GetEnableConfigManager: disabled unless explicitly enabled.
+pub fn configManagerEnabled() bool {
+    const v = getClientConfigValue("config_manager_enabled") orelse return false;
+    return std.mem.eql(u8, v, "1") or std.mem.eql(u8, v, "true");
+}
+
+pub fn setConfigManagerEnabled(enabled: bool) !void {
+    try setClientConfigs(&.{.{ .key = "config_manager_enabled", .value = if (enabled) "1" else "0" }});
 }

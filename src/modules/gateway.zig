@@ -119,7 +119,7 @@ pub fn authMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) 
     if (g_registered_paths.get(ctx.path) == null) {
         return h.sendFail(ctx, 404, "Not Found");
     }
-    if (h.isPublicPath(ctx.path)) return next(ctx);
+    if (h.isPublicPathForMethod(ctx.path, ctx.method)) return next(ctx);
     const token = h.getBearerToken(ctx) orelse {
         return h.sendFail(ctx, 401, "Unauthorized");
     };
