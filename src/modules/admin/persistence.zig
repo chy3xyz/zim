@@ -414,6 +414,11 @@ pub fn updateNotificationAccount(user_id: []const u8, nickname: ?[]const u8, fac
     return res.rows_affected > 0;
 }
 
+pub fn removeNotificationAccount(user_id: []const u8) !void {
+    const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
+    _ = try drv.exec("DELETE FROM notification_accounts WHERE user_id = $1", &.{.{ .string = user_id }});
+}
+
 pub fn listNotificationAccounts(allocator: std.mem.Allocator, keyword: []const u8, offset: i64, limit: i64) ![]NotificationAccount {
     const drv = zent_db.getDriver() orelse return error.DbNotInitialized;
     const pattern = try std.fmt.allocPrint(allocator, "%{s}%", .{keyword});
@@ -1126,6 +1131,22 @@ pub fn getAdminByUserId(user_id: []const u8) ?AdminRow {
 pub fn isSuperAdmin(user_id: []const u8) bool {
     if (getAdminByUserId(user_id)) |row| return row.level == 100;
     return std.mem.eql(u8, user_id, "admin");
+}
+
+/// Unified admin predicate (Phase 121): an admin_accounts row OR the legacy
+/// users.app_manager_level == 1 marker. Robot/system accounts (level 2 and
+/// above) are deliberately excluded from the admin role.
+pub fn isAdminUser(user_id: []const u8) bool {
+    if (getAdminByUserId(user_id) != null) return true;
+    const drv = zent_db.getDriver() orelse return std.mem.eql(u8, user_id, "admin");
+    const row = (zent.sql_scan.queryOne(
+        struct { app_manager_level: i64 },
+        core.getAllocator(),
+        drv,
+        "SELECT app_manager_level::bigint AS app_manager_level FROM users WHERE user_id = $1",
+        &.{.{ .string = user_id }},
+    ) catch return false) orelse return false;
+    return row.app_manager_level == 1;
 }
 
 pub fn addAdminAccount(user_id: []const u8, account: []const u8, password_hash: []const u8, nickname: []const u8, face_url: []const u8, level: i32) !void {

@@ -14,6 +14,9 @@ pub const UserUpdateInput = model.UserUpdateInput;
 pub const OnlineStatus = model.OnlineStatus;
 pub const UserCommand = model.UserCommand;
 pub const UserStorage = persistence.UserPersistence;
+pub const APP_MANAGER_NONE = model.APP_MANAGER_NONE;
+pub const APP_MANAGER_ADMIN = model.APP_MANAGER_ADMIN;
+pub const APP_MANAGER_ROBOT = model.APP_MANAGER_ROBOT;
 
 pub const info = zmodu.api.Module{
     .name = "user",

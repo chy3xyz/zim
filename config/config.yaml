@@ -50,10 +50,11 @@ require_strong_secret: true
 token: ""
 
 [admin]
-# Shared secret for the X-Admin-Secret header on the admin surface.
-# Leave empty to fall back to [jwt] secret (startup warns); production should
-# set a separate value via ZIM_ADMIN_SECRET so leaking the token signer does
-# not also grant admin rights.
+# Bootstrap admin credential: seeded admin password + /auth/get_admin_token
+# secret. Admin HTTP endpoints themselves are token-only since Phase 121
+# (X-Admin-Secret is deprecated and ignored). Leave empty to fall back to
+# [jwt] secret (startup warns); production should set a separate value via
+# ZIM_ADMIN_SECRET so leaking the token signer does not also grant admin rights.
 secret: ""
 
 [auth]
@@ -158,3 +159,14 @@ reconnect_ms: 5000
 # Per-peer write bound. The bus serialises fan-out under one lock, so a peer
 # that stops reading fails fast here and is quarantined after 8 failures.
 send_timeout_ms: 500
+
+[bot]
+# Self-hosted bot agents (Phase 121): robot accounts whose replies are
+# answered in-process through the agent's OpenAI-compatible endpoint.
+enabled: true
+# Per-request timeout for the chat completions call (ms).
+timeout_ms: 30000
+# Max UTF-8 code points in a stored bot reply.
+max_reply_chars: 4000
+# Worker threads answering bot messages (1..8).
+workers: 2

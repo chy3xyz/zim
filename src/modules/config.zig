@@ -24,6 +24,7 @@ pub const ObjectStorageConfig = model.ObjectStorageConfig;
 pub const AdminConfig = model.AdminConfig;
 pub const PushConfig = model.PushConfig;
 pub const RtcConfig = model.RtcConfig;
+pub const BotConfig = model.BotConfig;
 pub const WebhookConfig = model.WebhookConfig;
 pub const ClusterConfig = model.ClusterConfig;
 pub const Config = model.Config;

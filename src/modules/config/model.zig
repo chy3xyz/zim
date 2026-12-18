@@ -183,6 +183,19 @@ pub const RtcConfig = struct {
 /// `modules/ws_fanout.zig`; `"zmodu"` switches it to zmodu's
 /// `DistributedEventBus` (TCP, optionally HMAC-authenticated) and carries the
 /// message body inline so the receiving replica does not re-read `messages`.
+/// Self-hosted bot agents (Phase 121, `/agent/*` + in-process AI replies).
+pub const BotConfig = struct {
+    /// Master switch for the message_sent -> AI reply pipeline.
+    enabled: bool = true,
+    /// Per-request timeout for the OpenAI-compatible chat completions call.
+    timeout_ms: u32 = 30_000,
+    /// Upper bound on a stored bot reply (UTF-8 code points); longer answers
+    /// are truncated so a runaway model cannot blow up a message.
+    max_reply_chars: u32 = 4000,
+    /// Worker threads answering bot messages (1..8).
+    workers: u32 = 2,
+};
+
 pub const ClusterConfig = struct {
     /// `"postgres"` | `"zmodu"`. Anything else falls back to `"postgres"` with
     /// a startup warning.
@@ -223,6 +236,7 @@ pub const Config = struct {
     rtc: RtcConfig = .{},
     log: LogConfig = .{},
     cluster: ClusterConfig = .{},
+    bot: BotConfig = .{},
 };
 
 pub const LogConfig = struct {

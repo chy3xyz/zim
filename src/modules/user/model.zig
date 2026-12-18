@@ -1,5 +1,14 @@
 const std = @import("std");
 
+/// users.app_manager_level semantics (zim convention, Phase 121):
+///   0 = ordinary user
+///   1 = administrator (admin surface / panel; seeded `admin` and secondary
+///       admins created via /account/add_admin)
+///   2 = robot / system account (bot agents; never treated as a human admin)
+pub const APP_MANAGER_NONE: i16 = 0;
+pub const APP_MANAGER_ADMIN: i16 = 1;
+pub const APP_MANAGER_ROBOT: i16 = 2;
+
 pub const DayCount = struct {
     day: []const u8,
     count: i64,

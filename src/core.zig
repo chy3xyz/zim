@@ -811,6 +811,7 @@ pub const ErrorCode = struct {
     pub const delete_organization_user: i32 = 10142;
     pub const import_user: i32 = 10143;
     pub const config_manager: i32 = 10144;
+    pub const bot_error: i32 = 10145;
 
     // Module-specific bases (allocated in blocks of 100)
     pub const auth_base: i32 = 10100;

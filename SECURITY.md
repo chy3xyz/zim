@@ -105,8 +105,11 @@ Out of scope:
   resend window, one-time consumption.
 - WebSocket: token-authenticated handshake, 30 handshakes/s/IP (configurable),
   binary wire-type validation.
-- Admin: token + `app_manager_level` + `X-Admin-Secret`; a separate
-  `[admin] secret` is supported and compared in constant time.
+- Admin: single-track admin token since Phase 121 — the token owner must hold
+  the admin role (`admin_accounts` row or legacy `users.app_manager_level == 1`;
+  robot accounts with level 2 are excluded). `X-Admin-Secret` is deprecated
+  and ignored; the separate `[admin] secret` only bootstraps tokens via
+  `/admin/login` and `/auth/get_admin_token` (constant-time compare).
 - Configuration: `${ENV}` expansion fails startup on missing required values;
   invalid config refuses startup; hot-reload keeps the old config on failure.
 - `[jwt] require_strong_secret: true` rejects shipped/weak secrets. Rotate

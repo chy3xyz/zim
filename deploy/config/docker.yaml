@@ -109,3 +109,14 @@ webhook_secret: "${?ZIM_SFU_WEBHOOK_SECRET}"
 [log]
 file: /var/lib/zim/logs/zim.json
 max_size: 67108864
+
+[bot]
+# Self-hosted bot agents (Phase 121): robot accounts whose replies are
+# answered in-process through the agent's OpenAI-compatible endpoint.
+enabled: true
+# Per-request timeout for the chat completions call (ms).
+timeout_ms: 30000
+# Max UTF-8 code points in a stored bot reply.
+max_reply_chars: 4000
+# Worker threads answering bot messages (1..8).
+workers: 2

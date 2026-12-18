@@ -80,9 +80,14 @@ fn validateMessage(input: model.MessageSendInput) !void {
             if (friend_mod.isBlack(input.recv_id, input.send_id)) {
                 return error.Blacklisted;
             }
-            // Must be friends
+            // Must be friends — except bot-agent conversations (Phase 121):
+            // robot accounts (`bot_` prefix) are reachable by any user and may
+            // reply back through the in-process bot pipeline without a
+            // pre-existing friendship.
             if (!friend_mod.isFriend(input.send_id, input.recv_id)) {
-                return error.NotFriend;
+                const bot_involved = std.mem.startsWith(u8, input.send_id, "bot_") or
+                    std.mem.startsWith(u8, input.recv_id, "bot_");
+                if (!bot_involved) return error.NotFriend;
             }
         },
         .group => {

@@ -25,6 +25,7 @@ const statistics_h = @import("handlers/statistics.zig");
 const rtc_h = @import("handlers/rtc.zig");
 const jssdk_h = @import("handlers/jssdk.zig");
 const admin_h = @import("handlers/adminapi.zig");
+const bot_h = @import("handlers/bot.zig");
 
 // Forwarded for modules/gateway.zig (keeps the public surface unchanged).
 pub const sendFail = helpers.sendFail;
@@ -368,6 +369,11 @@ pub const GatewayRoutes = struct {
         .{ .method = .POST, .path = "/config/get_enable_config_manager", .handler = admin_h.handleGetEnableConfigManager, .meta = .{} },
         .{ .method = .POST, .path = "/config/set_enable_config_manager", .handler = admin_h.handleSetEnableConfigManager, .meta = .{} },
         .{ .method = .POST, .path = "/restart", .handler = admin_h.handleRestart, .meta = .{} },
+        // Phase 121: self-hosted bot agents (robot IM accounts + AI replies)
+        .{ .method = .POST, .path = "/agent/create", .handler = bot_h.handleBotCreate, .meta = .{} },
+        .{ .method = .POST, .path = "/agent/update", .handler = bot_h.handleBotUpdate, .meta = .{} },
+        .{ .method = .POST, .path = "/agent/delete", .handler = bot_h.handleBotDelete, .meta = .{} },
+        .{ .method = .POST, .path = "/agent/page", .handler = bot_h.handleBotPage, .meta = .{} },
         // Phase 118: open-im-chat admin parity batch
         .{ .method = .POST, .path = "/forbidden/ip/add", .handler = admin_h.handleAddIpForbidden, .meta = .{} },
         .{ .method = .POST, .path = "/forbidden/ip/del", .handler = admin_h.handleDelIpForbidden, .meta = .{} },

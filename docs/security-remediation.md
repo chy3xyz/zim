@@ -83,6 +83,7 @@
 - 管理 token 只能签发给 `app_manager_level > 0` 的账号。
 - 管理接口除 token 和 `X-Admin-Secret` 外，还校验 token 用户确实是 app manager。
 - `X-Admin-Secret`、`/auth/get_admin_token` 与内置 `admin` 账号口令统一使用 `[admin] secret`（空则回退 `[jwt] secret`，启动告警）；比较统一走 `core.secretEquals`（常量时间）。
+- **Phase 121 更新**：双轨合一——管理端点仅认 admin token（owner 需为 admin 角色：`admin_accounts` 行或 `users.app_manager_level == 1`；robot 账号 level 2 被排除），`X-Admin-Secret` 头保留兼容但忽略；`[admin] secret` 退为注册引导凭据（`/admin/login` 与 `/auth/get_admin_token`）。`/auth/get_admin_token` 仅对 `app_manager_level == 1` 签发。
 - 弱/默认 secret 下禁止播种内置 `admin` 账号，避免公开默认凭证。
 - 管理员播种从模块 init 移到 zent 初始化之后，修复此前每次启动都因 zent 未就绪而静默失败的问题。
 

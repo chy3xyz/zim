@@ -26,8 +26,10 @@ available yet. See the root [README](../../README.md) and
 [docs/ROADMAP.md](../../docs/ROADMAP.md).
 
 The admin login uses the zim admin credential (`[admin] secret`, falling back
-to `[jwt] secret`) to obtain an admin token; set `X-Admin-Secret` as described
-in [SECURITY.md](../../SECURITY.md).
+to `[jwt] secret`) to obtain an admin token (`POST /admin/login` or
+`POST /auth/get_admin_token`). Since Phase 121 the admin token is the single
+credential on every admin endpoint; the old `X-Admin-Secret` header is
+accepted but ignored.
 
 ## Develop
 

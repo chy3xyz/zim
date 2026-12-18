@@ -356,7 +356,7 @@ pub const AuthService = struct {
         if (!core.secretEquals(secret, admin_secret)) return error.InvalidSecret;
         // A storage error is not "not an admin": propagate it (see `login`).
         const user = try user_mod.getUser(user_id);
-        if (user == null or user.?.app_manager_level <= 0) return error.AdminUserRequired;
+        if (user == null or user.?.app_manager_level != user_mod.APP_MANAGER_ADMIN) return error.AdminUserRequired;
         const info = try self.generateToken(user_id, 1);
         // Persist — parseToken validates against auth_tokens, so an
         // unpersisted token is unusable (pre-existing bug: every admin-token

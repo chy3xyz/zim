@@ -4,6 +4,8 @@ const http = zmodu.http;
 const core = @import("core");
 const auth_mod = @import("../../auth.zig");
 const user_mod = @import("../../user.zig");
+const user_model = @import("../../user/model.zig");
+const admin_mod = @import("../../admin.zig");
 const message_mod = @import("../../message.zig");
 
 /// Valid 24-hex ObjectID-shaped token: upstream clients validate the format
@@ -116,6 +118,17 @@ pub fn getAuthenticatedUserID(ctx: *http.Context) ?[]const u8 {
     return info.user_id;
 }
 
+/// Unified admin gate (Phase 121). The admin token is the single credential:
+/// its owner must hold the admin role (admin_accounts row OR legacy
+/// users.app_manager_level == 1). Robot/system accounts (level 2) are not
+/// admins. The legacy `X-Admin-Secret` header is accepted but ignored; the
+/// secret only bootstraps tokens via /admin/login and /auth/get_admin_token.
+pub fn requireAdminCaller(ctx: *http.Context) ?[]const u8 {
+    const caller = getAuthenticatedUserID(ctx) orelse return null;
+    if (admin_mod.persistence.isAdminUser(caller)) return caller;
+    return null;
+}
+
 /// Reject cross-user operations before they reach the service layer.
 pub fn ensureRequestUser(ctx: *http.Context, requested_user_id: []const u8) !void {
     const caller = getAuthenticatedUserID(ctx) orelse {
@@ -123,24 +136,24 @@ pub fn ensureRequestUser(ctx: *http.Context, requested_user_id: []const u8) !voi
         return error.Unauthorized;
     };
     if (!std.mem.eql(u8, caller, requested_user_id)) {
-        // App-manager admins operate on any account (panel user management
+        // Administrators operate on any account (panel user management
         // flows through the same self-service endpoints with admin tokens).
         const caller_user = user_mod.getUser(caller) catch null;
-        if (caller_user == null or caller_user.?.app_manager_level <= 0) {
+        if (caller_user == null or caller_user.?.app_manager_level != user_model.APP_MANAGER_ADMIN) {
             try sendFail(ctx, core.ErrorCode.forbidden, "cannot operate on another user");
             return error.Forbidden;
         }
     }
 }
 
-/// Administrative business APIs require an app-manager token.
+/// Administrative business APIs require an administrator token.
 pub fn ensureAppManager(ctx: *http.Context) ![]const u8 {
     const caller = getAuthenticatedUserID(ctx) orelse {
         try sendFail(ctx, 401, "Unauthorized");
         return error.Unauthorized;
     };
     const user = user_mod.getUser(caller) catch null;
-    if (user == null or user.?.app_manager_level <= 0) {
+    if (user == null or user.?.app_manager_level != user_model.APP_MANAGER_ADMIN) {
         try sendFail(ctx, core.ErrorCode.forbidden, "app manager required");
         return error.Forbidden;
     }

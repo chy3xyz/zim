@@ -10,6 +10,7 @@ const db_postgres = @import("modules/db_postgres.zig");
 const user = @import("modules/user.zig");
 const auth = @import("modules/auth.zig");
 const admin = @import("modules/admin.zig");
+const bot = @import("modules/bot.zig");
 const conversation = @import("modules/conversation.zig");
 const message = @import("modules/message.zig");
 const group = @import("modules/group.zig");
@@ -785,6 +786,7 @@ fn subscribeEvents() !void {
     try eb.subscribeAsync(.user_online, onUserOnline, "gateway");
     try eb.subscribeAsync(.user_offline, onUserOffline, "gateway");
     try eb.subscribeAsync(.message_sent, onMessageSent, "push");
+    try eb.subscribeAsync(.message_sent, bot.onMessageSent, "bot");
     try eb.subscribeAsync(.message_modified, onMessageModified, "push");
     try eb.subscribeAsync(.message_recalled, onMessageRecalled, "push");
     try eb.subscribe(.message_deleted, onMessageDeleted, "push");
@@ -857,6 +859,7 @@ pub fn main(init: std.process.Init) !void {
         event_bus,
         db_postgres,
         admin,
+        bot,
         user,
         auth,
         conversation,

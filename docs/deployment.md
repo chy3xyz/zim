@@ -66,7 +66,8 @@ secret: "${?ZIM_ADMIN_SECRET}"
 | `[gateway]` | `login_policy` | 1 = 同端互踢（OpenIM 默认） |
 | | `instance_id` | 每个副本唯一；空则本进程生成 |
 | `[metrics]` | `token` | 非空时 `/metrics` 需要 `Authorization: Bearer` |
-| `[admin]` | `secret` | `X-Admin-Secret`、`/auth/get_admin_token` 与内置 `admin` 账号口令共用；**与 `[jwt] secret` 分开设置**（空 = 回退 JWT secret，启动告警） |
+| `[admin]` | `secret` | 管理凭据引导源：`/admin/login`、`/auth/get_admin_token` 与内置 `admin` 账号口令共用；管理端点本身自 Phase 121 起仅认 admin token（`X-Admin-Secret` 已弃用并忽略）；**与 `[jwt] secret` 分开设置**（空 = 回退 JWT secret，启动告警） |
+| `[bot]` | `enabled` / `timeout_ms` / `max_reply_chars` / `workers` | 自托管 bot 代理（`/agent/*`）：进程内监听发给 `bot_` 账号的单聊/群 @ 消息，调用代理配置的 OpenAI 兼容 `/chat/completions` 并以机器人账号回复 |
 | `[log]` | `file` | `/var/lib/zim/logs/zim.json`；`max_size` 控制轮转 |
 | `[object_storage]` | `access_key` / `secret_key` | 用 `${ZIM_S3_ACCESS_KEY}` / `${ZIM_S3_SECRET_KEY}`；`zim` / `zim-secret` 会触发启动告警 |
 | | `endpoint` / `public_endpoint` | 见 §3.3；客户端直传，签名 host 必须客户端可达 |

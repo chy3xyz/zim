@@ -68,6 +68,7 @@ zim/
 | office | ✓ | Work Moments (enterprise): publish/like/comment/permissions |
 | organization | ✓ | Organization structure (enterprise): departments, recursive query |
 | rtc_persistence | ✓ | RTC meeting state in PostgreSQL (Phase 84): rooms survive restarts, TxClient create/close, stale-room archive on start |
+| bot | ✓ | Self-hosted bot agents (Phase 121): `/agent/*` CRUD + in-process OpenAI-compatible replies via message_sent event worker pool |
 
 ## Architecture (Modulith)
 
@@ -1025,7 +1026,79 @@ Edit `config/config.yaml`:
   disabled set 拒绝、enable 后 set/get 覆盖、batch 全量校验原子、reset 回落、
   get_enable、/restart 鉴权门控）与 3 个 xlsx 单测；**126/126 全过**、
   ci.sh 十一门禁全绿
-- 剩余管理面：bot 服务；管理员 token 与 secret 头双轨统一（secret 仍为根凭据）
+- 剩余管理面：bot 服务；管理员 token 与 secret 头双轨统一（secret 仍为根凭据）—— 均已在 Phase 121 完成
+
+## Phase 121: 管理员鉴权单轨统一 + 自托管 bot 服务（zim 自举）
+
+- **目标（运营需求 + 自举）**：不再依赖 open-im-chat 的 webhook 回调式 bot 服务与
+  `X-Admin-Secret` 双轨鉴权；zim 单进程即可完成管理员登录 → 管理 bot → 收发 AI 回复。
+- **角色常量**（user/model.zig）：`APP_MANAGER_NONE=0` / `APP_MANAGER_ADMIN=1`（种子
+  admin 与二级管理员）/ `APP_MANAGER_ROBOT=2`（bot 机器人账号，**非**人类管理员）
+- **管理员鉴权单轨（token-only）**：
+  - `admin/persistence.zig::isAdminUser(user_id)`：`admin_accounts` 行存在 **或**
+    旧 `users.app_manager_level == 1`；level 2 机器人被排除（不能再走
+    `requireAdminCaller` / `ensureAppManager` / `getAdminToken`）
+  - `helpers.requireAdminCaller(ctx)` 成为全局唯一 admin 门（adminapi 与 bot handler
+    共用）：只校验 token 的 owner 是 admin；`X-Admin-Secret` 头保留兼容但**忽略**
+    （旧面板继续发送不报错，也不再是必需凭据）；未登录/普通用户/机器人 token 返回
+    "admin required"
+  - `helpers.ensureRequestUser` 的 admin 旁路与 `ensureAppManager` 收紧为
+    `app_manager_level == 1`；`auth.getAdminToken` 仅对 level 1 签发
+  - `/admin/login` 保持双形态请求（`{adminUserID,secret}` / `{account,password}`），
+    非 admin 登录后立即 `forceLogout` 并拒绝；`[admin] secret` 退为引导凭据
+    （`/admin/login` 密码源 + `/auth/get_admin_token`）
+  - 文档同步：config.yaml / docker.yaml / deploy 环境示例 / deployment.md /
+    SECURITY.md / ui/admin README / security-remediation.md
+- **bot 模块**（migration 024 `bot_agents` 表 + `modules/bot.zig` +
+  `modules/bot/persistence.zig` + `gateway/handlers/bot.zig`）：
+  - 数据模型：`bot_agents(user_id PK, nickname, face_url, url, api_key, identity,
+    model, prompts, create_time, updated_at)`；每个 agent 同时是 `users` 里的
+    机器人账号（`app_manager_level=2`，无密码）+ `notification_accounts` 条目
+  - 端点（admin token 单轨门控，注册在 `admin_routes`）：`POST /agent/create`
+    （支持 `{agent:{...}}` 包装或平铺字段；userID 自动补 `bot_` 前缀、缺省生成
+    `bot_`+10 位随机数字并查重；返回 `{userID}`）、`/agent/update`（部分更新并
+    同步用户资料/notification 账号）、`/agent/delete`（删除 agent 行 + 机器人用户
+    + notification 账号，幂等，返回 `{deleted}`）、`/agent/page`（分页 total/agents，
+    key 隐藏，`hasKey` 提示）；`/agent/*` 之外的 zim 扩展均可自举
+  - **进程内 AI 回复**（自举核心）：`main.zig` 订阅 `.message_sent` →
+    `bot.onMessageSent`：
+    - 单聊 contentType=101，recv_id 以 `bot_` 开头 → 提取 `{"content":...}` 提示词
+      （非 JSON 回退原文）入队
+    - 群聊 contentType=106（at_text），解析 `atUserList` 中 `bot_` 账号 →
+      逐个 agent 入队
+    - 发送者为 `bot_` 的帧直接忽略（防机器人互答死循环）；`[bot] enabled=false`
+      时全部跳过
+  - **Worker 池**：`[bot] workers`（默认 2，上限 8）固定线程 + 有界队列（256，
+    满队列入队失败打 `bot_queue_full` 日志），发送端不会被 LLM 慢调用阻塞；
+    `processJob` 内创建 per-job arena 并设置线程本地 `core.setRequestAllocator(arena)`
+    —— 后台线程无 HTTP 请求 arena，服务层返回字符串全部落 job arena，任务结束统一
+    释放（修复了 worker 调用 message 服务时落全局分配器泄漏）
+  - **OpenAI 兼容调用**：POST `{agent.url}/chat/completions`（url 已以
+    `/chat/completions` 结尾则原样使用），`Authorization: Bearer {key}`，
+    body `{model, messages:[system(prompts 非空时), user]}`，使用 zmodu
+    `HttpClient`（支持 HTTPS / 超时 `[bot] timeout_ms` 默认 30s）；解析
+    `choices[0].message.content`，按 UTF-8 码点截断到 `[bot] max_reply_chars`
+    （默认 4000）；AI 失败/HTTP 非 2xx/无 choices 记 JSON 日志（`bot_ai_*`）不回复
+  - **回复投递**：以 agent 身份 `message_mod.sendMessage`（text，content
+    `{"content": reply}`，带 sender 昵称头像）；群聊回复前若机器人非群成员则
+    自动 `group_mod.addMember(group_id, agent_id, sender)`（自举入群，免手工拉群）
+  - **好友校验豁免**（message/service.zig）：单聊 `validateMessage` 在好友检查失败
+    时，发送方或接收方 userID 以 `bot_` 开头则放行（用户无需先加机器人好友，机器人
+    可回复陌生人；黑名单检查仍在好友检查之前生效）；非 bot 单聊行为不变
+  - **配置**：新增 `[bot] enabled/timeout_ms/max_reply_chars/workers`（INI + legacy
+    解析，config center configNames 增 `bot`，config.yaml 与 deploy/config/docker.yaml
+    补段）
+- **验证**：新增集成测试 `bot agents: CRUD + admin-token-only auth + in-process AI
+  reply (single + group)`（Testkit 无 X-Admin-Secret 的管理员 token 建 agent、
+  普通用户 token 被拒、`bot_` 前缀与机器人 level=2、机器人不可换 admin token、
+  查重、page 隐藏 key、部分更新同步 IM 昵称、loopback FakeAiServer 断言
+  `/v1/chat/completions` 路径 + Bearer key + system prompt + user 文本 + model、
+  单聊陌生人→bot 收到回包、群 @ 自动入群并回群、delete 清理用户与 agent 行）；
+  admin 契约测试改为验证 token-only（无 secret 成功 / 错 secret 被忽略 / 普通
+  用户 token 被拒）；bot 纯函数单测 2 个（prompt 提取、UTF-8 截断）；
+  **129/129 全过、0 泄漏**；ci.sh 十一门禁全绿
+- 剩余：真实外部 LLM 部署联调（需运营商 key，本地以 loopback fake 验证协议形状）；
+  群聊多 bot 并发策略当前逐 bot 入队（共享 workers）
 
 ## 遗留项（Phase 35 之后）
 

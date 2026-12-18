@@ -821,6 +821,7 @@ const IntegrationCtx = struct {
         const office_mod = @import("modules/office.zig");
         const organization_mod = @import("modules/organization.zig");
         const third_mod = @import("modules/third.zig");
+        const bot_mod = @import("modules/bot.zig");
 
         config_mod.init() catch return null;
         db_mod.init() catch {
@@ -842,6 +843,7 @@ const IntegrationCtx = struct {
         office_mod.init() catch return null;
         organization_mod.init() catch return null;
         third_mod.init() catch return null;
+        bot_mod.init() catch return null;
 
         // One async subscriber makes the bus own + free event payload copies
         // (dispatchAsync is the last consumer; without it, emit() copies leak).
@@ -869,6 +871,11 @@ const IntegrationCtx = struct {
     }
 
     fn deinit(self: *IntegrationCtx) void {
+        // Stop bot workers first, while the request arena is still current: an
+        // in-flight AI job may still be sending a reply through message_mod
+        // (allocating via serviceAllocator, which falls back to the global
+        // allocator once the request allocator is cleared).
+        @import("modules/bot.zig").deinit();
         core.setRequestAllocator(null);
         const config_mod = @import("modules/config.zig");
         const db_mod = @import("modules/db_postgres.zig");
@@ -4617,21 +4624,32 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
     };
     const kit = kit_arena.allocator();
 
-    // A valid token + app-manager account is still not enough without the
-    // admin secret (constant-time compare path).
+    // Phase 121 unified admin auth: the admin token alone is the credential
+    // (no X-Admin-Secret header required). The deprecated header is ignored
+    // (a stale value neither helps nor hurts); ordinary user tokens are
+    // rejected by the admin role gate.
     var no_secret = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
         .body = "{}",
         .headers = &token_headers,
     });
     defer no_secret.deinit(kit);
-    try std.testing.expect(std.mem.indexOf(u8, no_secret.body, "\"errCode\":0") == null);
+    try std.testing.expect(std.mem.indexOf(u8, no_secret.body, "\"errCode\":0") != null);
 
     var wrong_secret = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
         .body = "{}",
         .headers = &wrong_secret_headers,
     });
     defer wrong_secret.deinit(kit);
-    try std.testing.expect(std.mem.indexOf(u8, wrong_secret.body, "\"errCode\":0") == null);
+    try std.testing.expect(std.mem.indexOf(u8, wrong_secret.body, "\"errCode\":0") != null);
+
+    const plain_tok = try auth_mod.loginWithPassword(target, "test1234", 1);
+    var plain_admin_call = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
+        .body = "{}",
+        .headers = &.{ .{ "token", plain_tok.token }, .{ "X-Admin-Secret", secret } },
+    });
+    defer plain_admin_call.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, plain_admin_call.body, "\"errCode\":0") == null);
+    try std.testing.expect(std.mem.indexOf(u8, plain_admin_call.body, "admin required") != null);
 
     // --- allow_register POST aliases ---
     var get_reg = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/user/allow_register/get", .{
@@ -5567,9 +5585,10 @@ test "admin import + config center: json/xlsx/template + /config/*" {
     defer restart_resp.deinit(kit);
     try std.testing.expect(std.mem.indexOf(u8, restart_resp.body, "\"errCode\":0") != null);
 
+    // Phase 121: the admin token alone passes the gate; no token is rejected.
     var restart_nope = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/restart", .{
         .body = "{}",
-        .headers = &.{.{ "token", admin_tok.token }},
+        .headers = &.{},
     });
     defer restart_nope.deinit(kit);
     try std.testing.expect(std.mem.indexOf(u8, restart_nope.body, "\"errCode\":0") == null);
@@ -6177,4 +6196,307 @@ test "zent pool: saturation waits instead of returning PoolExhausted" {
     }
     for (&threads) |t| t.join();
     try std.testing.expectEqual(@as(usize, 30), ok.load(.acquire));
+}
+
+// ============================================================
+// Phase 121: self-hosted bot agents — CRUD, unified admin token,
+// in-process AI reply (single + group @mention)
+// ============================================================
+
+const FakeAiMsg = struct { role: []const u8 = "assistant", content: []const u8 };
+const FakeAiChoice = struct { message: FakeAiMsg };
+const FakeAiResp = struct { choices: []const FakeAiChoice };
+
+fn testHeaderValue(head: []const u8, name: []const u8) ?[]const u8 {
+    var it = std.mem.splitSequence(u8, head, "\r\n");
+    _ = it.next();
+    while (it.next()) |line| {
+        const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+        const key = std.mem.trim(u8, line[0..colon], " \t");
+        if (std.ascii.eqlIgnoreCase(key, name)) {
+            return std.mem.trim(u8, line[colon + 1 ..], " \t");
+        }
+    }
+    return null;
+}
+
+const FakeAiServer = struct {
+    listener: std.Io.net.Server,
+    running: std.atomic.Value(bool) = std.atomic.Value(bool).init(true),
+    reply: []const u8,
+    count: usize = 0,
+    paths: [4][128]u8 = undefined,
+    path_lens: [4]usize = .{ 0, 0, 0, 0 },
+    bodies: [4][2048]u8 = undefined,
+    body_lens: [4]usize = .{ 0, 0, 0, 0 },
+    auths: [4][256]u8 = undefined,
+    auth_lens: [4]usize = .{ 0, 0, 0, 0 },
+
+    fn run(self: *FakeAiServer) void {
+        const io = std.testing.io;
+        while (self.running.load(.acquire)) {
+            var fds = [_]std.posix.pollfd{.{ .fd = self.listener.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+            const ready = std.posix.poll(&fds, 100) catch return;
+            if (ready == 0) continue;
+            const stream = self.listener.accept(io) catch return;
+            self.handle(stream);
+            stream.close(io);
+        }
+    }
+
+    fn handle(self: *FakeAiServer, stream: std.Io.net.Stream) void {
+        const io = std.testing.io;
+        var buf: [8192]u8 = undefined;
+        var total: usize = 0;
+        while (total < buf.len) {
+            var chunks = [_][]u8{buf[total..]};
+            const n = stream.read(io, &chunks) catch return;
+            if (n == 0) break;
+            total += n;
+            if (std.mem.indexOf(u8, buf[0..total], "\r\n\r\n")) |head_end| {
+                const head_len = head_end + 4;
+                const content_len = blk: {
+                    const v = testHeaderValue(buf[0..head_len], "content-length") orelse break :blk 0;
+                    break :blk std.fmt.parseInt(usize, v, 10) catch 0;
+                };
+                if (total >= head_len + content_len) break;
+            }
+        }
+        const head_end = std.mem.indexOf(u8, buf[0..total], "\r\n\r\n") orelse return;
+        const head = buf[0..head_end];
+        const body_start = head_end + 4;
+        const content_len = blk: {
+            const v = testHeaderValue(head, "content-length") orelse break :blk 0;
+            break :blk std.fmt.parseInt(usize, v, 10) catch 0;
+        };
+        const body = if (body_start + content_len <= total) buf[body_start .. body_start + content_len] else buf[body_start..total];
+
+        const idx = self.count;
+        if (idx < self.paths.len) {
+            if (std.mem.indexOfScalar(u8, head, ' ')) |sp| {
+                const rest = head[sp + 1 ..];
+                const path = rest[0 .. std.mem.indexOfScalar(u8, rest, ' ') orelse rest.len];
+                const len = @min(path.len, self.paths[idx].len);
+                @memcpy(self.paths[idx][0..len], path[0..len]);
+                self.path_lens[idx] = len;
+            }
+            if (testHeaderValue(head, "authorization")) |value| {
+                const len = @min(value.len, self.auths[idx].len);
+                @memcpy(self.auths[idx][0..len], value[0..len]);
+                self.auth_lens[idx] = len;
+            }
+            const blen = @min(body.len, self.bodies[idx].len);
+            @memcpy(self.bodies[idx][0..blen], body[0..blen]);
+            self.body_lens[idx] = blen;
+        }
+        self.count += 1;
+
+        const alloc = std.heap.page_allocator;
+        const choices = [_]FakeAiChoice{.{ .message = .{ .content = self.reply } }};
+        const json_body = std.json.Stringify.valueAlloc(alloc, FakeAiResp{ .choices = &choices }, .{}) catch return;
+        defer alloc.free(json_body);
+        var write_buf: [1024]u8 = undefined;
+        var writer = stream.writer(io, &write_buf);
+        writer.interface.print(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+            .{ json_body.len, json_body },
+        ) catch return;
+        writer.interface.flush() catch {};
+    }
+};
+
+test "bot agents: CRUD + admin-token-only auth + in-process AI reply (single + group)" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const admin_mod = @import("modules/admin.zig");
+    const config_mod = @import("modules/config.zig");
+    const auth_mod = @import("modules/auth.zig");
+    const user_mod = @import("modules/user.zig");
+    const group_mod = @import("modules/group.zig");
+    const message_mod = @import("modules/message.zig");
+    const bot_mod = @import("modules/bot.zig");
+    const zent_db = @import("zent_db.zig");
+    const arena = ctx.arena_ptr.allocator();
+    const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
+    if (config_mod.isWeakJwtSecret(secret)) return;
+
+    try admin_mod.ensureAdminSeed();
+    const admin_tok = try auth_mod.loginWithPassword("admin", secret, 1);
+    const user_id = try ctx.register("bot_user");
+    const suffix = try std.fmt.allocPrint(arena, "{d}", .{ctx.suffix});
+    const bot_id = try std.fmt.allocPrint(arena, "bot_it_{s}", .{suffix});
+    const gid = try std.fmt.allocPrint(arena, "bot_grp_{s}", .{suffix});
+    defer {
+        if (zent_db.getDriver()) |drv| {
+            _ = drv.exec("DELETE FROM bot_agents WHERE user_id = $1", &.{.{ .string = bot_id }}) catch {};
+            _ = drv.exec("DELETE FROM notification_accounts WHERE user_id = $1", &.{.{ .string = bot_id }}) catch {};
+        }
+        _ = group_mod.dismissGroup(gid) catch {};
+        _ = user_mod.deleteUser(bot_id);
+    }
+
+    // Loopback fake OpenAI-compatible endpoint (2 requests: single + group).
+    const addr = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
+    var fake = FakeAiServer{
+        .listener = try addr.listen(std.testing.io, .{ .reuse_address = true }),
+        .reply = "pong from fake",
+    };
+    const fake_port = fake.listener.socket.address.getPort();
+    var fake_thread = try std.Thread.spawn(.{}, FakeAiServer.run, .{&fake});
+    defer {
+        fake.running.store(false, .release);
+        fake_thread.join();
+        fake.listener.deinit(std.testing.io);
+    }
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const kit = kit_arena.allocator();
+    // Token-only headers: no X-Admin-Secret (unified Phase 121 admin auth).
+    const admin_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "token", admin_tok.token }};
+
+    const user_tok = try auth_mod.loginWithPassword(user_id, "test1234", 1);
+    const user_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "token", user_tok.token }};
+
+    const url = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}/v1", .{fake_port});
+    const create_body = try std.fmt.allocPrint(arena, "{{\"agent\":{{\"userID\":\"{s}\",\"nickname\":\"AI Bot\",\"url\":\"{s}\",\"key\":\"test-key\",\"model\":\"zim-test\",\"prompts\":\"You are zim bot\",\"identity\":\"assistant\"}}}}", .{ bot_id, url });
+
+    // Ordinary user token cannot manage agents (unified admin gate).
+    var create_denied = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/agent/create", .{
+        .body = create_body,
+        .headers = &user_headers,
+    });
+    defer create_denied.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, create_denied.body, "\"errCode\":0") == null);
+    try std.testing.expect(std.mem.indexOf(u8, create_denied.body, "admin required") != null);
+
+    // Admin token alone creates the agent; the userID gets the bot_ prefix.
+    var create_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/agent/create", .{
+        .body = create_body,
+        .headers = &admin_headers,
+    });
+    defer create_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, create_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, create_resp.body, bot_id) != null);
+
+    const bot_user = (try user_mod.getUser(bot_id)).?;
+    try std.testing.expectEqual(user_mod.APP_MANAGER_ROBOT, bot_user.app_manager_level);
+    // Robot accounts are not administrators and cannot exchange an admin token.
+    try std.testing.expect(!admin_mod.persistence.isAdminUser(bot_id));
+    try std.testing.expectError(error.AdminUserRequired, auth_mod.getAuth().getAdminToken(secret, bot_id));
+
+    // Duplicate agent userID rejected.
+    var dup_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/agent/create", .{
+        .body = create_body,
+        .headers = &admin_headers,
+    });
+    defer dup_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, dup_resp.body, "already exists") != null);
+
+    // Page hides the API key but reports hasKey.
+    var page_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/agent/page", .{
+        .body = "{\"pagination\":{\"pageNumber\":1,\"showNumber\":10}}",
+        .headers = &admin_headers,
+    });
+    defer page_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "AI Bot") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "\"hasKey\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, page_resp.body, "test-key") == null);
+
+    // Partial update syncs bot row + IM profile (prompts preserved).
+    const update_body = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"nickname\":\"AI Bot v2\",\"model\":\"zim-test-2\"}}", .{bot_id});
+    var update_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/agent/update", .{
+        .body = update_body,
+        .headers = &admin_headers,
+    });
+    defer update_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, update_resp.body, "\"errCode\":0") != null);
+    const updated_agent = (try bot_mod.persistence.getAgent(arena, bot_id)).?;
+    try std.testing.expectEqualStrings("AI Bot v2", updated_agent.nickname);
+    try std.testing.expectEqualStrings("zim-test-2", updated_agent.model);
+    try std.testing.expectEqualStrings("You are zim bot", updated_agent.prompts);
+    try std.testing.expectEqualStrings("AI Bot v2", (try user_mod.getUser(bot_id)).?.nickname);
+
+    // In-process AI reply (single chat): non-friend user -> bot is allowed by
+    // the bot-agent exemption; the worker calls the fake endpoint and sends
+    // the answer back as the bot.
+    try core.getEventBus().subscribeAsync(.message_sent, bot_mod.onMessageSent, "bot-test");
+    const sent = try message_mod.sendMessage(.{
+        .send_id = user_id,
+        .recv_id = bot_id,
+        .session_type = .single,
+        .content_type = .text,
+        .content = "{\"content\":\"hello bot\"}",
+    });
+    var reply_found = false;
+    for (0..500) |_| {
+        const msgs = try message_mod.getMessages(sent.conversation_id, 0, 50);
+        for (msgs) |m| {
+            if (std.mem.eql(u8, m.sender_id, bot_id) and std.mem.indexOf(u8, m.content, "pong from fake") != null) {
+                reply_found = true;
+                break;
+            }
+        }
+        if (reply_found) break;
+        std.Io.sleep(std.testing.io, .{ .nanoseconds = 10_000_000 }, .real) catch {};
+    }
+    try std.testing.expect(reply_found);
+    try std.testing.expectEqual(@as(usize, 1), fake.count);
+    try std.testing.expectEqualStrings("/v1/chat/completions", fake.paths[0][0..fake.path_lens[0]]);
+    try std.testing.expectEqualStrings("Bearer test-key", fake.auths[0][0..fake.auth_lens[0]]);
+    const first_body = fake.bodies[0][0..fake.body_lens[0]];
+    try std.testing.expect(std.mem.indexOf(u8, first_body, "\"model\":\"zim-test-2\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first_body, "\"role\":\"system\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first_body, "You are zim bot") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first_body, "hello bot") != null);
+
+    // Group @mention: bot joins the group automatically and answers there.
+    _ = try group_mod.createGroup(.{ .group_id = gid, .group_name = "Bot Group", .creator_user_id = user_id });
+    const at_content = try std.fmt.allocPrint(arena, "{{\"text\":\"@AI Bot hi group\",\"atUserList\":[\"{s}\"]}}", .{bot_id});
+    const at_list = try std.fmt.allocPrint(arena, "[\"{s}\"]", .{bot_id});
+    const grp_sent = try message_mod.sendMessage(.{
+        .send_id = user_id,
+        .group_id = gid,
+        .session_type = .group,
+        .content_type = .at_text,
+        .content = at_content,
+        .at_user_id_list = at_list,
+    });
+    var group_reply = false;
+    for (0..500) |_| {
+        const msgs = try message_mod.getMessages(grp_sent.conversation_id, 0, 50);
+        for (msgs) |m| {
+            if (std.mem.eql(u8, m.sender_id, bot_id) and std.mem.indexOf(u8, m.content, "pong from fake") != null) {
+                group_reply = true;
+                break;
+            }
+        }
+        if (group_reply) break;
+        std.Io.sleep(std.testing.io, .{ .nanoseconds = 10_000_000 }, .real) catch {};
+    }
+    try std.testing.expect(group_reply);
+    try std.testing.expectEqual(@as(usize, 2), fake.count);
+    try std.testing.expect(group_mod.isMember(gid, bot_id));
+    const second_body = fake.bodies[1][0..fake.body_lens[1]];
+    try std.testing.expect(std.mem.indexOf(u8, second_body, "hi group") != null);
+
+    // Delete removes the agent row, notification account and robot user.
+    const del_body = try std.fmt.allocPrint(arena, "{{\"userIDs\":[\"{s}\"]}}", .{bot_id});
+    var del_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/agent/delete", .{
+        .body = del_body,
+        .headers = &admin_headers,
+    });
+    defer del_resp.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, del_resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, del_resp.body, "\"deleted\":1") != null);
+    try std.testing.expect((try user_mod.getUser(bot_id)) == null);
+    try std.testing.expect(!bot_mod.persistence.agentExists(bot_id));
 }

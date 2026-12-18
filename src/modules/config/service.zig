@@ -196,6 +196,7 @@ pub const ConfigService = struct {
             .rtc = .{},
             .log = .{},
             .cluster = .{},
+            .bot = .{},
         };
     }
 
@@ -344,6 +345,11 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("cluster.reconnect_ms")) |v| cfg.cluster.reconnect_ms = parseUInt(u32, v, cfg.cluster.reconnect_ms);
     if (map.get("cluster.send_timeout_ms")) |v| cfg.cluster.send_timeout_ms = parseUInt(u32, v, cfg.cluster.send_timeout_ms);
 
+    if (map.get("bot.enabled")) |v| cfg.bot.enabled = parseBool(v, cfg.bot.enabled);
+    if (map.get("bot.timeout_ms")) |v| cfg.bot.timeout_ms = parseUInt(u32, v, cfg.bot.timeout_ms);
+    if (map.get("bot.max_reply_chars")) |v| cfg.bot.max_reply_chars = parseUInt(u32, v, cfg.bot.max_reply_chars);
+    if (map.get("bot.workers")) |v| cfg.bot.workers = parseUInt(u32, v, cfg.bot.workers);
+
     return true;
 }
 
@@ -438,6 +444,10 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     if (parseString(c, "secret:", "cluster")) |v| cfg.cluster.secret = try dupeStr(allocator, v);
     if (parseString(c, "reconnect_ms:", "cluster")) |v| cfg.cluster.reconnect_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.cluster.reconnect_ms;
     if (parseString(c, "send_timeout_ms:", "cluster")) |v| cfg.cluster.send_timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.cluster.send_timeout_ms;
+    if (parseString(c, "enabled:", "bot")) |v| cfg.bot.enabled = !std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n"), "false");
+    if (parseString(c, "timeout_ms:", "bot")) |v| cfg.bot.timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.bot.timeout_ms;
+    if (parseString(c, "max_reply_chars:", "bot")) |v| cfg.bot.max_reply_chars = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.bot.max_reply_chars;
+    if (parseString(c, "workers:", "bot")) |v| cfg.bot.workers = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.bot.workers;
     if (parseString(c, "enabled:", "webhook")) |v| {
         const trimmed = std.mem.trim(u8, v, " \t\r\n");
         cfg.webhook.enabled = std.mem.eql(u8, trimmed, "true");
