@@ -23,9 +23,9 @@ Status values: **Done**, **In progress**, **Planned**, **Not started**,
 
 | Item | Status | Notes |
 |------|--------|-------|
-| App-level per-IP limits for `/account/register`, `/account/code/verify`, `/account/password/reset` | Planned | Currently delegated to nginx; see security audit M-4 |
-| Configurable CORS allowlist | Planned | Current API allows `*`; tokens are header-based, but browser deployments should restrict origins |
-| Admin UI credential handling | Planned | Admin secret is stored client-side; move to a short-lived admin token or BFF and add a strict CSP |
+| App-level per-IP limits for `/account/register`, `/account/code/verify`, `/account/password/reset` | Done (Phase 122) | Also covers `/account/code/send`; shared per-IP window `[auth] ip_rate_limit` (default 60) / `ip_rate_window_seconds` (default 60); overflow returns envelope errCode 429 "too many requests"; direct deployments fall back to the TCP peer address when no proxy headers are present |
+| Configurable CORS allowlist | Done (Phase 122) | `[gateway] cors_origins` (`"*"` default or comma-separated exact origins); allowlist mode reflects only matching `Origin` + `Vary: Origin` and answers other preflights with HTTP 403 |
+| Admin UI credential handling | Done (Phase 121) | Backend admin gate is token-only (`X-Admin-Secret` deprecated/ignored); the bundled admin panel logs in via `/admin/login` and stores only the admin token — no client-side secret |
 | Token revocation without the 10 s cache window | Planned | `forceLogout` is immediate; direct DB deletion can lag ≤10 s |
 | `open-im-chat` admin parity | In progress | zim implements a subset (blocks, registration, versions, defaults, notification accounts). Full chat-service parity is a separate product surface |
 | Multipart / chunked object upload | Done | Server: part_size/initiate/auth_sign(parts)/complete/abort verified against RustFS E2E. Client (zim_sdk): >5MiB files use multipart (part_size→initiate→part PUTs→complete, abort on failure); small files keep single PUT |

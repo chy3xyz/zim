@@ -197,6 +197,70 @@ pub fn recordLoginFailure(user_id: []const u8) void {
     }
 }
 
+// ── Auth endpoint per-IP rate limiter (Phase 122, roadmap M-4) ──────
+// Fixed-window counter keyed by client IP across credential endpoints
+// (/account/register, /account/code/send, /account/code/verify,
+// /account/password/reset). Unknown IPs (Testkit / no peer info) are never
+// limited, matching the IP-ban semantics.
+const IpAttempt = struct {
+    count: u32,
+    window_start: i64,
+};
+const IP_LIMITER_MAX_ENTRIES: usize = 65_536;
+
+var g_ip_attempts: std.StringHashMap(IpAttempt) = undefined;
+var g_ip_limiter_init = false;
+var g_ip_mutex: std.atomic.Mutex = .unlocked;
+
+pub fn initIpRateLimiter(allocator: std.mem.Allocator) void {
+    if (g_ip_limiter_init) return;
+    g_ip_attempts = std.StringHashMap(IpAttempt).init(allocator);
+    g_ip_limiter_init = true;
+}
+
+pub fn deinitIpRateLimiter() void {
+    if (!g_ip_limiter_init) return;
+    while (!g_ip_mutex.tryLock()) std.Thread.yield() catch {};
+    defer g_ip_mutex.unlock();
+    var it = g_ip_attempts.iterator();
+    while (it.next()) |entry| core.getGlobalAllocator().free(entry.key_ptr.*);
+    g_ip_attempts.deinit();
+    g_ip_limiter_init = false;
+}
+
+/// True when this attempt fits within `limit` requests per `window_ms` for
+/// `ip`; counts the attempt. `limit == 0`, empty or `"unknown"` IPs are
+/// unlimited. The table is bounded: once it reaches the cap it is cleared
+/// (an IP-spoofing flood must not grow memory without bound).
+pub fn allowIpAuthAttempt(ip: []const u8, limit: u32, window_ms: i64) bool {
+    if (!g_ip_limiter_init or limit == 0 or ip.len == 0 or std.mem.eql(u8, ip, "unknown")) return true;
+    while (!g_ip_mutex.tryLock()) std.Thread.yield() catch {};
+    defer g_ip_mutex.unlock();
+    const now = core.unixNowMillis();
+    if (g_ip_attempts.count() >= IP_LIMITER_MAX_ENTRIES) {
+        var it = g_ip_attempts.iterator();
+        while (it.next()) |entry| core.getGlobalAllocator().free(entry.key_ptr.*);
+        g_ip_attempts.clearRetainingCapacity();
+    }
+    const gop = g_ip_attempts.getOrPut(ip) catch return true;
+    if (!gop.found_existing) {
+        const key = core.getGlobalAllocator().dupe(u8, ip) catch {
+            _ = g_ip_attempts.remove(ip);
+            return true;
+        };
+        gop.key_ptr.* = key;
+        gop.value_ptr.* = .{ .count = 1, .window_start = now };
+        return true;
+    }
+    if (window_ms <= 0 or now - gop.value_ptr.window_start >= window_ms) {
+        gop.value_ptr.* = .{ .count = 1, .window_start = now };
+        return true;
+    }
+    if (gop.value_ptr.count >= limit) return false;
+    gop.value_ptr.count += 1;
+    return true;
+}
+
 pub const AuthService = struct {
     allocator: std.mem.Allocator,
     secret: []const u8,

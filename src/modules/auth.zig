@@ -32,6 +32,7 @@ pub fn init() !void {
     const db = db_mod.getClient();
     g_service = try service.AuthService.init(core.serviceAllocator(), cfg.jwt.secret, cfg.jwt.expiry_hours, db);
     service.initLoginLimiter(core.getGlobalAllocator());
+    service.initIpRateLimiter(core.getGlobalAllocator());
     service.initTokenCache(core.getGlobalAllocator());
     std.log.info("AuthModule initialized with PostgreSQL", .{});
 }
@@ -40,6 +41,7 @@ pub fn deinit() void {
     if (g_service) |*service_ptr| service_ptr.deinit();
     g_service = null;
     service.deinitLoginLimiter();
+    service.deinitIpRateLimiter();
     service.deinitTokenCache();
     std.log.info("AuthModule deinitialized", .{});
 }

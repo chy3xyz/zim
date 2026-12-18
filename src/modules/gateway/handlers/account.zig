@@ -17,6 +17,19 @@ const sendOk = helpers.sendOk;
 const sendFail = helpers.sendFail;
 const getBearerToken = helpers.getBearerToken;
 
+/// Per-IP rate limit for credential endpoints (Phase 122, roadmap M-4):
+/// `[auth] ip_rate_limit` requests per `ip_rate_window_seconds` per client
+/// IP, shared across register / code send / code verify / password reset.
+/// Unknown IPs and limit == 0 pass through.
+fn allowAuthIpAttempt(ctx: *http.Context) bool {
+    const cfg = config_mod.getConfig().auth;
+    if (cfg.ip_rate_limit == 0) return true;
+    const ip = helpers.clientIp(ctx);
+    if (ip.len == 0 or std.mem.eql(u8, ip, "unknown")) return true;
+    const window_ms: i64 = @intCast(@as(u64, cfg.ip_rate_window_seconds) * 1000);
+    return auth_mod.service.allowIpAuthAttempt(ip, cfg.ip_rate_limit, window_ms);
+}
+
 pub fn handleAccountInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const token = getBearerToken(ctx) orelse return sendFail(ctx, 401, "Unauthorized");
     const token_info = auth_mod.parseToken(token) catch |err| {
@@ -87,7 +100,7 @@ pub fn handleAccountLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     if (admin_mod.isBlocked(user_id)) return sendFail(ctx, core.ErrorCode.forbidden, "account blocked");
     // IP-level login gates (Phase 118, Go CheckLoginForbidden parity):
     // forbidden IPs, plus the per-user allowlist once limits exist.
-    const client_ip = http.RequestUtil.getRealIp(ctx);
+    const client_ip = helpers.clientIp(ctx);
     if (!std.mem.eql(u8, client_ip, "unknown")) {
         if (admin_mod.isIpLoginForbidden(client_ip)) return sendFail(ctx, core.ErrorCode.forbidden, "ip forbidden");
         if (admin_mod.isUserIpLimited(user_id, client_ip)) return sendFail(ctx, core.ErrorCode.forbidden, "user ip forbidden");
@@ -103,6 +116,7 @@ pub fn handleAccountLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
 }
 
 pub fn handleAccountRegister(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!allowAuthIpAttempt(ctx)) return sendFail(ctx, core.ErrorCode.rate_limited, "too many requests");
     const RegisterReq = struct {
         deviceID: ?[]const u8 = null,
         verifyCode: ?[]const u8 = null,
@@ -129,7 +143,7 @@ pub fn handleAccountRegister(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     // Admin registration toggle (Phase 89): /user/allow_register PUT flips it.
     if (!admin_mod.getAllowRegister()) return sendFail(ctx, core.ErrorCode.forbidden, "registration is disabled");
     // IP registration ban (Phase 118, Go CheckRegisterForbidden parity).
-    const client_ip = http.RequestUtil.getRealIp(ctx);
+    const client_ip = helpers.clientIp(ctx);
     if (!std.mem.eql(u8, client_ip, "unknown") and admin_mod.isIpRegisterForbidden(client_ip)) {
         return sendFail(ctx, core.ErrorCode.forbidden, "ip forbidden");
     }
@@ -198,6 +212,7 @@ pub fn handleChangePassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
 }
 
 pub fn handleResetPassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!allowAuthIpAttempt(ctx)) return sendFail(ctx, core.ErrorCode.rate_limited, "too many requests");
     const ResetPwdReq = struct {
         userID: []const u8,
         currentPassword: []const u8,
@@ -217,6 +232,7 @@ pub fn handleResetPassword(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
 }
 
 pub fn handleSendVerificationCode(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!allowAuthIpAttempt(ctx)) return sendFail(ctx, core.ErrorCode.rate_limited, "too many requests");
     const SendCodeReq = struct {
         phoneNumber: ?[]const u8 = null,
         email: ?[]const u8 = null,
@@ -247,6 +263,7 @@ pub fn handleSendVerificationCode(ctx: *http.Context, _: *GatewayRoutes.State) a
 }
 
 pub fn handleVerifyCode(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
+    if (!allowAuthIpAttempt(ctx)) return sendFail(ctx, core.ErrorCode.rate_limited, "too many requests");
     const VerifyCodeReq = struct {
         phoneNumber: ?[]const u8 = null,
         email: ?[]const u8 = null,

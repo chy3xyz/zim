@@ -12,6 +12,24 @@ const message_mod = @import("../../message.zig");
 /// before deciding whether a version log can be continued.
 pub const sync_version_id = "7f3c9a2e4b1d000000000001";
 
+/// Client IP for rate limits and IP bans. Proxy headers win (zmodu
+/// RequestUtil.getRealIp: X-Real-IP / X-Forwarded-For); when none are
+/// present (direct deployment without nginx) fall back to the accepted TCP
+/// peer address carried on the request stream. Returns "unknown" only when
+/// neither exists (in-memory Testkit dispatch).
+pub fn clientIp(ctx: *http.Context) []const u8 {
+    const hdr = http.RequestUtil.getRealIp(ctx);
+    if (!std.mem.eql(u8, hdr, "unknown")) return hdr;
+    const stream = ctx.stream orelse return "unknown";
+    var raw: [128]u8 align(@alignOf(std.posix.sockaddr)) = undefined;
+    var len: std.posix.socklen_t = @intCast(raw.len);
+    std.posix.getpeername(stream.socket.handle, @ptrCast(&raw), &len) catch return "unknown";
+    const in: *const std.posix.sockaddr.in = @ptrCast(@alignCast(&raw));
+    if (in.family != std.posix.AF.INET) return "unknown";
+    const octets: *const [4]u8 = @ptrCast(&in.addr);
+    return std.fmt.allocPrint(ctx.arenaAlloc(), "{d}.{d}.{d}.{d}", .{ octets[0], octets[1], octets[2], octets[3] }) catch "unknown";
+}
+
 pub fn syncVersion() u64 {
     return @intCast(core.unixNowMillis());
 }

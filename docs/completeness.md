@@ -119,6 +119,12 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   失败 abort 并重抛；小文件单 PUT 路径不变；part_size 不可达时本地规则兜底。
   Dart 单测 +5（fake transport 全链路/失败 abort/小文件不触发/本地规则 + loopback
   HTTP 线形状），media_upload 29/29、zim_sdk 全量 76 过。
+- **安全加固：CORS 白名单 + 凭据端点每 IP 限流** ✅（Phase 122）：`[gateway]
+  cors_origins` 精确 origin 白名单（默认 `*`；白名单模式回显匹配 Origin + Vary，
+  其它预检 403）；`[auth] ip_rate_limit` / `ip_rate_window_seconds` 对
+  `/account/register|code/send|code/verify|password/reset` 共享每 IP 固定窗口
+  限流（超限 errCode 429，有界表防 spoof 膨胀）；`helpers.clientIp` 无代理头时
+  回退 `getpeername` TCP 对端（直连部署 IP 封禁与限流同样生效）。
 - **系统通知类型补齐 + WS 事件接线（后端）** ✅（Phase 112）：审计枚举 vs 事件订阅 vs
   客户端处理三方矩阵后补齐 —— 黑名单 1207/1208（自投递给 owner）、好友备注 1206
   （新 friend_remark_set 事件）、好友新增 1204（接受时双发，1201 保留）、用户资料 1303、

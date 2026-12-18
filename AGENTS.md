@@ -1100,6 +1100,42 @@ Edit `config/config.yaml`:
 - 剩余：真实外部 LLM 部署联调（需运营商 key，本地以 loopback fake 验证协议形状）；
   群聊多 bot 并发策略当前逐 bot 入队（共享 workers）
 
+## Phase 122: 安全加固 — 可配置 CORS 白名单 + 凭据端点按 IP 限流
+
+- **背景**：ROADMAP near-term hardening 的 security audit M-4（注册/验码/改密
+  仅靠 nginx 限流）与 L-3（CORS 恒 `*`）；同时把直连部署（无 nginx 代理头）的
+  客户端 IP 识别补齐，使限流与 Phase 118 IP 封禁在无代理时也生效。
+- **CORS 白名单**（`[gateway] cors_origins`，默认 `"*"`）：
+  - `gateway.corsAllowlistIsWildcard` / `corsOriginAllowed`（逗号分隔精确
+    origin，忽略大小写/空白；空或 `*` = 通配保持旧行为）
+  - 白名单模式：仅匹配的 `Origin` 回显为 `Access-Control-Allow-Origin`
+    （dupe 到请求 arena）+ `Vary: Origin`；非白名单 `OPTIONS` 预检返回 HTTP 403，
+    实际请求照常处理但不带 ACAO；`Access-Control-Allow-Headers` 回显逻辑保留
+- **凭据端点每 IP 限流**（roadmap M-4）：
+  - `auth/service.zig` 新增 `initIpRateLimiter` / `deinitIpRateLimiter` /
+    `allowIpAuthAttempt(ip, limit, window_ms)`：固定窗口计数，key 由全局分配器
+    dup（模块 deinit 释放），表上限 65536 达限清空防 X-Forwarded-For 伪造膨胀；
+    `limit == 0` / 空 IP / `"unknown"` 不限流
+  - 配置 `[auth] ip_rate_limit`（默认 60）与 `ip_rate_window_seconds`（默认 60），
+    INI + legacy 解析；auth 模块 init/deinit 管理生命周期
+  - account.zig 四个 handler 入口（bindJson 之前）共享同一 IP 桶：
+    `handleAccountRegister`、`handleSendVerificationCode`、`handleVerifyCode`、
+    `handleResetPassword`；超限返回 `core.ErrorCode.rate_limited = 429` 信封
+    `"too many requests"`（HTTP 200 信封与 OpenIM 一致）
+- **直连部署对端 IP 兜底**：`helpers.clientIp(ctx)` —— 代理头（
+  RequestUtil.getRealIp：X-Real-IP/X-Forwarded-For）优先，缺省时对
+  `ctx.stream` 调 `std.posix.getpeername` 解析 IPv4 对端地址（IPv6/无 stream
+  返回 "unknown"）；account 登录/注册的 IP 检查与限流统一改用 `helpers.clientIp`
+- **配置/文档**：config.yaml 与 deploy/config/docker.yaml 增 `gateway.cors_origins`、
+  `auth.ip_rate_limit`、`auth.ip_rate_window_seconds`（docker 用 `${?ZIM_...}` 可选
+  环境变量）；deployment.md 配置表、SECURITY.md、ROADMAP（三项 near-term 标 Done）、
+  security-remediation.md Phase 122 条目
+- **验证**：新增 3 个测试 —— CORS 策略单测（通配/精确/大小写/后缀攻击/尾斜杠）、
+  IP 限流单测（第 limit+1 次拒、跨 IP 独立、unknown 与 limit=0 放行、窗口过期重置）、
+  HTTP 集成（Testkit 同一 IP 60 次 `/account/code/verify` 正常 valid=false，第 61 次
+  `errCode:429`，同 IP 的 register/code send 共享 429，另一 IP 不受影响，全程 0
+  error log）；**132/132 全过、0 泄漏**、ci.sh 十一门禁全绿
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

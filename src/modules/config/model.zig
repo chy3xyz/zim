@@ -49,6 +49,12 @@ pub const GatewayConfig = struct {
     /// Deployment region label (e.g. "eu-west-1"). Empty by default; surfaced
     /// in the startup log and /health so multi-region routing can be verified.
     region: []const u8 = "",
+    /// CORS allowed origins: "*" (default, any origin) or a comma-separated
+    /// allowlist of exact origins (scheme://host[:port]). In allowlist mode
+    /// only matching Origin requests get Access-Control-Allow-Origin
+    /// (reflected) plus `Vary: Origin`; preflights from any other origin get
+    /// HTTP 403. Empty also means "*" for backward compatibility.
+    cors_origins: []const u8 = "*",
 };
 
 pub const JwtConfig = struct {
@@ -108,6 +114,11 @@ pub const AuthConfig = struct {
     code_delivery_url: []const u8 = "",
     code_delivery_secret: []const u8 = "",
     code_delivery_timeout_ms: u32 = 5000,
+    /// Per-IP limit for credential endpoints (/account/register,
+    /// /account/code/send, /account/code/verify, /account/password/reset)
+    /// within ip_rate_window_seconds. 0 disables; unknown IP is skipped.
+    ip_rate_limit: u32 = 60,
+    ip_rate_window_seconds: u32 = 60,
 };
 
 pub const PushConfig = struct {

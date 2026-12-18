@@ -102,7 +102,13 @@ Out of scope:
 - Tokens: HMAC-SHA256 JWTs persisted in `auth_tokens` with expiry; validation is
   cached for 10 seconds and `forceLogout` invalidates immediately.
 - Login rate limit: 5 failures / 15 minutes / user. Verification codes: 60 s
-  resend window, one-time consumption.
+  resend window, one-time consumption. Credential endpoints (`/account/register`,
+  `/account/code/send`, `/account/code/verify`, `/account/password/reset`) share
+  a per-IP fixed-window limit (`[auth] ip_rate_limit`, default 60 per
+  `ip_rate_window_seconds`; 429 envelope over limit; direct deployments fall
+  back to the TCP peer address).
+- CORS: `[gateway] cors_origins` defaults to `*`; set a comma-separated origin
+  allowlist in browser deployments (preflights from other origins return 403).
 - WebSocket: token-authenticated handshake, 30 handshakes/s/IP (configurable),
   binary wire-type validation.
 - Admin: single-track admin token since Phase 121 — the token owner must hold

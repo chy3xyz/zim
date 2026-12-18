@@ -6500,3 +6500,107 @@ test "bot agents: CRUD + admin-token-only auth + in-process AI reply (single + g
     try std.testing.expect((try user_mod.getUser(bot_id)) == null);
     try std.testing.expect(!bot_mod.persistence.agentExists(bot_id));
 }
+
+// ============================================================
+// Phase 122: CORS allowlist + auth endpoint per-IP rate limiting
+// ============================================================
+
+test "gateway: CORS allowlist policy" {
+    const gw = @import("modules/gateway.zig");
+    try std.testing.expect(gw.corsAllowlistIsWildcard(""));
+    try std.testing.expect(gw.corsAllowlistIsWildcard(" * "));
+    try std.testing.expect(gw.corsOriginAllowed("", "https://evil.example"));
+    try std.testing.expect(gw.corsOriginAllowed("*", "null"));
+
+    const list = "https://panel.example.com, http://localhost:8000";
+    try std.testing.expect(!gw.corsAllowlistIsWildcard(list));
+    try std.testing.expect(gw.corsOriginAllowed(list, "https://panel.example.com"));
+    try std.testing.expect(gw.corsOriginAllowed(list, "http://localhost:8000"));
+    try std.testing.expect(gw.corsOriginAllowed(list, "HTTPS://PANEL.EXAMPLE.COM"));
+    try std.testing.expect(!gw.corsOriginAllowed(list, "https://evil.example.com"));
+    try std.testing.expect(!gw.corsOriginAllowed(list, "https://panel.example.com.evil.com"));
+    try std.testing.expect(!gw.corsOriginAllowed(list, "http://localhost:8000/"));
+}
+
+test "auth: ip rate limiter enforces per-IP window and resets" {
+    const allocator = std.testing.allocator;
+    try core.init(allocator, std.testing.io);
+    defer core.deinit();
+    auth_svc.initIpRateLimiter(allocator);
+    defer auth_svc.deinitIpRateLimiter();
+
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("203.0.113.5", 2, 60_000));
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("203.0.113.5", 2, 60_000));
+    try std.testing.expect(!auth_svc.allowIpAuthAttempt("203.0.113.5", 2, 60_000));
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("203.0.113.6", 2, 60_000));
+    // unknown IP and limit 0 are unlimited
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("unknown", 1, 60_000));
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("unknown", 1, 60_000));
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("203.0.113.5", 0, 60_000));
+    // window expiry resets the counter
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("203.0.113.7", 1, 1));
+    try std.testing.expect(!auth_svc.allowIpAuthAttempt("203.0.113.7", 1, 1));
+    std.Io.sleep(std.testing.io, .{ .nanoseconds = 5_000_000 }, .real) catch {};
+    try std.testing.expect(auth_svc.allowIpAuthAttempt("203.0.113.7", 1, 1));
+}
+
+test "auth hardening: credential endpoints share the per-IP 429 gate" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const kit = kit_arena.allocator();
+    const ip_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "x-real-ip", "198.51.100.77" }};
+    const verify_body = "{\"phoneNumber\":\"13800000000\",\"areaCode\":\"+86\",\"verifyCode\":\"000000\"}";
+
+    // 60 allowed verify attempts (unknown code -> valid=false, no DB writes),
+    // the 61st (default limit 60/min) is rejected before body parsing.
+    for (0..60) |_| {
+        var resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/code/verify", .{
+            .body = verify_body,
+            .headers = &ip_headers,
+        });
+        try std.testing.expect(std.mem.indexOf(u8, resp.body, "too many requests") == null);
+        try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"valid\":false") != null);
+        resp.deinit(kit);
+    }
+    var limited = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/code/verify", .{
+        .body = verify_body,
+        .headers = &ip_headers,
+    });
+    defer limited.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, limited.body, "\"errCode\":429") != null);
+    try std.testing.expect(std.mem.indexOf(u8, limited.body, "too many requests") != null);
+
+    // The bucket is shared with register / code send / password reset.
+    var limited_register = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/register", .{
+        .body = "{}",
+        .headers = &ip_headers,
+    });
+    defer limited_register.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, limited_register.body, "too many requests") != null);
+
+    var limited_send = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/code/send", .{
+        .body = "{}",
+        .headers = &ip_headers,
+    });
+    defer limited_send.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, limited_send.body, "too many requests") != null);
+
+    // Another client IP is unaffected.
+    const other_headers = [_]zmodu.http.Testkit.HeaderPair{.{ "x-real-ip", "198.51.100.78" }};
+    var other = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/account/code/verify", .{
+        .body = verify_body,
+        .headers = &other_headers,
+    });
+    defer other.deinit(kit);
+    try std.testing.expect(std.mem.indexOf(u8, other.body, "too many requests") == null);
+    try std.testing.expect(std.mem.indexOf(u8, other.body, "\"valid\":false") != null);
+}

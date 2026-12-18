@@ -22,6 +22,8 @@ region: "${?ZIM_REGION}"
 # "bus" (requires [cluster] fanout="zmodu"); logic_node empty = self.
 ws_dispatch: "inline"
 ws_logic_node: ""
+# Empty = "*" (any origin); set a comma-separated allowlist in production.
+cors_origins: "${?ZIM_CORS_ORIGINS}"
 
 [jwt]
 secret: "${ZIM_JWT_SECRET}"
@@ -41,6 +43,8 @@ expose_verification_code: false
 code_delivery_url: ""
 code_delivery_secret: ""
 code_delivery_timeout_ms: 5000
+ip_rate_limit: "${?ZIM_AUTH_IP_RATE_LIMIT}"
+ip_rate_window_seconds: "${?ZIM_AUTH_IP_RATE_WINDOW_SECONDS}"
 
 [redis]
 host: localhost

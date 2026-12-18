@@ -2,6 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
 const auth_mod = @import("auth.zig");
+const config_mod = @import("config.zig");
 const gw_root = @import("gateway/root.zig");
 const h = @import("gateway/handlers.zig");
 
@@ -94,9 +95,47 @@ pub fn requestArenaMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*any
     return next(ctx);
 }
 
+/// True when the CORS config is the default wildcard (empty or "*").
+pub fn corsAllowlistIsWildcard(allowlist_csv: []const u8) bool {
+    const trimmed = std.mem.trim(u8, allowlist_csv, " \t\r\n");
+    return trimmed.len == 0 or std.mem.eql(u8, trimmed, "*");
+}
+
+fn corsEntryMatches(allowlist_csv: []const u8, origin: []const u8) bool {
+    var it = std.mem.splitScalar(u8, allowlist_csv, ',');
+    while (it.next()) |raw| {
+        const entry = std.mem.trim(u8, raw, " \t\r\n");
+        if (entry.len == 0) continue;
+        if (std.ascii.eqlIgnoreCase(entry, origin)) return true;
+    }
+    return false;
+}
+
+/// Whether `origin` is allowed under the configured allowlist / wildcard.
+pub fn corsOriginAllowed(allowlist_csv: []const u8, origin: []const u8) bool {
+    if (corsAllowlistIsWildcard(allowlist_csv)) return true;
+    return corsEntryMatches(allowlist_csv, origin);
+}
+
 pub fn corsMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
     core.metricHttpRequest();
-    try ctx.setHeader("Access-Control-Allow-Origin", "*");
+    const allowlist = config_mod.getConfig().gateway.cors_origins;
+    const wildcard = corsAllowlistIsWildcard(allowlist);
+    const req_origin = ctx.header("origin");
+    var origin_allowed = wildcard;
+    if (wildcard) {
+        try ctx.setHeader("Access-Control-Allow-Origin", "*");
+    } else {
+        // Cache correctness for a per-origin ACAO response.
+        try ctx.setHeader("Vary", "Origin");
+        if (req_origin) |org| {
+            if (corsEntryMatches(allowlist, org)) {
+                const owned = try ctx.arenaAlloc().dupe(u8, org);
+                try ctx.setHeader("Access-Control-Allow-Origin", owned);
+                origin_allowed = true;
+            }
+        }
+    }
     try ctx.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     // JSON API server: deny all browser content loading by default.
     try ctx.setHeader("Content-Security-Policy", "default-src 'none'");
@@ -107,6 +146,11 @@ pub fn corsMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) 
     try ctx.setHeader("Access-Control-Allow-Headers", allow_headers);
     try ctx.setHeader("Access-Control-Max-Age", "86400");
     if (ctx.method == .OPTIONS) {
+        if (!origin_allowed) {
+            ctx.status_code = 403;
+            ctx.responded = true;
+            return;
+        }
         ctx.status_code = 204;
         ctx.responded = true;
         return;

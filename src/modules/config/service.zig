@@ -280,6 +280,7 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("gateway.region")) |v| cfg.gateway.region = try dupeStr(allocator, v);
     if (map.get("gateway.ws_dispatch")) |v| cfg.gateway.ws_dispatch = try dupeStr(allocator, v);
     if (map.get("gateway.ws_logic_node")) |v| cfg.gateway.ws_logic_node = try dupeStr(allocator, v);
+    if (map.get("gateway.cors_origins")) |v| cfg.gateway.cors_origins = try dupeStr(allocator, v);
 
     if (map.get("jwt.secret")) |v| cfg.jwt.secret = try dupeStr(allocator, v);
     if (map.get("jwt.expiry_hours")) |v| cfg.jwt.expiry_hours = parseUInt(u32, v, cfg.jwt.expiry_hours);
@@ -291,6 +292,8 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("auth.code_delivery_url")) |v| cfg.auth.code_delivery_url = try dupeStr(allocator, v);
     if (map.get("auth.code_delivery_secret")) |v| cfg.auth.code_delivery_secret = try dupeStr(allocator, v);
     if (map.get("auth.code_delivery_timeout_ms")) |v| cfg.auth.code_delivery_timeout_ms = parseUInt(u32, v, cfg.auth.code_delivery_timeout_ms);
+    if (map.get("auth.ip_rate_limit")) |v| cfg.auth.ip_rate_limit = parseUInt(u32, v, cfg.auth.ip_rate_limit);
+    if (map.get("auth.ip_rate_window_seconds")) |v| cfg.auth.ip_rate_window_seconds = parseUInt(u32, v, cfg.auth.ip_rate_window_seconds);
 
     if (map.get("redis.host")) |v| cfg.redis.host = try dupeStr(allocator, v);
     if (map.get("redis.port")) |v| cfg.redis.port = parseUInt(u16, v, cfg.redis.port);
@@ -444,6 +447,9 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     if (parseString(c, "secret:", "cluster")) |v| cfg.cluster.secret = try dupeStr(allocator, v);
     if (parseString(c, "reconnect_ms:", "cluster")) |v| cfg.cluster.reconnect_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.cluster.reconnect_ms;
     if (parseString(c, "send_timeout_ms:", "cluster")) |v| cfg.cluster.send_timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.cluster.send_timeout_ms;
+    if (parseString(c, "cors_origins:", "gateway")) |v| cfg.gateway.cors_origins = try dupeStr(allocator, v);
+    if (parseString(c, "ip_rate_limit:", "auth")) |v| cfg.auth.ip_rate_limit = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.auth.ip_rate_limit;
+    if (parseString(c, "ip_rate_window_seconds:", "auth")) |v| cfg.auth.ip_rate_window_seconds = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.auth.ip_rate_window_seconds;
     if (parseString(c, "enabled:", "bot")) |v| cfg.bot.enabled = !std.mem.eql(u8, std.mem.trim(u8, v, " \t\r\n"), "false");
     if (parseString(c, "timeout_ms:", "bot")) |v| cfg.bot.timeout_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.bot.timeout_ms;
     if (parseString(c, "max_reply_chars:", "bot")) |v| cfg.bot.max_reply_chars = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.bot.max_reply_chars;

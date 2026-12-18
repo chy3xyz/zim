@@ -33,6 +33,10 @@ ws_logic_node: ""
 # Multi-region label (e.g. "eu-west-1"). Empty = single-region. Surfaced in
 # the startup log and /health for GeoDNS / region-affine routing checks.
 region: ""
+# CORS allowed origins: "*" (default, any origin) or a comma-separated
+# allowlist of exact origins (schema://host[:port]); allowlist mode reflects
+# only matching Origin + Vary: Origin and rejects other preflights with 403.
+cors_origins: "*"
 
 [jwt]
 # Local development only. Generate your own before deploying:
@@ -62,6 +66,11 @@ expose_verification_code: false
 code_delivery_url: ""
 code_delivery_secret: ""
 code_delivery_timeout_ms: 5000
+# Per-IP limit for credential endpoints (/account/register, /account/code/send,
+# /account/code/verify, /account/password/reset) per window. 0 disables;
+# unknown IPs (no proxy header / in-memory tests) are skipped.
+ip_rate_limit: 60
+ip_rate_window_seconds: 60
 
 [redis]
 host: localhost

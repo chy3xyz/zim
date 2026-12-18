@@ -167,3 +167,5 @@
 - 新增 Zig 版 SDK 传输层 `src/sdk/`（HTTP + WS + GOB + gzip + 1001/1003/2001）与 `sdk_smoke`：CI 用 Zig 客户端跑完整 E2E（官方 Go SDK 探针本地验证通过：connect → 1001 → 1003 → 2001）。
 - 需要补并发连接池压力测试、长稳测试、安全扫描和生产部署/备份/回滚方案。
 - **Phase 92 生产加固**：`${ENV}` 必需变量缺失即拒启；配置存在但无效不再回退默认值；热加载失败保留旧配置；`require_strong_secret` 默认 `true`；`/metrics` Bearer（SHA-256 常量时间比较）；`/live` 仅存活、`/ready` 实查 PostgreSQL；每请求 `X-Request-ID`；Dockerfile 非 root、systemd 沙箱、nginx TLS/HSTS/登录限流/`/metrics` 内网；跨副本 WS fanout 用 `pg_notify`，任务用 `zim_leases` 单实例选举；备份/恢复脚本与部署 runbook 见 `docs/deployment.md`。
+- **Phase 121 管理鉴权单轨**：管理端点仅认 admin token（owner 为 admin_accounts 行或 `users.app_manager_level==1`；机器人 level 2 排除），`X-Admin-Secret` 保留兼容但忽略；`[admin] secret` 仅作登录/引导凭据；面板登录只存 admin token。
+- **Phase 122 M-4 / L-3**：`/account/register`、`/account/code/send`、`/account/code/verify`、`/account/password/reset` 共享每 IP 固定窗口限流（`[auth] ip_rate_limit` 默认 60/60s，超限 errCode 429；未知 IP 跳过；表上限 65k 防 spoof 内存膨胀）；`[gateway] cors_origins` 支持精确 origin 白名单（默认 `*`，白名单模式回显 Origin + Vary，非白名单预检 403）；`helpers.clientIp` 无代理头时回退 `getpeername` TCP 对端 IP（直连部署 IP 封禁/限流同样生效）。
