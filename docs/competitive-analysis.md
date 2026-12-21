@@ -1,6 +1,6 @@
 # 竞品对比与定位（同类 IM 服务器）
 
-> 版本口径：zmodu `v0.43.16` / zent `v0.99.1` / Zig `0.17.1` / zim v0.4.0+
+> 版本口径：zmodu `v0.43.19` / zent `v0.99.5` / Zig `0.17.1` / zim v0.4.0+
 > 数据：全部为本机实测（见 [benchmark.md](benchmark.md)、[cluster-deployment.md](cluster-deployment.md)、
 > [zmodu-cluster-evaluation.md](zmodu-cluster-evaluation.md)）；竞品数字为**公开宣称/社区口径**，测试条件各不相同，
 > 只做量级对比，不做逐项精确对照。

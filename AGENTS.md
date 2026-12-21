@@ -1136,6 +1136,34 @@ Edit `config/config.yaml`:
   `errCode:429`，同 IP 的 register/code send 共享 429，另一 IP 不受影响，全程 0
   error log）；**132/132 全过、0 泄漏**、ci.sh 十一门禁全绿
 
+## Phase 123: zent v0.99.1 → v0.99.5 升级适配
+
+- **上游变更**（v0.99.2–v0.99.5）：
+  - v0.99.2 `pingIdleConnections` 按初始 available 长度预算一遍（#9）
+  - v0.99.3 `reapIdleConnections` 保留 `min_connections` + 新增 `ensureMinConnections`（#10）；
+    `driver.Class` 从 `.client` 拆出 `.constraint` / `.statement`（#11，完备 switch 需加臂）
+  - v0.99.4 断连接统一归类 `ConnectionFailed`（#12：PG SQLSTATE 08/57P01-04、NULL PGresult +
+    死 socket、MySQL 1053/1927/2026/2055 等）
+  - v0.99.5 池默认 `statement_cache=true`（预编译缓存）与 `reset_session_on_release=true`
+    （每条释放执行 `pg_advisory_unlock_all()/DISCARD TEMP/RESET ALL/SET client_encoding`，
+    未发语句的借出跳过）；新增 `ConnPool.Lease` 请求级租约、`ReadWritePool` LSN/GTID
+    等待（`lsn_wait_ms`）、`retryTx` jitter、连接失败不再被折叠成 `PoolExhausted`
+- **适配结论**：zim **零 API 改动**（`zig build`/测试直接通过；`zent_db.zig` 仅补注释
+  说明保留上游两个新默认）。zim 无 `driver.Class` 完备 switch、无会话状态 SQL；单主库
+  未启用 `Lease`/LSN wait（后续如需请求级连接复用可评估 Lease）
+- **实测对比（保留 `reset_session_on_release=true` 默认）**：ReleaseFast HTTP
+  `load_test.py --users 20 --seconds 6 --conns 20 --ws-rate 10` → **1,475 msg/s**、
+  0 错误（8,854 请求）、p50/p95/p99 6.19/9.46/28.64 ms、WS 20/20 0 错误；
+  A/B `reset_session_on_release=false` → 1,575 msg/s / p99 20.65 ms（约 6% 代价，
+  保留安全默认）；较 Phase 92 基线 1,082 msg/s 提升约 36%
+- **版本引用同步**：CI `ZENT_VERSION` + 两处 checkout ref、Dockerfile
+  `ARG ZENT_REF`、docker-compose(.cluster) `ZENT_REF`、README/README_CN/CONTRIBUTING、
+  ISSUE 模板、docs（deployment / production-readiness / competitive-analysis /
+  zmodu-cluster-evaluation / security-audit / zent-migration / benchmark）→ `v0.99.5`；
+  同时把若干陈旧 zmodu 部署引用同步为 `v0.43.19`；CHANGELOG Unreleased 补 zent 段
+- **验证**：`zig build test --summary all` **132/132 通过、0 泄漏**；真实服务
+  ReleaseFast 启动 + `scripts/load_test.py` 全链路通过；`scripts/ci.sh` 十一门禁全绿
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -1306,7 +1334,7 @@ cd src && zig build run
 
 ## ORM (zent)
 
-[zent](https://github.com/chy3xyz/zent) v0.99.1 (local source `~/zig_ws/zent`; v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认；v0.98.0 含 #3 死连接标记、#4 `ReadWritePool`、#5 `StringShardRouter`/`PoolSet`、#6 `productionRecommended` + `sql_pool_metrics.Bridge`；v0.99.0 含 #7 副本/分片 circuit、metrics labels、PG 主从 E2E；v0.99.1 含 `Options.with`/`ZENT_POOL_*` 互操作 + CI 主从 job) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
+[zent](https://github.com/chy3xyz/zent) v0.99.5 (local source `~/zig_ws/zent`; v0.97.4-6 含 pool 死锁修复、fail-open 收口、strict-scan 默认；v0.98.0 含 #3 死连接标记、#4 `ReadWritePool`、#5 `StringShardRouter`/`PoolSet`、#6 `productionRecommended` + `sql_pool_metrics.Bridge`；v0.99.0 含 #7 副本/分片 circuit、metrics labels、PG 主从 E2E；v0.99.1 含 `Options.with`/`ZENT_POOL_*` 互操作 + CI 主从 job；v0.99.2-5 含 #9-#12 池/错误分类修复、`statement_cache`/`reset_session_on_release` 默认开启、`Lease`、LSN 等待) — Zig Entity Framework, pilot wired alongside the legacy `db_postgres` client (see `docs/zent-migration.md`):
 
 - `src/zent_schemas.zig` — Schema-as-Code mirrors of existing tables (User, Collect; SELECT is column-list based; undeclared DB columns are never touched; migrations stay the DDL source of truth)
 - `src/zent_db.zig` — `ConnPool(PostgresDriver)` + typed client holder (`getClient()`) + pooled driver view (`getDriver()`, for `sql_scan` raw-DTO queries), config strings duped for hot-reload safety

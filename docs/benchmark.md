@@ -196,3 +196,19 @@ comet→logic 往返、跨 comet 消息送达、comet1 SIGTERM 优雅下线后 c
 难民用户重连成功，logic 侧 handled 计数与预期一致（40+2 补帧）。登录并行 8 线程
 40 用户 14.4s（Debug PBKDF2 为固有成本，ReleaseFast 约快一个数量级）。50k+/多机
 横向容量仍以 Linux ws-capacity 证据为准（zmodu #14）。
+
+### zent v0.99.5 适配复测（2026-12-21，ReleaseFast）
+
+`scripts/load_test.py --users 20 --seconds 6 --conns 20 --ws-rate 10`（zent v0.99.5
+默认 `statement_cache=true` + `reset_session_on_release=true`）：
+
+| 指标 | 结果 |
+|------|------|
+| HTTP `POST /msg/send_msg` 吞吐 | **1,475 msg/s** |
+| HTTP 错误 | **0**（8,854 请求） |
+| HTTP p50 / p95 / p99 | 6.19 ms / 9.46 ms / 28.64 ms |
+| WS 握手 + 1001 | 20/20，0 错误 |
+
+A/B：`reset_session_on_release=false` 1,575 msg/s / p99 20.65 ms，约 6% 差距——zim
+保留上游默认（租借连接释放即清会话状态）换取安全隔离；相对 Phase 92 的 1,082 msg/s
+基线提升约 36%，无回归。

@@ -86,6 +86,10 @@ pub fn init(
         .min_connections = 1,
         .max_connections = zent_max,
         .health_check_on_borrow = false,
+        // zent v0.99.5 defaults kept: `statement_cache = true` (pooled
+        // handles reuse prepared statements) and `reset_session_on_release =
+        // true` (session GUCs / temp objects / advisory locks cleared on
+        // release; measured ~6% HTTP send overhead, worth the safety).
         // Queue instead of failing fast when every zent connection is lent out:
         // 30 concurrent senders against a 12-slot write pool used to return
         // `PoolExhausted` (10016) for ~11% of requests. 2 s is a request-level

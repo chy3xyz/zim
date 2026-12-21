@@ -10,6 +10,17 @@ compatible with OpenIM.
 
 ### Changed
 
+- **zent `v0.99.1 → v0.99.5`**: v0.99.2 bounded `pingIdleConnections` pass
+  (#9); v0.99.3 `reapIdleConnections` keeps `min_connections` + new
+  `ensureMinConnections` (#10), `driver.Class` splits `.constraint` /
+  `.statement` (#11); v0.99.4 lost connections classify as `ConnectionFailed`
+  (#12); v0.99.5 pooled connections enable the prepared-statement cache and
+  `reset_session_on_release` by default, add request-scoped `ConnPool.Lease`,
+  `ReadWritePool` LSN wait, and map native connect errors to
+  `ConnectionFailed` instead of `PoolExhausted`. zim compiles unchanged and
+  keeps both new defaults (session-reset A/B ≈6% HTTP send cost; ReleaseFast
+  load 1,475 msg/s, 0 errors, p99 28.6 ms; 132/132 tests). CI/Docker/compose/
+  docs pins updated to `v0.99.5`.
 - **Dependencies**: zmodu `v0.43.11 → v0.43.16` (v0.43.12: #5 shared-secret
   bus keys, #6 `reuse_address`, #8 DNS dial; v0.43.13: #7 Phase A lock-free
   fanout, #11 opt-in per-peer outbox + metrics, #13 dial re-resolve; v0.43.14:

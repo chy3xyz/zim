@@ -1,7 +1,7 @@
 # zmodu 分布式事件总线 vs PostgreSQL LISTEN/NOTIFY — 跨副本推送评估
 
 > 状态：**评估 + 可编译原型**（默认行为不变，`[cluster] fanout = "postgres"`）。
-> 版本口径：zmodu `v0.43.16`（本地 `~/zig_ws/zigmodu`）/ zent `v0.99.1` / Zig `0.17.1` / zim Phase 104（2026-12-10 复测）。
+> 版本口径：zmodu `v0.43.19`（本地 `~/zig_ws/zigmodu`）/ zent `v0.99.5` / Zig `0.17.1` / zim Phase 104（2026-12-10 复测）。
 > 相关代码：`src/modules/ws_fanout.zig`（现状 + 调度）、`src/modules/ws_fanout_zmodu.zig`（新适配器）、
 > `src/modules/config/model.zig` 的 `ClusterConfig`。
 > 相关文档：[cluster-deployment.md](cluster-deployment.md)、[multi-region.md](multi-region.md)。
