@@ -10,6 +10,13 @@ compatible with OpenIM.
 
 ### Changed
 
+- **Subdomain split round 3 (Phase 130)**: `websocket` now has `protocol`
+  (`model.zig`, `gzip.zig`, `service.zig`) and `transport` (`ws_conn.zig`,
+  `ws_bus.zig`, allowed `protocol`) subdomains; `office` is split into
+  `contracts` (shared model), `moments`, `tags`, and `collects` storage
+  subdomains (each business subdomain allowed `contracts`), reducing the
+  900-line office persistence file to focused stores. Doctor stays at 20
+  modules / 0 blocking; tests 136/136.
 - **Subdomain split round 2 (Phase 129)**: `crontask` gains a `webhooks`
   subdomain (`webhooks/deliver.zig` owning curl delivery); `bot` splits into
   `agents` (`agents/model.zig`, `agents/store.zig`) and `runtime`

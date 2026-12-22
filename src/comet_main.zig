@@ -33,9 +33,9 @@ const config_mod = @import("modules/config/api.zig");
 const db_mod = @import("modules/db_postgres/service.zig");
 const auth_mod = @import("modules/auth/api.zig");
 const fanout = @import("modules/ws_fanout_zmodu.zig");
-const ws_bus = @import("modules/websocket/ws_bus.zig");
-const conn = @import("modules/websocket/ws_conn.zig");
-const model = @import("modules/websocket/model.zig");
+const ws_bus = @import("modules/websocket/transport/ws_bus.zig");
+const conn = @import("modules/websocket/transport/ws_conn.zig");
+const model = @import("modules/websocket/protocol/model.zig");
 const gob = @import("modules/gob.zig");
 
 const WSClient = conn.WSClient;

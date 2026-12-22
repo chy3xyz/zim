@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const gob = @import("../modules/gob.zig");
-const gzip = @import("../modules/websocket/gzip.zig");
+const gzip = @import("../modules/websocket/protocol/gzip.zig");
 const sdkws = @import("sdkws");
 const pb = sdkws.pb;
 const http = @import("http.zig");

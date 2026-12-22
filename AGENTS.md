@@ -1389,6 +1389,25 @@ Edit `config/config.yaml`:
   `zmodu doctor .` 20 模块 0 blocking（仅 gateway 依赖数 advisory）；
   `zig build test --summary all` **136/136 通过**；`scripts/ci.sh` 全绿（见提交）。
 
+
+## Phase 130: 继续拆子域（websocket protocol/transport + office contracts/moments/tags/collects）
+
+- **websocket**：`domains = protocol + transport`（`transport.allowed = protocol`）：
+  - `protocol/{model,gzip,service}.zig`：WSClient/帧模型、gzip 编解码、1001–1007 业务请求处理；
+  - `transport/{ws_conn,ws_bus}.zig`：握手/注册表/帧路由/推送投递与总线桥接，只依赖
+    protocol 公开面；`root.zig` 组合两层，`api.zig` 公开面不变；
+  - sdk/client、ws_fanout_zmodu、comet_main、tests 的公开路径同步。
+- **office**：`domains = contracts + moments + tags + collects`（三业务子域
+  `allowed = &.{"contracts"}`）：
+  - `contracts/model.zig`（共享 DTO/模型叶子）；
+  - `moments/store.zig`（工作圈查询/点赞/评论/未读/相关动态/已读 SQL）；
+  - `tags/store.zig`（标签 CRUD + tag_members）；
+  - `collects/store.zig`（收藏 CRUD）；根 `persistence.zig` 仅保留
+    `client_configs` 读取，`service.zig` 组合四个 store；
+  - 原 900 行 `office/persistence.zig` 拆分，model 根文件迁入 contracts。
+- 文档：`docs/modulith-subdomains.md` 增补 2.7/2.8 与候选表更新；`zmodu doctor .`
+  20 模块 0 blocking；`scripts/ci.sh` 全绿（见提交）。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

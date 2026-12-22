@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const model = @import("model.zig");
+const model = @import("contracts/model.zig");
 
 pub const service = @import("service.zig");
 const root = @import("root.zig");

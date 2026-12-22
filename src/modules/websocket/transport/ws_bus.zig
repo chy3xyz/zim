@@ -38,8 +38,8 @@
 
 const std = @import("std");
 const core = @import("core");
-const config_mod = @import("../config/api.zig");
-const model = @import("model.zig");
+const config_mod = @import("../../config/api.zig");
+const model = @import("../protocol/model.zig");
 const conn = @import("ws_conn.zig");
 
 pub const req_topic = "zim_req";

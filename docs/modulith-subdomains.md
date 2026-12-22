@@ -113,6 +113,39 @@ Phase 128 把模块元数据从 `src/modules/<name>.zig` 迁入 `src/modules/<na
 - 依赖 `model.GroupMember` 的 receiver 筛选/释放 helper 留在 `service.zig`
   根组合层；子域与主群业务解耦。
 
+### 2.7 `websocket`：`protocol` + `transport` 两个子域
+
+```zig
+.domains = &.{
+    .{ .name = "protocol", .path = "protocol", .public = &.{ "model.zig", "service.zig", "gzip.zig" } },
+    .{ .name = "transport", .path = "transport", .public = &.{ "ws_conn.zig", "ws_bus.zig" }, .allowed = &.{"protocol"} },
+},
+```
+
+- `protocol`：`protocol/model.zig`（`WSClient`/帧/状态类型，共享协议模型）、
+  `protocol/gzip.zig`（gzip 编解码）、`protocol/service.zig`（1001–1007 业务请求处理）。
+- `transport`：`transport/ws_conn.zig`（握手、注册表、帧路由与推送投递）、
+  `transport/ws_bus.zig`（集群总线请求/响应桥接），只依赖 `protocol` 公开面。
+- `root.zig` 组合两层，`api.zig` 保持对 gateway/push/main 的稳定公开 API；
+  `sdk/client.zig`、`ws_fanout_zmodu.zig`、`comet_main.zig` 同步到新的公开路径。
+
+### 2.8 `office`：`contracts` + `moments` / `tags` / `collects` 子域
+
+```zig
+.domains = &.{
+    .{ .name = "contracts", .path = "contracts", .public = &.{"model.zig"} },
+    .{ .name = "moments", .path = "moments", .public = &.{"store.zig"}, .allowed = &.{"contracts"} },
+    .{ .name = "tags", .path = "tags", .public = &.{"store.zig"}, .allowed = &.{"contracts"} },
+    .{ .name = "collects", .path = "collects", .public = &.{"store.zig"}, .allowed = &.{"contracts"} },
+},
+```
+
+- `contracts/model.zig`：工作圈/评论/标签/收藏共享数据模型（叶子子域，无依赖）。
+- `moments/store.zig`：工作圈发布/删除/列表/点赞/评论/未读/相关动态/已读时间 SQL。
+- `tags/store.zig`：标签 CRUD + `tag_members` 子查询。
+- `collects/store.zig`：收藏添加/删除/分页查询；`persistence.zig` 仅保留
+  `client_configs` 客户端配置读取；`service.zig` 组合四个 store。
+
 ## 3. 仍需后续拆分的候选子域
 
 `zmodu doctor` 现在对全部 20 个模块生效；以下模块内部仍有多个内聚业务面，
@@ -120,9 +153,7 @@ Phase 128 把模块元数据从 `src/modules/<name>.zig` 迁入 `src/modules/<na
 
 | 模块 | 候选子域 | 依据/前置条件 |
 |------|----------|----------------|
-| `websocket` | `transport`（`ws_conn`/`ws_bus`/`gzip`） / `protocol`（`model`/`service`） | `ws_conn` 与 `model` 相互引用（共享 `WSClient`/帧类型/压缩），需先拆出共享协议类型/编解码，消除环 |
 | `admin` | `accounts` / `blocks` / `ip_policy` / `invitations` / `applets` / `config_center` | `admin/persistence.zig` 1314 行单文件；按表拆文件后可声明 `owns`（`admin_accounts`、`admin_blocks`、`ip_forbiddens` 等）校验 schema 归属 |
-| `office` | `moments` / `tags` / `collects` | `office/persistence.zig` 900 行 + `service.zig` 混合工作圈/标签/收藏；可按资源拆文件并声明各自表 owner |
 | `organization` | `departments`（部门树/排序） / `members`（成员/用户映射） | `persistence.zig` 558 行含两套实体，适合拆 `department`/`user` 子域 |
 | `message` | `send` / `query` / `recall-edit` / `receipt` | `message/service.zig` 866 行 + `persistence.zig` 841 行；热路径跨子域需通过 `service` 公开面 |
 | `group` | `membership`（成员/角色/申请） | `notification` 已拆出；群核心仍在 model/persistence/service，可按成员/申请再拆 |

@@ -1,6 +1,6 @@
 const std = @import("std");
 const core = @import("core");
-const gob = @import("../gob.zig");
+const gob = @import("../../gob.zig");
 const gzip = @import("gzip.zig");
 
 // OpenIM WebSocket protocol constants

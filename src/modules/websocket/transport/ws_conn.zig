@@ -14,13 +14,13 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
 const core = @import("core");
-const config_mod = @import("../config/api.zig");
-const auth_mod = @import("../auth/api.zig");
-const user_mod = @import("../user/api.zig");
+const config_mod = @import("../../config/api.zig");
+const auth_mod = @import("../../auth/api.zig");
+const user_mod = @import("../../user/api.zig");
 const sdkws = @import("sdkws");
-const gob = @import("../gob.zig");
-const gzip_codec = @import("gzip.zig");
-const model = @import("model.zig");
+const gob = @import("../../gob.zig");
+const gzip_codec = @import("../protocol/gzip.zig");
+const model = @import("../protocol/model.zig");
 
 pub const WSClient = model.WSClient;
 pub const MessageKind = zmodu.im.WsFrameKind;

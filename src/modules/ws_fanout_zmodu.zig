@@ -50,7 +50,7 @@ const zmodu = @import("zmodu");
 const config_mod = @import("config/api.zig");
 const ws = @import("websocket/api.zig");
 const sdkws = @import("sdkws");
-const ws_bus = @import("websocket/ws_bus.zig");
+const ws_bus = @import("websocket/transport/ws_bus.zig");
 
 /// One topic for both message and notification pushes; `n` discriminates the
 /// client-side envelope (`msgs` vs `notificationMsgs`), exactly like the

@@ -11,7 +11,7 @@ const auth_svc = @import("modules/auth/service.zig");
 test {
     _ = @import("modules/ws_fanout_zmodu.zig");
     _ = @import("modules/ws_fanout/api.zig");
-    _ = @import("modules/websocket/ws_bus.zig");
+    _ = @import("modules/websocket/transport/ws_bus.zig");
 }
 
 // ============================================================
@@ -385,7 +385,7 @@ test "WS 1007 last-message response encodes multiple map entries" {
 
 test "WS gzip per-message round-trip" {
     const allocator = std.testing.allocator;
-    const gz = @import("modules/websocket/gzip.zig");
+    const gz = @import("modules/websocket/protocol/gzip.zig");
     const input = "{\"reqIdentifier\":1001,\"payload\":\"compressed websocket message with repeated text repeated text\"}";
     const compressed = try gz.compress(allocator, input);
     defer allocator.free(compressed);

@@ -1,5 +1,5 @@
 const std = @import("std");
-const model = @import("model.zig");
+const model = @import("protocol/model.zig");
 const root = @import("root.zig");
 
 pub const WSClient = model.WSClient;

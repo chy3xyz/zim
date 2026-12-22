@@ -16,11 +16,11 @@ const std = @import("std");
 const core = @import("core");
 const sdkws = @import("sdkws");
 const gob = @import("../gob.zig");
-const model = @import("model.zig");
-const service = @import("service.zig");
-const conn = @import("ws_conn.zig");
+const model = @import("protocol/model.zig");
+const service = @import("protocol/service.zig");
+const conn = @import("transport/ws_conn.zig");
 const user_mod = @import("../user/api.zig");
-const ws_bus = @import("ws_bus.zig");
+const ws_bus = @import("transport/ws_bus.zig");
 
 const WSClient = conn.WSClient;
 
