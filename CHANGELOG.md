@@ -10,6 +10,16 @@ compatible with OpenIM.
 
 ### Changed
 
+- **Message hot path (Phase 124)**: single-chat send round trips cut from 9 to 5
+  SQL round trips by fusing `seq_conversations` + `messages` INSERT into one
+  data-modifying CTE, batching the sender+receiver conversation upserts into
+  one multi-row statement, and collapsing the two blacklist checks + friendship
+  check into one `EXISTS` query. Same-parameter ReleaseFast benchmark:
+  1,475 → 1,596.6 msg/s (+8.2%), p99 28.64 → 16.23 ms; 40-thread saturation
+  1,781.8 msg/s, 0 errors; 4.4-minute endurance run 393,825 messages 0 errors.
+  Added `scripts/bench_http.sh` (isolated ReleaseFast benchmark runner), clear
+  429 guidance in `scripts/load_test.py`, and `docs/zent-sharding-plan.md`
+  (verified zent v0.99.5 sharding/read-replica integration design).
 - **zent `v0.99.1 → v0.99.5`**: v0.99.2 bounded `pingIdleConnections` pass
   (#9); v0.99.3 `reapIdleConnections` keeps `min_connections` + new
   `ensureMinConnections` (#10), `driver.Class` splits `.constraint` /

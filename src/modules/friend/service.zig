@@ -150,6 +150,10 @@ pub const FriendService = struct {
         return self.pers.isBlack(owner_user_id, block_user_id);
     }
 
+    pub fn chatRelation(self: *FriendService, user_id_1: []const u8, user_id_2: []const u8) model.ChatRelation {
+        return self.pers.chatRelation(user_id_1, user_id_2);
+    }
+
     pub fn importFriends(self: *FriendService, owner_user_id: []const u8, friend_user_ids: []const []const u8) !usize {
         return try self.pers.importFriends(owner_user_id, friend_user_ids);
     }

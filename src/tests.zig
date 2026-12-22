@@ -1284,6 +1284,40 @@ test "friend blacklist blocks messages both ways until removed" {
     }));
 }
 
+test "friend: chatRelation snapshot combines direction blocks and friendship" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const friend_mod = @import("modules/friend.zig");
+    const a = try ctx.register("rel_a");
+    const b = try ctx.register("rel_b");
+
+    // Strangers: neither blocked nor friends.
+    var rel = friend_mod.chatRelation(a, b);
+    try std.testing.expect(!rel.blocked());
+    try std.testing.expect(!rel.friends);
+
+    // Friends: symmetric.
+    try ctx.makeFriends(a, b);
+    rel = friend_mod.chatRelation(a, b);
+    try std.testing.expect(rel.friends);
+    try std.testing.expect(friend_mod.chatRelation(b, a).friends);
+
+    // A blocks B: addBlack drops the friendship; direction is relative to the
+    // first argument (blocked_self for A->B, blocked_peer for B->A).
+    try friend_mod.addBlack(a, b);
+    rel = friend_mod.chatRelation(a, b);
+    try std.testing.expect(rel.blocked_self);
+    try std.testing.expect(!rel.blocked_peer);
+    try std.testing.expect(!rel.friends);
+    const rev = friend_mod.chatRelation(b, a);
+    try std.testing.expect(!rev.blocked_self);
+    try std.testing.expect(rev.blocked_peer);
+    try std.testing.expect(rev.blocked());
+    _ = try friend_mod.removeBlack(a, b);
+}
+
 // ============================================================
 // A2-T2: group dismissal — members removed, messages rejected
 // ============================================================

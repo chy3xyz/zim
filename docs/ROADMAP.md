@@ -47,6 +47,7 @@ Status values: **Done**, **In progress**, **Planned**, **Not started**,
 | Item | Status | Notes |
 |------|--------|-------|
 | Cross-replica WS fanout | Done | PostgreSQL `LISTEN/NOTIFY`, origin deduplication, two-instance CI smoke |
+| PostgreSQL sharding by `conversation_id` + read replicas | Design done | Verified integration plan for zent v0.99.5 `StringShardRouter`/`PoolSet` + `ReadWritePool`: [zent-sharding-plan.md](zent-sharding-plan.md); implementation not started (single primary default unchanged). 40-thread local ceiling ~1.78k msg/s confirms the single-PG bound |
 | Singleton cron leases | Done | `zim_leases`, crash recovery |
 | Multi-region topology | Not started | Design in [multi-region.md](multi-region.md); single writer now, no cross-region fanout or read/write splitting |
 | Real-time online-status fanout across replicas | Planned | 2005 subscriptions are process-local; cross-replica status is read from the table, not pushed |

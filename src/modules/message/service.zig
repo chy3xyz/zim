@@ -72,19 +72,15 @@ fn validateMessage(input: model.MessageSendInput) !void {
             if (std.mem.eql(u8, input.send_id, input.recv_id)) {
                 return error.CannotSendToSelf;
             }
-            // Blacklist first — Go checks IsBlack before IsFriend (verify.go),
-            // so a blocked sender must see Blacklisted, not NotFriend.
-            if (friend_mod.isBlack(input.send_id, input.recv_id)) {
-                return error.Blacklisted;
-            }
-            if (friend_mod.isBlack(input.recv_id, input.send_id)) {
-                return error.Blacklisted;
-            }
-            // Must be friends — except bot-agent conversations (Phase 121):
-            // robot accounts (`bot_` prefix) are reachable by any user and may
-            // reply back through the in-process bot pipeline without a
-            // pre-existing friendship.
-            if (!friend_mod.isFriend(input.send_id, input.recv_id)) {
+            // One snapshot query replaces three round trips (two directed
+            // blacklist checks + friendship). Blacklist first — Go checks
+            // IsBlack before IsFriend (verify.go), so a blocked sender must
+            // see Blacklisted, not NotFriend. Bot-agent conversations
+            // (Phase 121): robot accounts (`bot_` prefix) are reachable by
+            // any user and may reply back without a pre-existing friendship.
+            const rel = friend_mod.chatRelation(input.send_id, input.recv_id);
+            if (rel.blocked()) return error.Blacklisted;
+            if (!rel.friends) {
                 const bot_involved = std.mem.startsWith(u8, input.send_id, "bot_") or
                     std.mem.startsWith(u8, input.recv_id, "bot_");
                 if (!bot_involved) return error.NotFriend;
@@ -562,14 +558,42 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
     const ct = @backingInt(msg.content_type);
     switch (msg.session_type) {
         .single => {
-            const user_ids = [_][]const u8{ msg.sender_id, msg.receiver_id };
-            for (user_ids) |uid| {
-                const other_id = if (std.mem.eql(u8, uid, msg.sender_id)) msg.receiver_id else msg.sender_id;
-                const conv_id = try model.getConversationID(msg.sender_id, msg.receiver_id, "", .single, false);
-                defer allocator.free(conv_id);
-                const read_seq: i64 = if (std.mem.eql(u8, uid, msg.sender_id) or !options.is_unread_count) msg.seq else 0;
-                try conv_pers.upsertWithLatest(tx, uid, conv_id, 1, other_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, read_seq);
-            }
+            const conv_id = try model.getConversationID(msg.sender_id, msg.receiver_id, "", .single, false);
+            defer allocator.free(conv_id);
+            // Sender + receiver rows in ONE batched multi-row upsert.
+            var batch = std.ArrayList(conversation_mod.ConversationStorage.UpsertItem).empty;
+            defer batch.deinit(allocator);
+            const sender_read_seq: i64 = msg.seq;
+            const receiver_read_seq: i64 = if (!options.is_unread_count) msg.seq else 0;
+            try batch.append(allocator, .{
+                .owner_user_id = msg.sender_id,
+                .conversation_id = conv_id,
+                .conversation_type = 1,
+                .user_id = msg.receiver_id,
+                .group_id = "",
+                .latest_msg = latest_msg_json,
+                .latest_send_time = msg.send_time,
+                .latest_send_id = msg.sender_id,
+                .latest_content_type = ct,
+                .max_seq = msg.seq,
+                .group_at_type = 0,
+                .has_read_seq = sender_read_seq,
+            });
+            try batch.append(allocator, .{
+                .owner_user_id = msg.receiver_id,
+                .conversation_id = conv_id,
+                .conversation_type = 1,
+                .user_id = msg.sender_id,
+                .group_id = "",
+                .latest_msg = latest_msg_json,
+                .latest_send_time = msg.send_time,
+                .latest_send_id = msg.sender_id,
+                .latest_content_type = ct,
+                .max_seq = msg.seq,
+                .group_at_type = 0,
+                .has_read_seq = receiver_read_seq,
+            });
+            try conv_pers.upsertWithLatestBatch(tx, batch.items);
         },
         .group => {
             const conv_id = try model.getConversationID("", "", msg.group_id, .group, false);
@@ -698,14 +722,42 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
     const ct = @backingInt(msg.content_type);
     switch (msg.session_type) {
         .single => {
-            const user_ids = [_][]const u8{ msg.sender_id, msg.receiver_id };
-            for (user_ids) |uid| {
-                const other_id = if (std.mem.eql(u8, uid, msg.sender_id)) msg.receiver_id else msg.sender_id;
-                const conv_id = try model.getConversationID(msg.sender_id, msg.receiver_id, "", .single, false);
-                defer allocator.free(conv_id);
-                const read_seq: i64 = if (std.mem.eql(u8, uid, msg.sender_id) or !options.is_unread_count) msg.seq else 0;
-                try conv_pers.upsertWithLatest(tx.client, uid, conv_id, 1, other_id, "", latest_msg_json, msg.send_time, msg.sender_id, ct, msg.seq, 0, read_seq);
-            }
+            const conv_id = try model.getConversationID(msg.sender_id, msg.receiver_id, "", .single, false);
+            defer allocator.free(conv_id);
+            // Sender + receiver rows in ONE batched multi-row upsert.
+            var upserts = std.ArrayList(conversation_mod.ConversationStorage.UpsertItem).empty;
+            defer upserts.deinit(allocator);
+            const sender_read_seq: i64 = msg.seq;
+            const receiver_read_seq: i64 = if (!options.is_unread_count) msg.seq else 0;
+            try upserts.append(allocator, .{
+                .owner_user_id = msg.sender_id,
+                .conversation_id = conv_id,
+                .conversation_type = 1,
+                .user_id = msg.receiver_id,
+                .group_id = "",
+                .latest_msg = latest_msg_json,
+                .latest_send_time = msg.send_time,
+                .latest_send_id = msg.sender_id,
+                .latest_content_type = ct,
+                .max_seq = msg.seq,
+                .group_at_type = 0,
+                .has_read_seq = sender_read_seq,
+            });
+            try upserts.append(allocator, .{
+                .owner_user_id = msg.receiver_id,
+                .conversation_id = conv_id,
+                .conversation_type = 1,
+                .user_id = msg.sender_id,
+                .group_id = "",
+                .latest_msg = latest_msg_json,
+                .latest_send_time = msg.send_time,
+                .latest_send_id = msg.sender_id,
+                .latest_content_type = ct,
+                .max_seq = msg.seq,
+                .group_at_type = 0,
+                .has_read_seq = receiver_read_seq,
+            });
+            try conv_pers.upsertWithLatestBatchZent(tx.tx, upserts.items);
         },
         .group => {
             const conv_id = try model.getConversationID("", "", msg.group_id, .group, false);

@@ -29,6 +29,16 @@ except (ValueError, OSError):
     pass
 
 
+class RateLimitError(RuntimeError):
+    """Per-IP auth rate limit rejected a credential endpoint (errCode 429)."""
+
+
+def is_rate_limit_error(code, msg):
+    if code in (429, "429"):
+        return True
+    return isinstance(msg, str) and "too many requests" in msg.lower()
+
+
 def post(api, path, payload, token=None, timeout=10):
     req = urllib.request.Request(
         f"http://{HOST}:{api}{path}",
@@ -37,8 +47,17 @@ def post(api, path, payload, token=None, timeout=10):
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         body = json.loads(resp.read())
-    if body.get("errCode") not in (0, None):
-        raise RuntimeError(f"{path}: {body.get('errCode')} {body.get('errMsg')}")
+    code = body.get("errCode")
+    if code not in (0, None):
+        msg = body.get("errMsg")
+        if is_rate_limit_error(code, msg):
+            raise RateLimitError(
+                f"{path}: {code} {msg} — per-IP auth rate limit hit (default "
+                f"[auth] ip_rate_limit=60 per IP per window). Run the benchmark via "
+                f"scripts/bench_http.sh (starts an isolated server with the limit "
+                f"disabled locally) or lower --users so fewer accounts are registered "
+                f"from this IP.")
+        raise RuntimeError(f"{path}: {code} {msg}")
     return body
 
 
@@ -46,6 +65,8 @@ def register_login(api, uid):
     try:
         post(api, "/account/register", {"platform": 1, "user": {
             "nickname": uid, "password": "test1234", "account": uid}})
+    except RateLimitError:
+        raise
     except Exception:
         pass
     body = post(api, "/account/login", {"account": uid, "password": "test1234", "platform": 1})

@@ -416,6 +416,34 @@ pub const FriendPersistence = struct {
         return result.row_count > 0;
     }
 
+    /// Single-chat validation snapshot: the two directed blacklist checks and
+    /// the (symmetric) friendship check in ONE SQL statement instead of three
+    /// round trips on the per-message hot path. DB errors fall back to the
+    /// same defaults as the individual helpers (all false).
+    pub fn chatRelation(self: *FriendPersistence, user_id_1: []const u8, user_id_2: []const u8) model.ChatRelation {
+        const sql =
+            "SELECT " ++
+            "EXISTS (SELECT 1 FROM blacks WHERE owner_user_id = $1 AND block_user_id = $2) AS blocked_self, " ++
+            "EXISTS (SELECT 1 FROM blacks WHERE owner_user_id = $2 AND block_user_id = $1) AS blocked_peer, " ++
+            "EXISTS (SELECT 1 FROM friends WHERE (owner_user_id = $1 AND friend_user_id = $2) OR (owner_user_id = $2 AND friend_user_id = $1)) AS friends";
+        const params = &[_]db_mod.QueryParam{ .{ .string = user_id_1 }, .{ .string = user_id_2 } };
+        const result = self.db.queryParams(sql, params) catch return .{};
+        defer {
+            for (result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(result.rows);
+        }
+        if (result.row_count == 0 or result.rows[0].len < 3) return .{};
+        const row = result.rows[0];
+        return .{
+            .blocked_self = row[0].len > 0 and row[0][0] == 't',
+            .blocked_peer = row[1].len > 0 and row[1][0] == 't',
+            .friends = row[2].len > 0 and row[2][0] == 't',
+        };
+    }
+
     pub fn friendCount(self: *FriendPersistence) usize {
         const sql = "SELECT COUNT(*) FROM friends";
         const result = self.db.query(sql) catch return 0;

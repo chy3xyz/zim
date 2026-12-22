@@ -212,3 +212,28 @@ comet→logic 往返、跨 comet 消息送达、comet1 SIGTERM 优雅下线后 c
 A/B：`reset_session_on_release=false` 1,575 msg/s / p99 20.65 ms，约 6% 差距——zim
 保留上游默认（租借连接释放即清会话状态）换取安全隔离；相对 Phase 92 的 1,082 msg/s
 基线提升约 36%，无回归。
+
+### Phase 124：消息热路径减往返 + 一键基准（2026-12-22，ReleaseFast）
+
+三项热路径改动（单聊发送的同步 SQL 往返 9 → 5）：
+- `sendOn` 把 `seq_conversations` upsert 与 `messages` INSERT 融合为单条
+  数据修改 CTE（`WITH seq_alloc AS (INSERT ... RETURNING max_seq) INSERT ... SELECT ... FROM seq_alloc`）；
+- 单聊会话同步由两次单行 upsert 合并为一条多行 upsert（发送者 + 接收者）；
+- 单聊校验的双向黑名单 + 好友检查由 3 条 SQL 合并为 1 条 `EXISTS` 查询。
+
+新增 `scripts/bench_http.sh [USERS] [DURATION] [THREADS] [CONNS] [WS_RATE]`：
+自动 ReleaseFast 构建、临时配置（禁用 per-IP 注册限流、独立端口 10100/10101）
+启动隔离实例并跑 `load_test.py`，结束清理进程；复现命令见脚本头部。
+
+| 场景（`bench_http.sh` 参数） | 吞吐 | 错误 | p50 / p95 / p99 | WS |
+|---|---|---|---|---|
+| Phase 123 基线（20 用户 / 6s / 10 线程 / 20 连接） | 1,475 msg/s | 0 / 8,854 | 6.19 / 9.46 / 28.64 ms | 20/20 |
+| **Phase 124 同参数**（`20 6 10 20 10`） | **1,596.6 msg/s**（+8.2%） | 0 / 9,586 | 5.81 / 8.93 / **16.23 ms** | 20/20 |
+| 加压饱和（`40 10 40 40 10`） | **1,781.8 msg/s** | 0 / 17,857 | 19.53 / 35.29 / 107.16 ms | 40/40 |
+| 4.4 分钟耐久（`20 262 10 20 10`，脚本 `SECONDS` 变量名 bug 意外触发；已改 `DURATION`） | **1,503.1 msg/s** | 0 / 393,825 | 5.78 / 8.28 / 38.81 ms | 20/20 |
+
+结论：10 线程下 +8.2% 吞吐、p99 降 43%；40 线程压到单主库饱和约 **1.78k msg/s**
+（p99 升至 107 ms，属队列等待），瓶颈仍是单 PostgreSQL 写事务/WAL；再上量级需按
+[zent-sharding-plan.md](zent-sharding-plan.md) 接线分片（3–5 分片 ≈ 3–5×）。4.4 分钟
+长跑 0 错误、无异常日志，但仍不替代 24h soak 资格验证。注：`load_test.py` 的
+`--threads` 缺省为 `--users/2`（20 用户 = 10 发送线程），上文已按实际参数标注。

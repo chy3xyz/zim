@@ -1164,6 +1164,47 @@ Edit `config/config.yaml`:
 - **验证**：`zig build test --summary all` **132/132 通过、0 泄漏**；真实服务
   ReleaseFast 启动 + `scripts/load_test.py` 全链路通过；`scripts/ci.sh` 十一门禁全绿
 
+## Phase 124: 消息热路径减往返 + 基准脚本 + 分片设计（swarm）
+
+- **并行产出**（4 个子代理 + 主线程）：
+  - **单聊会话同步批量 upsert**（`message/service.zig` `syncConversationTx`/`syncConversationZent`
+    的 `.single` 分支）：发送者/接收者两行合并为一次多行 upsert（`upsertWithLatestBatch` /
+    `upsertWithLatestBatchZent`），保留 `has_read_seq` 语义（发送者=seq；接收者=0 或不计数
+    时为 seq）
+  - **seq + 消息插入融合**（`message/persistence.zig` `sendOn`）：`WITH seq_alloc AS
+    (INSERT seq_conversations ... ON CONFLICT ... +1 RETURNING max_seq) INSERT INTO messages
+    ... SELECT ..., seq_alloc.max_seq, ... FROM seq_alloc RETURNING <原 29 列>`；
+    删除已无调用方的 `getNextSeqOn`；ON CONFLICT 行锁仍串行化同会话发送者（seq 原子性保持）
+  - **单聊关系校验单条 SQL**（`friend/model.zig` 新增 `ChatRelation`、`persistence.chatRelation`
+    一条 `SELECT EXISTS(黑名单 A→B), EXISTS(黑名单 B→A), EXISTS(好友)`；service/模块透出；
+    `message/service.zig` validateMessage 改用 `rel.blocked()`/`rel.friends`，黑名单优先与
+    bot 豁免语义不变）
+  - **基准脚本**（`scripts/bench_http.sh` + `scripts/load_test.py`）：隔离端口
+    10100/10101 + 临时配置 `ip_rate_limit: 0` 自动 ReleaseFast 构建/启动/压测/清理；
+    load_test 对 errCode 429 给出明确提示（不再被 register_login 静默吞成 UserNotFound）；
+    坑：bash 保留变量 `SECONDS`（赋值后自动递增）导致首次运行持续 262s —— 改名
+    `DURATION`（意外得到 4.4 分钟耐久数据）
+  - **分片/读写分离设计**（`docs/zent-sharding-plan.md`，153 行，经 zent v0.99.5 源码核实）：
+    zent Client/Tx 绑定单 Driver（无跨分片事务/一致性哈希）；推荐 `messages`+
+    `seq_conversations`+`conversations` 按 `conversation_id` 分片（单分片事务保持原子），
+    groups/rtc/friends/users 同键共置，admin/PGMQ/leases/LISTEN/在线状态留控制库；
+    分阶段 Phase 0 重构（键感知 `getDriverForKey`/`clientForKey`/`beginTxForKey`，S=1
+    行为不变）→ Phase 1 只读副本 `ReadWritePool` → Phase 2 消息分片 → Phase 3 其余域 →
+    Phase 4 运维；列明跨分片 JOIN、注销级联 saga、触发器 sync 版本日志等风险
+- **单聊发送往返 9 → 5**：3 次校验查询→1、seq+插入 2→1、会话 upsert 2→1（另保留
+  BEGIN/COMMIT）
+- **实测（ReleaseFast，本机 i9-9880H + 本地 PG 18.3，`bench_http.sh`）**：
+  - 同参数（20 用户/6s/10 发送线程/20 连接）：**1,596.6 msg/s**（原 1,475，+8.2%），
+    0 错误/9,586，p50/p95/p99 **5.81/8.93/16.23 ms**（p99 -43%），WS 20/20
+  - 饱和（40 用户/10s/40 线程/40 连接）：**1,781.8 msg/s**，0 错误/17,857，
+    p50/p95/p99 19.53/35.29/107.16 ms，WS 40/40 → 单主库上限确认 ~1.8k
+  - 4.4 分钟耐久（393,825 条，0 错误）：**1,503.1 msg/s**，p50/p95/p99 5.78/8.28/38.81 ms，
+    WS 20/20；仍不替代 24h soak
+- **验证**：`zig build test --summary all` **133/133 通过、0 泄漏**（新增 `chatRelation`
+  方向/好友/解除好友黑名单测试；原有 seq 单调/黑名单/会话测试全过）；bench_http 3 场景
+  全通过；`scripts/ci.sh` 十一门禁全绿；docs（benchmark / zent-migration / ROADMAP /
+  CHANGELOG / AGENTS / zent-sharding-plan）已同步
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

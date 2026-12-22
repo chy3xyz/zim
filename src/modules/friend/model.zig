@@ -4,6 +4,19 @@ pub const HandleResult = enum(i16) {
     rejected = -1,
 };
 
+/// Directional single-chat relationship snapshot used by message validation:
+/// blocked_self = user_id_1 blocked user_id_2, blocked_peer = the reverse,
+/// friends = either-direction friendship row exists.
+pub const ChatRelation = struct {
+    blocked_self: bool = false,
+    blocked_peer: bool = false,
+    friends: bool = false,
+
+    pub fn blocked(self: ChatRelation) bool {
+        return self.blocked_self or self.blocked_peer;
+    }
+};
+
 pub const Friend = struct {
     owner_user_id: []const u8,
     friend_user_id: []const u8,

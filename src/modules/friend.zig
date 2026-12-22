@@ -100,6 +100,10 @@ pub fn isBlack(owner_user_id: []const u8, block_user_id: []const u8) bool {
     return g_service.?.isBlack(owner_user_id, block_user_id);
 }
 
+pub fn chatRelation(user_id_1: []const u8, user_id_2: []const u8) model.ChatRelation {
+    return g_service.?.chatRelation(user_id_1, user_id_2);
+}
+
 pub fn importFriends(owner_user_id: []const u8, friend_user_ids: []const []const u8) !usize {
     return try g_service.?.importFriends(owner_user_id, friend_user_ids);
 }

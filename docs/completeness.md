@@ -119,6 +119,11 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   失败 abort 并重抛；小文件单 PUT 路径不变；part_size 不可达时本地规则兜底。
   Dart 单测 +5（fake transport 全链路/失败 abort/小文件不触发/本地规则 + loopback
   HTTP 线形状），media_upload 29/29、zim_sdk 全量 76 过。
+- **热路径性能 + 容量路线** ✅（Phase 124）：单聊发送 SQL 往返 9→5（seq+消息
+  单语句 CTE、双会话单次多行 upsert、关系校验单条 EXISTS SQL）；同参数 ReleaseFast
+  1,475→1,596.6 msg/s（+8.2%，p99 28.64→16.23 ms），40 线程饱和 1,781.8 msg/s
+  （单主库上限 ~1.8k）；`scripts/bench_http.sh` 一键隔离基准；分片/读写分离接线
+  设计 `docs/zent-sharding-plan.md`。
 - **安全加固：CORS 白名单 + 凭据端点每 IP 限流** ✅（Phase 122）：`[gateway]
   cors_origins` 精确 origin 白名单（默认 `*`；白名单模式回显匹配 Origin + Vary，
   其它预检 403）；`[auth] ip_rate_limit` / `ip_rate_window_seconds` 对

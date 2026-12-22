@@ -234,7 +234,6 @@ pub const MessagePersistence = struct {
         const server_msg_id = try generateMsgID(self.allocator);
         const is_notification = input.options.is_not_notification;
         const conversation_id = try model.getConversationID(input.send_id, input.recv_id, input.group_id, input.session_type, is_notification);
-        const seq = try self.getNextSeqOn(exec, conversation_id);
         const now = getSendTime();
         const session_type_val = @backingInt(input.session_type);
         const content_type_val = @backingInt(input.content_type);
@@ -245,8 +244,19 @@ pub const MessagePersistence = struct {
         const at_list_str = if (input.at_user_id_list) |v| v else "[]";
         const ex_str = if (input.ex) |v| v else "";
 
-        const sql = "INSERT INTO messages (conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, create_time, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, edit_time) " ++
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), 0, FALSE, $16, $17, $18, '', $19, 0, FALSE, '', FALSE, NULL) " ++
+        // Single round trip: the seq_conversations upsert is folded into the
+        // messages INSERT via a data-modifying CTE. The ON CONFLICT row lock
+        // still serializes concurrent senders on the same conversation, so the
+        // atomic per-conversation seq guarantee is preserved.
+        const sql =
+            "WITH seq_alloc AS (" ++
+            "INSERT INTO seq_conversations (conversation_id, max_seq, min_seq) VALUES ($1, 1, 0) " ++
+            "ON CONFLICT (conversation_id) DO UPDATE SET max_seq = seq_conversations.max_seq + 1 " ++
+            "RETURNING max_seq" ++
+            ") " ++
+            "INSERT INTO messages (conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, create_time, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, edit_time) " ++
+            "SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, seq_alloc.max_seq, $14, NOW(), 0, FALSE, $15, $16, $17, '', $18, 0, FALSE, '', FALSE, NULL " ++
+            "FROM seq_alloc " ++
             "RETURNING msg_id, conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, EXTRACT(EPOCH FROM create_time)::bigint, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, COALESCE(EXTRACT(EPOCH FROM edit_time)::bigint, 0)";
         const params = &[_]db_mod.QueryParam{
             .{ .string = conversation_id },
@@ -262,7 +272,6 @@ pub const MessagePersistence = struct {
             .{ .smallint = input.msg_from },
             .{ .smallint = content_type_val },
             .{ .string = input.content },
-            .{ .bigint = seq },
             .{ .bigint = now },
             .{ .string = options_str },
             .{ .string = offline_push_str },
@@ -316,27 +325,6 @@ pub const MessagePersistence = struct {
             .is_edit = row[27][0] == 't',
             .edit_time = std.fmt.parseInt(i64, row[28], 10) catch 0,
         };
-    }
-
-    fn getNextSeqOn(self: *MessagePersistence, exec: anytype, conversation_id: []const u8) !i64 {
-        // Atomic upsert: concurrent senders on the same conversation serialize
-        // on the row lock and each get a distinct max_seq (previously a
-        // SELECT-then-UPDATE race could hand out duplicate seqs).
-        const sql = "INSERT INTO seq_conversations (conversation_id, max_seq, min_seq) VALUES ($1, 1, 0) " ++
-            "ON CONFLICT (conversation_id) DO UPDATE SET max_seq = seq_conversations.max_seq + 1 RETURNING max_seq";
-        const params = &[_]db_mod.QueryParam{.{ .string = conversation_id }};
-        const result = try exec.queryParams(sql, params);
-        defer {
-            for (result.rows) |row| {
-                for (row) |cell| self.allocator.free(cell);
-                _ = self.allocator.free(row);
-            }
-            _ = self.allocator.free(result.rows);
-        }
-        if (result.row_count > 0) {
-            return std.fmt.parseInt(i64, result.rows[0][0], 10) catch 1;
-        }
-        return 1;
     }
 
     /// Latest persisted message for a conversation, including messages excluded

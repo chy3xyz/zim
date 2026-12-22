@@ -59,6 +59,7 @@ zim 现状：全部持久化以自研 `db_postgres.zig`（libpq + 参数化 SQL 
   `reset_session_on_release=false` 1,575 vs 默认 1,475 msg/s（约 6%），保留上游
   会话隔离默认；未用 `Lease`/LSN wait（单主库、按语句借用；后续可评估请求级 Lease）。
   132/132 测试、`ci.sh` 十一门禁全绿。
+- **下一步容量路线**：zent 分片（`StringShardRouter`/`PoolSet`）与只读副本（`ReadWritePool`）接线方案见 [`docs/zent-sharding-plan.md`](zent-sharding-plan.md)（按 `conversation_id` 分片、每分片读写分离、单主默认不变）。
 - zent 的 `entity_info` 是类型级声明，取法：`@TypeOf(client.user).entity_info`（不能经实例访问）。
 - 行内存契约：查询/创建返回 owned Entity，字符串由 client allocator 持有，
   用 `zent_db.deinitRow(user_info, &row)` 释放；`All()` 结果用自带 `.deinit()`。
