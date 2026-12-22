@@ -209,3 +209,23 @@ test "message model: group read receipt content type and payload" {
     try std.testing.expectEqualStrings("g\"1", parsed_escaped.value.object.get("groupID").?.string);
     try std.testing.expectEqualStrings("c\"1\\2", parsed_escaped.value.object.get("msgIDList").?.array.items[0].string);
 }
+
+/// Release an owned Message returned by the message service/API.
+pub fn freeMessage(allocator: std.mem.Allocator, msg: Message) void {
+    allocator.free(msg.msg_id);
+    allocator.free(msg.conversation_id);
+    allocator.free(msg.sender_id);
+    allocator.free(msg.receiver_id);
+    allocator.free(msg.group_id);
+    allocator.free(msg.client_msg_id);
+    allocator.free(msg.server_msg_id);
+    allocator.free(msg.sender_nickname);
+    allocator.free(msg.sender_face_url);
+    allocator.free(msg.content);
+    allocator.free(msg.options);
+    allocator.free(msg.offline_push);
+    allocator.free(msg.at_user_id_list);
+    allocator.free(msg.attached_info);
+    allocator.free(msg.ex);
+    allocator.free(msg.revoke_content);
+}

@@ -10,6 +10,18 @@ compatible with OpenIM.
 
 ### Changed
 
+- **Smoke leak audit + fixes (Phase 131)**: full smoke suite (with short soak)
+  passed but shutdown logs showed 493/412 SafeAllocator leaks. Fixed:
+  per-frame/per-request arenas around WebSocket inline dispatch
+  (`ws_conn.dispatch`) and bus logic workers (`ws_bus.processReq`, plus
+  `core.getRequestAllocator` restore); WS client/map/online-subscriber
+  lifecycle now frees `WSClient`, `user_id`, map keys/lists and subscriber
+  strings on close/logout/deinit; notification callers (`main.sendTip`, RTC
+  group reject, group receipt path) release returned Messages via new
+  `message.freeMessage`; temp `server_msg_id`/`conversation_id`/UUID strings
+  freed in message/conversation persistence; push releases all GroupMember
+  fields. Added CI leak gates on main and bus smoke logs. All smoke logs now
+  report 0 `error(SafeAllocator)`; tests 136/136.
 - **Subdomain split round 3 (Phase 130)**: `websocket` now has `protocol`
   (`model.zig`, `gzip.zig`, `service.zig`) and `transport` (`ws_conn.zig`,
   `ws_bus.zig`, allowed `protocol`) subdomains; `office` is split into

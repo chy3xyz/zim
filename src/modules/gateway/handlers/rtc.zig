@@ -728,13 +728,15 @@ fn sendGroupRejectTip(
         .meetingName = meeting_name,
     }, .{}) catch return;
     defer allocator.free(content);
-    _ = message_mod.sendNotification("system", host, "", .business_notification, content) catch |err| {
+    if (message_mod.sendNotification("system", host, "", .business_notification, content)) |notif_msg| {
+        message_mod.freeMessage(allocator, notif_msg);
+    } else |err| {
         core.logJson(.{
             .event = "rtc_group_reject_tip_failed",
             .room = room_id,
             .err = @errorName(err),
         });
-    };
+    }
 }
 
 /// Host cancels the call before (or while) it rings:

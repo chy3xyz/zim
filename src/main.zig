@@ -323,9 +323,12 @@ fn payloadField(obj: std.json.ObjectMap, name: []const u8) []const u8 {
 }
 
 fn sendTip(send_id: []const u8, recv_id: []const u8, group_id: []const u8, content_type: message.ContentType, content: []const u8) void {
-    _ = message.sendNotification(send_id, recv_id, group_id, content_type, content) catch |e| {
+    if (message.sendNotification(send_id, recv_id, group_id, content_type, content)) |notif_msg| {
+        const allocator = core.getAllocator();
+        message.freeMessage(allocator, notif_msg);
+    } else |e| {
         core.logWarn("[Notification] send failed ({s}): {s}", .{ @tagName(content_type), @errorName(e) });
-    };
+    }
 }
 
 fn onGroupCreated(ev: core.Event) void {

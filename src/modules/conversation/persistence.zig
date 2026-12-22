@@ -155,6 +155,7 @@ pub const ConversationPersistence = struct {
         // zent v0.84+ requires a caller-provided text pk; generate a v4
         // UUID and keep the existing id on the conflict path.
         const new_id = try generateUuidV4(core.getAllocator());
+        defer core.getAllocator().free(new_id);
         _ = try b.setFieldValue("id", new_id);
         _ = try b.setFieldValue("owner_user_id", owner_user_id);
         _ = try b.setFieldValue("conversation_id", conversation_id);

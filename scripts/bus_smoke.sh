@@ -76,4 +76,11 @@ grep -q '"event":"ws_bus_handled"' "$LOG" || {
   echo "no frame was handled by a ws_bus logic worker (silent inline fallback?)"
   tail -20 "$LOG"; exit 1;
 }
+kill "$PID" 2>/dev/null || true
+wait "$PID" 2>/dev/null || true
+if grep -q "error(SafeAllocator)" "$LOG"; then
+  echo "BUS SMOKE memory leak detected — see $LOG"
+  grep -n "error(SafeAllocator)" "$LOG" | head -10
+  exit 1
+fi
 echo "BUS SMOKE PASS ($(grep -c '"event":"ws_bus_handled"' "$LOG") frames via logic workers)"

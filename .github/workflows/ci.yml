@@ -128,6 +128,12 @@ jobs:
           ./zig-out/bin/sdk_smoke 10000 10001
           python3 ../scripts/signal_smoke.py
           pkill -f zig-out/bin/zim || true
+          sleep 2
+          if grep -q "error(SafeAllocator)" /tmp/zim-ci.log; then
+            echo "Smoke memory leak detected"
+            grep -n "error(SafeAllocator)" /tmp/zim-ci.log | head -20
+            exit 1
+          fi
           bash ../scripts/cluster_smoke.sh
           # Phase 2 bus dispatch parity: loopback logic + remote-logic
           # two-instance proof (A comet -> B logic over zim_req/zim_resp).

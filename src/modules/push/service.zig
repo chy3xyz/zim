@@ -329,7 +329,15 @@ pub fn getOfflineRecipients(event_payload: []const u8, allocator: std.mem.Alloca
     } else if (session_type == 2) {
         const group_members = @import("../group/api.zig").getGroupMembers(group_id) catch return allocator.alloc([]const u8, 0);
         defer {
-            for (group_members) |m| allocator.free(m.user_id);
+            for (group_members) |m| {
+                allocator.free(m.group_id);
+                allocator.free(m.user_id);
+                allocator.free(m.nickname);
+                allocator.free(m.face_url);
+                allocator.free(m.inviter_user_id);
+                allocator.free(m.operator_user_id);
+                allocator.free(m.ex);
+            }
             allocator.free(group_members);
         }
         for (group_members) |member| {

@@ -418,9 +418,11 @@ pub const MessageService = struct {
         const ids = [_][]const u8{client_msg_id};
         const content = model.groupReadReceiptContent(allocator, group_id, &ids) catch return;
         defer allocator.free(content);
-        _ = self.sendNotification(user_id, "", group_id, .group_has_read_receipt, content) catch |e| {
+        if (self.sendNotification(user_id, "", group_id, .group_has_read_receipt, content)) |notif_msg| {
+            model.freeMessage(allocator, notif_msg);
+        } else |e| {
             core.logJson(.{ .event = "group_read_receipt_failed", .module = "message", .level = "warn", .err = @errorName(e) });
-        };
+        }
     }
 
     pub fn getGroupMessageReadNum(self: *MessageService, conversation_id: []const u8, client_msg_id: []const u8) model.GroupMessageReadResult {

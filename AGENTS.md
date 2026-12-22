@@ -1408,6 +1408,36 @@ Edit `config/config.yaml`:
 - 文档：`docs/modulith-subdomains.md` 增补 2.7/2.8 与候选表更新；`zmodu doctor .`
   20 模块 0 blocking；`scripts/ci.sh` 全绿（见提交）。
 
+
+## Phase 131: 冒烟测试内存泄漏排查 + 修复（烟测 0 泄漏门禁）
+
+- **发现**：完整 `scripts/ci.sh`（含 `RUN_SOAK=1` 短 soak）通过，但退出日志审计发现
+  SafeAllocator 泄漏：`/tmp/zim-ci-smoke.log` 493 处、`/tmp/zim-bus-smoke.log` 412 处。
+- **根因 A — WS 帧处理无请求 arena**：`ws_conn.onMessage` / `ws_bus` logic worker
+  直接执行 service，所有 service 结果（Message 字符串、protobuf 解码、会话 upsert、
+  通知）落全局分配器并泄漏。修复：`ws_conn.dispatch` 与 `ws_bus.processReq`
+  每次分发建立 Arena 并 `core.setRequestAllocator`（新增 `core.getRequestAllocator`
+  供恢复），帧结束统一回收。
+- **根因 B — WS 连接生命周期泄漏**：`onClose` 只从列表移除 client 从不释放
+  `WSClient`/`user_id`/map key/list；`deinit` 只 deinit 列表；`markLoggedOut`
+  同样遗留空 key；`handleLogin` 持久化分配使用临时 allocator；在线订阅表 key
+  借用临时解码缓冲且 deinit 未清理。修复：WS 持久状态统一 global allocator，
+  `onClose`/`markLoggedOut` 空列表时 `fetchRemove` 释放 key/list，`deinit` 兜底释放
+  残留 client/订阅表；`handleWSSubUserOnlineStatus`/`handleLogin` 正确释放临时解码。
+- **根因 C — 通知/消息热路径短命分配**：`main.sendTip`、`rtc` 群拒接提示、
+  `message/service` 2155 回执调用 `sendNotification` 忽略返回 Message → 新增
+  `model.freeMessage` 并由 `message/api` 导出；`message/persistence.sendOn` 的
+  `server_msg_id`/`conversation_id` 临时串、`conversation/persistence` 的
+  `generateUuidV4` 临时 id 均补 defer free；`push/service` 群成员释放补齐全部
+  GroupMember 字符串字段（原仅释放 user_id）。
+- **门禁**：`scripts/ci.sh` 检查 `/tmp/zim-ci-smoke.log` 与 `/tmp/zim-bus-smoke.log`
+  不得含 `error(SafeAllocator)`；`bus_smoke.sh` 优雅停机后检查；GitHub Actions
+  test job 主冒烟步骤加同样的日志检查。
+- **验证**：`RUN_SOAK=1 bash scripts/ci.sh` 全绿，soak PASS；烟测日志
+  `error(SafeAllocator)` 全部为 0（ci/bus/ws/gzip/sdk/cluster/comet/comet-load/
+  object/rtc-sfu/perf）；`zig build test --summary all` 136/136；fmt/audit/deadcode/
+  doctor/harden 全绿。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

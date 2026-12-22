@@ -232,8 +232,10 @@ pub const MessagePersistence = struct {
         const client_msg_id = if (input.client_msg_id) |id| id else try generateMsgID(self.allocator);
         defer if (input.client_msg_id == null) self.allocator.free(client_msg_id);
         const server_msg_id = try generateMsgID(self.allocator);
+        defer self.allocator.free(server_msg_id);
         const is_notification = input.options.is_not_notification;
         const conversation_id = try model.getConversationID(input.send_id, input.recv_id, input.group_id, input.session_type, is_notification);
+        defer self.allocator.free(conversation_id);
         const now = getSendTime();
         const session_type_val = @backingInt(input.session_type);
         const content_type_val = @backingInt(input.content_type);

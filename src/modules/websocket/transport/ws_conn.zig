@@ -156,7 +156,7 @@ fn emitUserStatus(online: bool, user_id: []const u8, platform_id: i32) void {
 }
 
 pub fn init() !void {
-    g_clients = std.StringHashMap(std.ArrayList(*WSClient)).init(core.getAllocator());
+    g_clients = std.StringHashMap(std.ArrayList(*WSClient)).init(core.getGlobalAllocator());
     g_initialized = true;
     std.log.info("WebSocketModule initialized", .{});
 }
@@ -182,14 +182,33 @@ pub fn deinit() void {
     if (g_ws_buffer_pool) |*pool| pool.deinit();
     g_ws_buffer_pool = null;
 
-    lockMutex();
-    defer g_clients_mutex.unlock();
-
-    var it = g_clients.iterator();
-    while (it.next()) |entry| {
-        entry.value_ptr.deinit(core.getAllocator());
+    const global = core.getGlobalAllocator();
+    {
+        lockMutex();
+        defer g_clients_mutex.unlock();
+        var it = g_clients.iterator();
+        while (it.next()) |entry| {
+            for (entry.value_ptr.items) |client| {
+                if (client.user_id.len > 0) global.free(client.user_id);
+                global.destroy(client);
+            }
+            entry.value_ptr.deinit(global);
+            global.free(entry.key_ptr.*);
+        }
+        g_clients.deinit();
     }
-    g_clients.deinit();
+    if (g_online_subscribers_initialized) {
+        lockSubMutex();
+        defer g_online_subscribers_mutex.unlock();
+        var sit = g_online_subscribers.iterator();
+        while (sit.next()) |entry| {
+            for (entry.value_ptr.items) |sub| global.free(sub);
+            entry.value_ptr.deinit(global);
+            global.free(entry.key_ptr.*);
+        }
+        g_online_subscribers.deinit();
+        g_online_subscribers_initialized = false;
+    }
     g_initialized = false;
     std.log.info("WebSocketModule deinitialized", .{});
 }
@@ -344,7 +363,8 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
     const compression = handshake.compression;
     const send_id = handshake.user_id;
 
-    const client = core.getAllocator().create(WSClient) catch return null;
+    const global = core.getGlobalAllocator();
+    const client = global.create(WSClient) catch return null;
     client.* = .{
         .stream = stream,
         .framer = framer,
@@ -360,13 +380,13 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
 
     // The registry key and the client's own copy must be separate allocations:
     // onClose frees `client.user_id`, and the map key must outlive the socket.
-    const user_id_copy = core.getAllocator().dupe(u8, send_id) catch {
-        core.getAllocator().destroy(client);
+    const user_id_copy = global.dupe(u8, send_id) catch {
+        global.destroy(client);
         return null;
     };
-    const client_user_id = core.getAllocator().dupe(u8, send_id) catch {
-        core.getAllocator().free(user_id_copy);
-        core.getAllocator().destroy(client);
+    const client_user_id = global.dupe(u8, send_id) catch {
+        global.free(user_id_copy);
+        global.destroy(client);
         return null;
     };
 
@@ -408,18 +428,18 @@ fn onConnect(ctx: *zmodu.http.Context, framer: *anyopaque) ?*anyopaque {
     const client_list = g_clients.getPtr(user_id_copy) orelse blk: {
         const new_list: std.ArrayList(*WSClient) = .empty;
         g_clients.put(user_id_copy, new_list) catch {
-            core.getAllocator().free(user_id_copy);
-            core.getAllocator().free(client_user_id);
-            core.getAllocator().destroy(client);
+            global.free(user_id_copy);
+            global.free(client_user_id);
+            global.destroy(client);
             return null;
         };
         break :blk g_clients.getPtr(user_id_copy).?;
     };
 
-    client_list.append(core.getAllocator(), client) catch {
-        core.getAllocator().free(user_id_copy);
-        core.getAllocator().free(client_user_id);
-        core.getAllocator().destroy(client);
+    client_list.append(global, client) catch {
+        global.free(user_id_copy);
+        global.free(client_user_id);
+        global.destroy(client);
         return null;
     };
     core.metricWsConnectionDelta(1);
@@ -482,28 +502,43 @@ fn onMessage(session: ?*anyopaque, msg: []const u8, kind: MessageKind) void {
 
 fn dispatch(client: *WSClient, payload: []const u8, kind: MessageKind) void {
     if (client_message_handler) |handler| {
+        // Per-frame request arena: handlers allocate service results and
+        // protobuf frames through core.getAllocator(); without an arena on the
+        // connection fiber those allocations stay on the global allocator and
+        // leak per WS request (discovered by CI smoke shutdown leak audit).
+        var arena = std.heap.ArenaAllocator.init(core.getGlobalAllocator());
+        defer arena.deinit();
+        const previous = core.getRequestAllocator();
+        core.setRequestAllocator(arena.allocator());
+        defer core.setRequestAllocator(previous);
         handler(client, payload, kind);
     }
 }
 
 fn onClose(session: ?*anyopaque) void {
     const client: *WSClient = @ptrCast(@alignCast(session orelse return));
+    const global = core.getGlobalAllocator();
     var last_connection = false;
     if (client.is_authenticated and client.user_id.len > 0) {
-        {
-            lockMutex();
-            defer g_clients_mutex.unlock();
-            if (g_clients.getPtr(client.user_id)) |clients| {
-                for (clients.items, 0..) |c, i| {
-                    if (c == client) {
-                        _ = clients.orderedRemove(i);
-                        core.metricWsConnectionDelta(-1);
-                        break;
-                    }
+        lockMutex();
+        if (g_clients.getPtr(client.user_id)) |clients| {
+            for (clients.items, 0..) |c, i| {
+                if (c == client) {
+                    _ = clients.orderedRemove(i);
+                    core.metricWsConnectionDelta(-1);
+                    break;
                 }
-                last_connection = clients.items.len == 0;
+            }
+            last_connection = clients.items.len == 0;
+            if (last_connection) {
+                if (g_clients.fetchRemove(client.user_id)) |removed| {
+                    global.free(removed.key);
+                    var list = removed.value;
+                    list.deinit(global);
+                }
             }
         }
+        g_clients_mutex.unlock();
         if (last_connection) {
             // Embedded mode writes presence directly; a standalone comet
             // (presence hook set) reports it to the logic node instead —
@@ -518,6 +553,8 @@ fn onClose(session: ?*anyopaque) void {
     }
 
     std.log.info("[WebSocket] Connection closed for {s} (last={any})", .{ client.user_id, last_connection });
+    if (client.user_id.len > 0) global.free(client.user_id);
+    global.destroy(client);
 }
 
 /// Mark a client logged out (registry removal only — the caller decides the
@@ -526,8 +563,8 @@ fn onClose(session: ?*anyopaque) void {
 pub fn markLoggedOut(client: *WSClient) bool {
     var last_connection = false;
     if (client.is_authenticated and client.user_id.len > 0) {
+        const global = core.getGlobalAllocator();
         lockMutex();
-        defer g_clients_mutex.unlock();
         if (g_clients.getPtr(client.user_id)) |clients| {
             for (clients.items, 0..) |c, i| {
                 if (c == client) {
@@ -537,7 +574,15 @@ pub fn markLoggedOut(client: *WSClient) bool {
                 }
             }
             last_connection = clients.items.len == 0;
+            if (last_connection) {
+                if (g_clients.fetchRemove(client.user_id)) |removed| {
+                    global.free(removed.key);
+                    var list = removed.value;
+                    list.deinit(global);
+                }
+            }
         }
+        g_clients_mutex.unlock();
         client.is_authenticated = false;
     }
     return last_connection;
@@ -712,19 +757,30 @@ pub fn handleWSSubUserOnlineStatus(client: *WSClient, req_id: i32, msg_incr: []c
     };
 
     const allocator = core.getAllocator();
+    const global = core.getGlobalAllocator();
+    defer {
+        for (req.subscribe_user_id) |uid| allocator.free(uid);
+        allocator.free(req.subscribe_user_id);
+        for (req.unsubscribe_user_id) |uid| allocator.free(uid);
+        allocator.free(req.unsubscribe_user_id);
+    }
     lockSubMutex();
     defer g_online_subscribers_mutex.unlock();
 
     if (!g_online_subscribers_initialized) {
-        g_online_subscribers = std.StringHashMap(std.ArrayList([]const u8)).init(allocator);
+        g_online_subscribers = std.StringHashMap(std.ArrayList([]const u8)).init(global);
         g_online_subscribers_initialized = true;
     }
 
     for (req.subscribe_user_id) |target_uid| {
         const entry = g_online_subscribers.getPtr(target_uid) orelse blk: {
+            const key_copy = global.dupe(u8, target_uid) catch break :blk null;
             const new_list = std.ArrayList([]const u8).empty;
-            g_online_subscribers.put(target_uid, new_list) catch break :blk null;
-            break :blk g_online_subscribers.getPtr(target_uid).?;
+            g_online_subscribers.put(key_copy, new_list) catch {
+                global.free(key_copy);
+                break :blk null;
+            };
+            break :blk g_online_subscribers.getPtr(key_copy).?;
         };
         if (entry) |list| {
             var already = false;
@@ -735,7 +791,10 @@ pub fn handleWSSubUserOnlineStatus(client: *WSClient, req_id: i32, msg_incr: []c
                 }
             }
             if (!already) {
-                list.append(allocator, allocator.dupe(u8, client.user_id) catch continue) catch {};
+                const sub_copy = global.dupe(u8, client.user_id) catch continue;
+                list.append(global, sub_copy) catch {
+                    global.free(sub_copy);
+                };
             }
         }
     }
@@ -745,10 +804,17 @@ pub fn handleWSSubUserOnlineStatus(client: *WSClient, req_id: i32, msg_incr: []c
             var i: usize = 0;
             while (i < list.items.len) {
                 if (std.mem.eql(u8, list.items[i], client.user_id)) {
-                    allocator.free(list.items[i]);
+                    global.free(list.items[i]);
                     _ = list.orderedRemove(i);
                 } else {
                     i += 1;
+                }
+            }
+            if (list.items.len == 0) {
+                if (g_online_subscribers.fetchRemove(target_uid)) |removed| {
+                    global.free(removed.key);
+                    var empty = removed.value;
+                    empty.deinit(global);
                 }
             }
         }
@@ -873,16 +939,21 @@ pub fn handleLogin(client: *WSClient, params: std.json.ObjectMap) void {
         model.sendError(client, "Invalid token");
         return;
     };
+    defer {
+        core.getAllocator().free(claims.token);
+        core.getAllocator().free(claims.user_id);
+    }
 
+    const global = core.getGlobalAllocator();
     lockMutex();
     defer g_clients_mutex.unlock();
 
-    const user_id_copy = core.getAllocator().dupe(u8, user_id.string) catch {
+    const user_id_copy = global.dupe(u8, user_id.string) catch {
         model.sendError(client, "Memory error");
         return;
     };
-    const client_user_id = core.getAllocator().dupe(u8, user_id.string) catch {
-        core.getAllocator().free(user_id_copy);
+    const client_user_id = global.dupe(u8, user_id.string) catch {
+        global.free(user_id_copy);
         model.sendError(client, "Memory error");
         return;
     };
@@ -890,17 +961,17 @@ pub fn handleLogin(client: *WSClient, params: std.json.ObjectMap) void {
     const client_list = g_clients.getPtr(user_id_copy) orelse blk: {
         const new_list: std.ArrayList(*WSClient) = .empty;
         g_clients.put(user_id_copy, new_list) catch {
-            core.getAllocator().free(user_id_copy);
-            core.getAllocator().free(client_user_id);
+            global.free(user_id_copy);
+            global.free(client_user_id);
             model.sendError(client, "Memory error");
             return;
         };
         break :blk g_clients.getPtr(user_id_copy).?;
     };
 
-    client_list.append(core.getAllocator(), client) catch {
-        core.getAllocator().free(user_id_copy);
-        core.getAllocator().free(client_user_id);
+    client_list.append(global, client) catch {
+        global.free(user_id_copy);
+        global.free(client_user_id);
         model.sendError(client, "Memory error");
         return;
     };

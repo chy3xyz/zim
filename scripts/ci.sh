@@ -109,6 +109,11 @@ if [ "${RUN_SOAK:-0}" = "1" ]; then
 fi
 kill "$ZIM_PID" 2>/dev/null || true
 wait "$ZIM_PID" 2>/dev/null || true
+if grep -q "error(SafeAllocator)" /tmp/zim-ci-smoke.log; then
+  echo "Smoke memory leak detected — see /tmp/zim-ci-smoke.log"
+  grep -n "error(SafeAllocator)" /tmp/zim-ci-smoke.log | head -10
+  exit 1
+fi
 
 echo "== [6/6] cross-replica fanout (two instances, one PostgreSQL)"
 if ! bash ../scripts/cluster_smoke.sh > /tmp/zim-cluster-smoke.log 2>&1; then
@@ -126,6 +131,12 @@ fi
 if ! bash ../scripts/bus_cluster_smoke.sh > /tmp/zim-bus-cluster-smoke.log 2>&1; then
   echo "Bus cluster smoke failed — see /tmp/zim-bus-cluster-smoke.log"
   tail -40 /tmp/zim-bus-cluster-smoke.log
+  exit 1
+fi
+
+if grep -q "error(SafeAllocator)" /tmp/zim-bus-smoke.log; then
+  echo "Bus smoke memory leak detected — see /tmp/zim-bus-smoke.log"
+  grep -n "error(SafeAllocator)" /tmp/zim-bus-smoke.log | head -10
   exit 1
 fi
 

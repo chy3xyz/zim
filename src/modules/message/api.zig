@@ -11,6 +11,7 @@ pub const SessionType = model.SessionType;
 pub const ContentType = model.ContentType;
 pub const MessageOptions = model.MessageOptions;
 pub const Message = model.Message;
+pub const freeMessage = model.freeMessage;
 pub const MessageSendInput = model.MessageSendInput;
 pub const DayCount = model.DayCount;
 pub const TopEntity = model.TopEntity;

@@ -326,6 +326,11 @@ pub fn setRequestAllocator(a: ?std.mem.Allocator) void {
     g_request_allocator = a;
 }
 
+/// Current thread-local request allocator, if a request/frame arena is active.
+pub fn getRequestAllocator() ?std.mem.Allocator {
+    return g_request_allocator;
+}
+
 // --------------------------------------------
 // Public API: Request-aware service allocator
 // --------------------------------------------

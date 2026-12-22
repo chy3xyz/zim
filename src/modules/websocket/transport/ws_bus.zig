@@ -517,9 +517,17 @@ fn processReq(req: *OwnedReq) void {
         .capture = capbuf,
     };
 
-    model.setPeerCapture(peercap);
-    handler(vclient, req.req_id, req.msg_incr, req.operation_id, req.data);
-    model.setPeerCapture(null);
+    {
+        // Logic workers have no HTTP/WS-fiber request arena: make service
+        // results (message rows, conversation lookups, protobuf scans) land
+        // in this request arena instead of the global allocator.
+        const previous = core.getRequestAllocator();
+        core.setRequestAllocator(a);
+        defer core.setRequestAllocator(previous);
+        model.setPeerCapture(peercap);
+        defer model.setPeerCapture(null);
+        handler(vclient, req.req_id, req.msg_incr, req.operation_id, req.data);
+    }
 
     var frame_wires = a.alloc(CapturedWire, capbuf.frames.items.len) catch return;
     for (capbuf.frames.items, 0..) |f, i| {
