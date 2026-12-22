@@ -34,13 +34,17 @@ const JsConvMsg = struct {
 };
 
 pub fn buildJsConversation(c: conversation_mod.Conversation) JsConvMsg {
-    return buildJsConversationWithUser(c, null, false);
+    return buildJsConversationPrefetched(c, null, false, null, false, null, false);
 }
 
-fn buildJsConversationWithUser(
+fn buildJsConversationPrefetched(
     c: conversation_mod.Conversation,
     prefetched_user: ?user_mod.User,
     user_prefetch_applied: bool,
+    prefetched_msg: ?message_mod.Message,
+    msg_prefetch_applied: bool,
+    prefetched_group: ?group_mod.Group,
+    group_prefetch_applied: bool,
 ) JsConvMsg {
     var msg = JsConvMsg{
         .conversation = dto.conversationToJson(c),
@@ -48,7 +52,9 @@ fn buildJsConversationWithUser(
         .maxSeq = c.max_seq,
         .readSeq = c.has_read_seq,
     };
-    if (message_mod.getMessages(c.conversation_id, 0, 1)) |msgs| {
+    if (msg_prefetch_applied) {
+        if (prefetched_msg) |m| msg.lastMsg = dto.messageToJson(m);
+    } else if (message_mod.getMessages(c.conversation_id, 0, 1)) |msgs| {
         if (msgs.len > 0) msg.lastMsg = dto.messageToJson(msgs[0]);
     } else |_| {}
     if (c.conversation_type == .single) {
@@ -58,7 +64,9 @@ fn buildJsConversationWithUser(
             if (u) |user| msg.user = dto.userToJson(user);
         } else |_| {}
     } else if (c.conversation_type == .group) {
-        if (group_mod.getGroup(c.group_id)) |g| msg.group = dto.groupToJson(g);
+        if (group_prefetch_applied) {
+            if (prefetched_group) |g| msg.group = dto.groupToJson(g);
+        } else if (group_mod.getGroup(c.group_id)) |g| msg.group = dto.groupToJson(g);
     }
     return msg;
 }
@@ -90,6 +98,57 @@ pub fn sendJssdkConversations(ctx: *http.Context, convs: []conversation_mod.Conv
         } else |_| {}
     }
 
+    // Prefetch latest message per conversation in ONE query.
+    var unique_conv_ids = std.ArrayList([]const u8).empty;
+    defer unique_conv_ids.deinit(allocator);
+    var seen_conv_ids = std.StringHashMap(void).init(allocator);
+    defer seen_conv_ids.deinit();
+    for (convs) |c| {
+        if (seen_conv_ids.contains(c.conversation_id)) continue;
+        try seen_conv_ids.put(c.conversation_id, {});
+        try unique_conv_ids.append(allocator, c.conversation_id);
+    }
+
+    var prefetched_msgs: []message_mod.Message = &.{};
+    var msg_prefetch_applied = unique_conv_ids.items.len == 0;
+    var msg_index = std.StringHashMap(usize).init(allocator);
+    defer msg_index.deinit();
+    if (unique_conv_ids.items.len > 0) {
+        if (message_mod.getLatestMessagesByConversationIds(allocator, unique_conv_ids.items)) |loaded| {
+            prefetched_msgs = loaded;
+            for (loaded, 0..) |m, i| {
+                try msg_index.put(m.conversation_id, i);
+            }
+            msg_prefetch_applied = true;
+        } else |_| {}
+    }
+
+    // Prefetch all referenced groups in ONE query.
+    var unique_group_ids = std.ArrayList([]const u8).empty;
+    defer unique_group_ids.deinit(allocator);
+    var seen_group_ids = std.StringHashMap(void).init(allocator);
+    defer seen_group_ids.deinit();
+    for (convs) |c| {
+        if (c.conversation_type != .group) continue;
+        if (seen_group_ids.contains(c.group_id)) continue;
+        try seen_group_ids.put(c.group_id, {});
+        try unique_group_ids.append(allocator, c.group_id);
+    }
+
+    var prefetched_groups: []group_mod.Group = &.{};
+    var group_prefetch_applied = unique_group_ids.items.len == 0;
+    var group_index = std.StringHashMap(usize).init(allocator);
+    defer group_index.deinit();
+    if (unique_group_ids.items.len > 0) {
+        if (group_mod.getGroupsByIds(unique_group_ids.items)) |loaded| {
+            prefetched_groups = loaded;
+            for (loaded, 0..) |g, i| {
+                try group_index.put(g.group_id, i);
+            }
+            group_prefetch_applied = true;
+        } else |_| {}
+    }
+
     var list = std.ArrayList(JsConvMsg).empty;
     defer list.deinit(allocator);
     var unread_total: i64 = 0;
@@ -101,7 +160,27 @@ pub fn sendJssdkConversations(ctx: *http.Context, convs: []conversation_mod.Conv
                 prefetched_user = prefetched_users[i];
             }
         }
-        try list.append(allocator, buildJsConversationWithUser(c, prefetched_user, user_prefetch_applied));
+        var prefetched_msg: ?message_mod.Message = null;
+        if (msg_prefetch_applied) {
+            if (msg_index.get(c.conversation_id)) |i| {
+                prefetched_msg = prefetched_msgs[i];
+            }
+        }
+        var prefetched_group: ?group_mod.Group = null;
+        if (c.conversation_type == .group and group_prefetch_applied) {
+            if (group_index.get(c.group_id)) |i| {
+                prefetched_group = prefetched_groups[i];
+            }
+        }
+        try list.append(allocator, buildJsConversationPrefetched(
+            c,
+            prefetched_user,
+            user_prefetch_applied,
+            prefetched_msg,
+            msg_prefetch_applied,
+            prefetched_group,
+            group_prefetch_applied,
+        ));
     }
     return sendOk(ctx, .{ .unreadCount = unread_total, .conversations = list.items });
 }

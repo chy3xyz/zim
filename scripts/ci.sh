@@ -151,4 +151,11 @@ if ! bash ../scripts/rtc_sfu_smoke.sh > /tmp/zim-rtc-sfu-smoke.log 2>&1; then
   exit 1
 fi
 
+echo "== [12/12] perf smoke (single + group, isolated)"
+if ! bash ../scripts/perf_smoke.sh > /tmp/zim-perf-smoke.log 2>&1; then
+  echo "Perf smoke failed — see /tmp/zim-perf-smoke.log"
+  tail -40 /tmp/zim-perf-smoke.log
+  exit 1
+fi
+
 echo "== CI PASS (all gates green)"

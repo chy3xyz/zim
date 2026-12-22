@@ -130,6 +130,30 @@ Parse next to `config/service.zig:264-270`; `${ZIM_SHARDS}` etc. expand through 
 3. Smokes: `scripts/ci.sh` [6/6] + `sdk_smoke` against 2-shard + 1-replica config in a new CI job; existing single-primary job unchanged (regression gate).
 4. Benchmark: `scripts/load_test.py` at 1/2/4 shards, same host; report msg/s, p50/p99, `zent_pool_*{shard=...}`; expect ≈S× send throughput, flat-to-worse conversation-list latency (fan-out × S).
 
+## 5a. Status — Phase 1a foundation shipped (Phase 126)
+
+Done (default off; `replica_conninfo == ""` keeps today's primary-only path):
+- `[database] replica_conninfo` (libpq conninfo for one streaming replica),
+  `replica_sticky_ms` (1000), `replica_lsn_wait_ms` (0),
+  `replica_on_error` (`fallback_primary` default; `fail` | `retry_other_replica`).
+  Parsed in INI + legacy config paths; docker.yaml/env example documented.
+- `src/zent_db.zig`: optional replica `ConnPool(PostgresDriver)` via
+  `PostgresDriver.connect(alloc, conninfo)` + `ReadWritePool` (zent v0.99.5);
+  non-fatal startup (unreachable replica logs `zent_replica_init_failed` and
+  stays primary-only); `getReadDriver()`, `noteWrite()`, `replicaEnabled()`;
+  labeled `zent_replica{role="replica",replica="0"}` metrics rendered by
+  `prometheusText`; clean deinit.
+- Test: default path `getReadDriver()` returns primary and executes `SELECT 1`
+  (135→136 total tests).
+
+Still to do before reads actually use replicas (Phase 1b): migrate chosen
+read-only call sites to `getReadDriver()`, call `noteWrite()` after every
+primary write that should arm the sticky window / LSN wait (message send,
+conversation updates, office/friend/group writes), decide `lsn_wait_ms`
+(default 0), `/ready` probe policy (`probeReplicas`), and a CI job with a real
+streaming replica (PostgreSQL 17 primary:5434/replica:5433 as in zent's
+integration-rw job). Cross-instance forceLogout/token parse stays on primary.
+
 ## 6. Phased rollout
 - **Phase 0 — refactor, zero behaviour change**: key-aware accessors with S=1; thread explicit keys through message/conversation/group/friend/user/rtc persistence; convert legacy reads of Phase-2 tables to zent; per-pool metrics bridge. Gate: 132/132 tests, `ci.sh` 11 gates, benchmark parity.
 - **Phase 1 — read replicas (single shard)**: `ReadWritePool` around the existing pool; route read-only endpoints (conversation list, message history, office reads, jssdk) via `getDriverForKeyRead`; keep auth_tokens/login on primary until `lsn_wait_ms` is validated (token cache 10s TTL; cross-instance forceLogout relies on fresh DB reads). `replica_dsn` empty by default. Gain: read endpoints scale.

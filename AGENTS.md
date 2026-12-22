@@ -1247,6 +1247,56 @@ Edit `config/config.yaml`:
 - 文档：`docs/benchmark.md` Phase 125、CHANGELOG Unreleased、`docs/competitive-analysis.md`
   单实例吞吐更新、AGENTS/completeness
 
+## Phase 126: 第三波 swarm — 批量读 + CI 性能冒烟门禁 + zent 只读副本基础
+
+- **并行产出**（3 个子代理 + 主线程）：
+  - **批量读去 N+1**（message/group 持久化 + jssdk/group handler）：
+    * `message.getLatestMessagesByConversationIds(allocator, conv_ids)`：单条
+      `SELECT DISTINCT ON (conversation_id) ... WHERE conversation_id IN ($1..) ORDER BY
+      conversation_id, seq DESC`（同 29 列、`parseMessageRow`；语义同 `getLatest` 含
+      非历史消息）
+    * `group.getGroupsByIds(ids)`（同 getJoinedGroups 18 列含 COUNT 尾列 +
+      `parseGroupRow`）；`group.getMembersByGroupIds(allocator, group_ids)`（同
+      getMembers 13 列，`ORDER BY group_id, role_level, join_time`）
+    * `jssdk.sendJssdkConversations`：一次批量预取最新消息 + 一次批量预取群资料
+      （+ Phase 125 用户预取），构建时用 map 命中；批失败回退原单查；公共
+      `buildJsConversation` 保持原签名/行为
+    * `group.handleGetIncrementalGroupMembersBatch` 的 `groupIDs` 回退分支：
+      `ensureGroupMember` 授权循环保留，成员列表改为一次 `getMembersByGroupIds`
+      并按请求 group_ids 顺序分桶追加（批失败=空，等价原 `catch continue`）
+  - **CI 性能冒烟门禁**：新增 `scripts/perf_smoke.sh`（复用 bench_http，SKIP_BUILD=1
+    默认，隔离端口 10200/10201；单聊 16 用户/5s/2 线程、群聊 12 用户/4s/2 线程；
+    python 解析 summary 断言 errors==0、sent 下限、ops_per_sec>0、ws ok 下限，宽松阈值
+    防慢 runner 误报）；`scripts/ci.sh` 新增 `[12/12] perf smoke`；GitHub workflow
+    `test` job 增步骤 `Perf smoke (single + group)`（timeout 8min）
+  - **zent 只读副本 Phase 1a 基础**（zent_db + config + deploy 配置）：
+    * `[database] replica_conninfo`（libpq conninfo，空=关闭）/ `replica_sticky_ms`
+      (1000) / `replica_lsn_wait_ms` (0) / `replica_on_error`
+      (`fallback_primary`|`fail`|`retry_other_replica`)；INI + legacy 解析；
+      config.yaml 注释、docker.yaml `${?ZIM_REPLICA_*}`、env 示例
+    * `zent_db`：`ReplicaConnectCtx` + `PostgresDriver.connect(alloc, conninfo)` 构造
+      第二 `ConnPool`（同主池选项/独立 metrics Bridge）→ `ReadWritePool`（zent
+      v0.99.5）；初始化失败非致命（清理 + `zent_replica_init_failed`，保持单主）；
+      `getReadDriver() error{ReplicaUnavailable}!?Driver`（无副本=主池；
+      `ok` 语义见 sharding-plan）、`noteWrite()`、`replicaEnabled()`；`deinit` 调用
+      `rw.deinit()`/副本池/ctx 释放；`prometheusText` 追加
+      `writePrometheusLabeled(pool="zent_replica", role="replica", replica=0)`
+  - **测试**：新增 `zent_db: read driver falls back to primary when no replica is
+    configured`（无副本地确认 + `noteWrite` no-op + SELECT 1）；新增 batch reads
+    集成测试（两会话最新消息批量、两群批量+member_count/create_time、批量成员 5、
+    `/group/get_incremental_group_members_batch` groupIDs 回退 HTTP 契约）
+- **验证**：
+  - `zig build test --summary all` **136/136 通过、0 泄漏**
+  - `scripts/perf_smoke.sh`（当前 Debug 二进制）：single `sent=1169 errors=0
+    ops/s=233.5 p99=17.35ms ws_ok=16`；group `sent=235 errors=0 ops/s=58.5
+    p99=38.19ms ws_ok=12` → PASS
+  - `scripts/ci.sh` **十二门禁全绿**；GitHub CI（见提交）
+- **Phase 1b 待办**（docs/zent-sharding-plan.md §5a）：选读路径调用
+  `getReadDriver()`、主写路径补 `noteWrite()`、真实 streaming replica CI job、
+  `/ready` 的 `probeReplicas` 策略；当前默认关闭零行为变化
+- 文档：AGENTS/CHANGELOG/docs/zent-sharding-plan §5a/docs/deployment.md 配置表/
+  docs/completeness.md
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

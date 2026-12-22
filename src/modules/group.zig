@@ -67,6 +67,14 @@ pub fn getGroupMembers(group_id: []const u8) ![]GroupMember {
     return g_service.?.getGroupMembers(group_id);
 }
 
+pub fn getGroupsByIds(ids: []const []const u8) ![]Group {
+    return g_service.?.getGroupsByIds(ids);
+}
+
+pub fn getMembersByGroupIds(allocator: std.mem.Allocator, group_ids: []const []const u8) ![]GroupMember {
+    return g_service.?.getMembersByGroupIds(allocator, group_ids);
+}
+
 pub fn getMemberIds(group_id: []const u8) ![]const []const u8 {
     return g_service.?.getMemberIds(group_id);
 }

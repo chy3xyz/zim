@@ -554,9 +554,22 @@ pub fn handleGetIncrementalGroupMembersBatch(ctx: *http.Context, _: *GatewayRout
     for (group_ids) |gid| try ensureGroupMember(ctx, gid);
     var all_members = std.ArrayList(group_mod.GroupMember).empty;
     defer all_members.deinit(allocator);
+    const batched_members: []const group_mod.GroupMember = group_mod.getMembersByGroupIds(allocator, group_ids) catch &[_]group_mod.GroupMember{};
+    var member_buckets = std.StringHashMap(std.ArrayList(group_mod.GroupMember)).init(allocator);
+    defer {
+        var bucket_it = member_buckets.iterator();
+        while (bucket_it.next()) |entry| entry.value_ptr.deinit(allocator);
+        member_buckets.deinit();
+    }
+    for (batched_members) |m| {
+        const entry = try member_buckets.getOrPut(m.group_id);
+        if (!entry.found_existing) entry.value_ptr.* = std.ArrayList(group_mod.GroupMember).empty;
+        try entry.value_ptr.append(allocator, m);
+    }
     for (group_ids) |gid| {
-        const members = group_mod.getGroupMembers(gid) catch continue;
-        for (members) |m| try all_members.append(allocator, m);
+        if (member_buckets.get(gid)) |members| {
+            try all_members.appendSlice(allocator, members.items);
+        }
     }
     return sendOk(ctx, .{
         .version = helpers.syncVersion(),

@@ -55,6 +55,15 @@ pub const GroupService = struct {
         return self.pers.getMembers(core.getAllocator(), group_id);
     }
 
+    pub fn getGroupsByIds(self: *GroupService, ids: []const []const u8) ![]model.Group {
+        return self.pers.getGroupsByIds(ids);
+    }
+
+    pub fn getMembersByGroupIds(self: *GroupService, allocator: std.mem.Allocator, group_ids: []const []const u8) ![]model.GroupMember {
+        _ = allocator;
+        return self.pers.getMembersByGroupIds(core.getAllocator(), group_ids);
+    }
+
     pub fn getMemberIds(self: *GroupService, group_id: []const u8) ![]const []const u8 {
         return self.pers.getMemberIds(group_id);
     }

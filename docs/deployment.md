@@ -67,6 +67,7 @@ secret: "${?ZIM_ADMIN_SECRET}"
 | | `instance_id` | 每个副本唯一；空则本进程生成 |
 | `[metrics]` | `token` | 非空时 `/metrics` 需要 `Authorization: Bearer` |
 | `[admin]` | `secret` | 管理凭据引导源：`/admin/login`、`/auth/get_admin_token` 与内置 `admin` 账号口令共用；管理端点本身自 Phase 121 起仅认 admin token（`X-Admin-Secret` 已弃用并忽略）；**与 `[jwt] secret` 分开设置**（空 = 回退 JWT secret，启动告警） |
+| `[database]` | `replica_conninfo` / `replica_sticky_ms` / `replica_lsn_wait_ms` / `replica_on_error` | 可选只读副本（libpq conninfo，空=关闭保持单主）；`ReadWritePool` + `getReadDriver()/noteWrite()` 基础设施已就绪（Phase 126，读调用点迁移 Phase 1b）；sticky 默认 1000ms，LSN 等待默认 0，副本全故障默认 `fallback_primary`；副本不可达不阻塞启动 |
 | `[gateway]` | `cors_origins` | CORS 允许来源：`"*"`（默认）或逗号分隔的精确 origin；白名单模式仅回显匹配 Origin + `Vary: Origin`，其它预检返回 403 |
 | `[auth]` | `ip_rate_limit` / `ip_rate_window_seconds` | 凭据端点（注册/发码/验码/改密）按客户端 IP 共享的固定窗口限流（默认 60 次 / 60 秒；0 关闭；超限返回 errCode 429）；直连部署无代理头时回退 TCP 对端地址 |
 | `[bot]` | `enabled` / `timeout_ms` / `max_reply_chars` / `workers` | 自托管 bot 代理（`/agent/*`）：进程内监听发给 `bot_` 账号的单聊/群 @ 消息，调用代理配置的 OpenAI 兼容 `/chat/completions` 并以机器人账号回复 |

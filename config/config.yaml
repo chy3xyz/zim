@@ -6,6 +6,16 @@ user: n0x
 password: ""
 max_conns: 20
 min_conns: 5
+# Optional streaming read replica (libpq conninfo, e.g.
+# "host=10.0.0.2 port=5432 dbname=zim user=zim password=..."). Empty =
+# primary-only (default; zero behavior change).
+# replica_conninfo: ""
+# Read-your-writes sticky window on the primary after a local write (ms).
+# replica_sticky_ms: 1000
+# After a write, wait up to this many ms for replica replay (0 = off).
+# replica_lsn_wait_ms: 0
+# Replica outage policy: fallback_primary | fail | retry_other_replica.
+# replica_on_error: "fallback_primary"
 
 [gateway]
 host: 0.0.0.0

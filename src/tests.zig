@@ -6695,3 +6695,106 @@ test "auth hardening: credential endpoints share the per-IP 429 gate" {
     try std.testing.expect(std.mem.indexOf(u8, other.body, "too many requests") == null);
     try std.testing.expect(std.mem.indexOf(u8, other.body, "\"valid\":false") != null);
 }
+
+// ============================================================
+// Phase 1a read replica foundation: primary-only default path
+// ============================================================
+
+test "zent_db: read driver falls back to primary when no replica is configured" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const zent_db = @import("zent_db.zig");
+    if (zent_db.getDriver() == null) return;
+    // config/config.yaml ships no replica_conninfo -> primary-only.
+    try std.testing.expect(!zent_db.replicaEnabled());
+    zent_db.noteWrite();
+    const drv = (try zent_db.getReadDriver()) orelse return error.TestUnexpectedResult;
+    _ = try drv.exec("SELECT 1", &.{});
+}
+
+test "batch reads: latest messages per conversation + groups/members by ids" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const message_mod = @import("modules/message.zig");
+    const group_mod = @import("modules/group.zig");
+    const auth_mod = @import("modules/auth.zig");
+    const arena = ctx.arena_ptr.allocator();
+
+    const a = try ctx.register("batch_a");
+    const b = try ctx.register("batch_b");
+    const c = try ctx.register("batch_c");
+    try ctx.makeFriends(a, b);
+    try ctx.makeFriends(a, c);
+
+    const m1 = try message_mod.sendMessage(.{ .send_id = a, .recv_id = b, .session_type = .single, .content_type = .text, .content = "first" });
+    _ = m1;
+    const m2 = try message_mod.sendMessage(.{ .send_id = a, .recv_id = b, .session_type = .single, .content_type = .text, .content = "second" });
+    const m3 = try message_mod.sendMessage(.{ .send_id = a, .recv_id = c, .session_type = .single, .content_type = .text, .content = "third" });
+
+    const latest = try message_mod.getLatestMessagesByConversationIds(arena, &.{ m2.conversation_id, m3.conversation_id });
+    try std.testing.expectEqual(@as(usize, 2), latest.len);
+    var saw_second = false;
+    var saw_third = false;
+    for (latest) |m| {
+        if (std.mem.eql(u8, m.conversation_id, m2.conversation_id)) {
+            try std.testing.expectEqualStrings("second", m.content);
+            saw_second = true;
+        }
+        if (std.mem.eql(u8, m.conversation_id, m3.conversation_id)) {
+            try std.testing.expectEqualStrings("third", m.content);
+            saw_third = true;
+        }
+    }
+    try std.testing.expect(saw_second and saw_third);
+
+    const g1 = try std.fmt.allocPrint(arena, "batch_g1_{d}", .{ctx.suffix});
+    const g2 = try std.fmt.allocPrint(arena, "batch_g2_{d}", .{ctx.suffix});
+    _ = try group_mod.createGroup(.{ .group_id = g1, .group_name = "Batch G1", .creator_user_id = a, .member_user_ids = &.{b} });
+    _ = try group_mod.createGroup(.{ .group_id = g2, .group_name = "Batch G2", .creator_user_id = a, .member_user_ids = &.{ b, c } });
+    defer {
+        _ = group_mod.dismissGroup(g2) catch {};
+        _ = group_mod.dismissGroup(g1) catch {};
+    }
+
+    const groups = try group_mod.getGroupsByIds(&.{ g1, g2 });
+    try std.testing.expectEqual(@as(usize, 2), groups.len);
+    var g1_count: u32 = 0;
+    var g2_count: u32 = 0;
+    for (groups) |g| {
+        if (std.mem.eql(u8, g.group_id, g1)) {
+            g1_count = g.member_count;
+            try std.testing.expect(g.create_time > 1_000_000_000);
+        }
+        if (std.mem.eql(u8, g.group_id, g2)) g2_count = g.member_count;
+    }
+    try std.testing.expectEqual(@as(u32, 2), g1_count);
+    try std.testing.expectEqual(@as(u32, 3), g2_count);
+
+    const all_members = try group_mod.getMembersByGroupIds(arena, &.{ g1, g2 });
+    try std.testing.expectEqual(@as(usize, 5), all_members.len);
+
+    // groupIDs fallback of the incremental batch endpoint now uses one member
+    // query while preserving authorization + requested group ordering.
+    const tok_a = try auth_mod.loginWithPassword(a, "test1234", 1);
+    var kit_arena = std.heap.ArenaAllocator.init(allocator);
+    defer kit_arena.deinit();
+    var holder = try buildTestServer(kit_arena.allocator());
+    defer {
+        holder.catalog.deinit();
+        holder.server.deinit();
+    }
+    const body = try std.fmt.allocPrint(arena, "{{\"userID\":\"{s}\",\"groupIDs\":[\"{s}\",\"{s}\"]}}", .{ a, g2, g1 });
+    var resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/group/get_incremental_group_members_batch", .{
+        .body = body,
+        .headers = &.{.{ "token", tok_a.token }},
+    });
+    defer resp.deinit(kit_arena.allocator());
+    try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"errCode\":0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, resp.body, "\"members\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, resp.body, b) != null);
+    try std.testing.expect(std.mem.indexOf(u8, resp.body, c) != null);
+}

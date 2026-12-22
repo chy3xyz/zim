@@ -119,6 +119,13 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   失败 abort 并重抛；小文件单 PUT 路径不变；part_size 不可达时本地规则兜底。
   Dart 单测 +5（fake transport 全链路/失败 abort/小文件不触发/本地规则 + loopback
   HTTP 线形状），media_upload 29/29、zim_sdk 全量 76 过。
+- **第三波：批量读 + CI 性能门禁 + 只读副本基础** ✅（Phase 126）：
+  JSSDK 最新消息/群资料批量预取（`getLatestMessagesByConversationIds` DISTINCT ON、
+  `getGroupsByIds`），群增量 `groupIDs` 回退成员批量查询 `getMembersByGroupIds`；
+  `scripts/perf_smoke.sh`（单聊+群聊隔离 0 错误/吞吐断言）接入 ci.sh `[12/12]` 与
+  GitHub Actions test job；zent 只读副本 Phase 1a（`[database] replica_*` 配置、
+  `ReadWritePool` + `getReadDriver/noteWrite/replicaEnabled`、labeled replica 指标，
+  默认关闭零行为变化）；136/136 测试。
 - **第二波热/读路径优化** ✅（Phase 125）：token 请求内缓存（每请求解析 2→1）、
   bot 非 bot_ 负载跳过解析、去每消息事件日志；群发送校验 3→1 查询、扇出/推送
   轻量 getMemberIds；会话列表 std.mem.sort + 群+人数单查询；好友指定资料批量

@@ -268,6 +268,10 @@ fn applyYaml(allocator: std.mem.Allocator, content: []const u8, cfg: *model.Conf
     if (map.get("database.password")) |v| cfg.database.password = try dupeStr(allocator, v);
     if (map.get("database.max_conns")) |v| cfg.database.max_conns = parseUInt(u32, v, cfg.database.max_conns);
     if (map.get("database.min_conns")) |v| cfg.database.min_conns = parseUInt(u32, v, cfg.database.min_conns);
+    if (map.get("database.replica_conninfo")) |v| cfg.database.replica_conninfo = try dupeStr(allocator, v);
+    if (map.get("database.replica_sticky_ms")) |v| cfg.database.replica_sticky_ms = parseUInt(u32, v, cfg.database.replica_sticky_ms);
+    if (map.get("database.replica_lsn_wait_ms")) |v| cfg.database.replica_lsn_wait_ms = parseUInt(u32, v, cfg.database.replica_lsn_wait_ms);
+    if (map.get("database.replica_on_error")) |v| cfg.database.replica_on_error = try dupeStr(allocator, v);
 
     if (map.get("gateway.host")) |v| cfg.gateway.host = try dupeStr(allocator, v);
     if (map.get("gateway.http_port")) |v| cfg.gateway.http_port = parseUInt(u16, v, cfg.gateway.http_port);
@@ -376,6 +380,10 @@ fn applyLegacy(allocator: std.mem.Allocator, c: []const u8, cfg: *model.Config) 
     if (parseString(c, "name:", "database")) |v| cfg.database.name = try dupeStr(allocator, v);
     if (parseString(c, "user:", "database")) |v| cfg.database.user = try dupeStr(allocator, v);
     if (parseString(c, "password:", "database")) |v| cfg.database.password = try dupeStr(allocator, v);
+    if (parseString(c, "replica_conninfo:", "database")) |v| cfg.database.replica_conninfo = try dupeStr(allocator, v);
+    if (parseString(c, "replica_sticky_ms:", "database")) |v| cfg.database.replica_sticky_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.database.replica_sticky_ms;
+    if (parseString(c, "replica_lsn_wait_ms:", "database")) |v| cfg.database.replica_lsn_wait_ms = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.database.replica_lsn_wait_ms;
+    if (parseString(c, "replica_on_error:", "database")) |v| cfg.database.replica_on_error = try dupeStr(allocator, v);
 
     if (parseString(c, "http_port:", "gateway")) |v| {
         cfg.gateway.http_port = std.fmt.parseInt(u16, std.mem.trim(u8, v, " \t\r\n"), 10) catch cfg.gateway.http_port;

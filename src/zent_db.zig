@@ -19,8 +19,10 @@
 
 const std = @import("std");
 const zent = @import("zent");
+const core = @import("core");
 const schemas = @import("zent_schemas.zig");
 const db_mod = @import("modules/db_postgres.zig");
+const config_mod = @import("modules/config.zig");
 
 const graph = zent.codegen.graph.buildGraph(schemas.all);
 pub const ClientType = zent.codegen.client.Client(graph.types);
@@ -28,6 +30,7 @@ pub const ClientType = zent.codegen.client.Client(graph.types);
 pub const schema_infos = graph.types;
 
 const Pool = zent.sql_pool.ConnPool(zent.sql_postgres.PostgresDriver);
+const RwPool = zent.sql_read_write_pool.ReadWritePool(zent.sql_postgres.PostgresDriver);
 
 const ConnectCtx = struct {
     host: []u8,
@@ -36,6 +39,19 @@ const ConnectCtx = struct {
     user: []u8,
     password: []u8,
 };
+
+/// Optional streaming replica connection context: `PostgresDriver.connect`
+/// takes a single libpq conninfo string (vs. `connectDb`'s keyword/value
+/// arrays used for the primary). Duplicated at init so config hot-reload
+/// cannot dangle the pool's reconnect context.
+const ReplicaConnectCtx = struct {
+    conninfo: []u8,
+};
+
+fn connectReplica(ctx: ?*anyopaque, alloc: std.mem.Allocator) anyerror!zent.sql_postgres.PostgresDriver {
+    const c: *const ReplicaConnectCtx = @ptrCast(@alignCast(ctx.?));
+    return zent.sql_postgres.PostgresDriver.connect(alloc, c.conninfo);
+}
 
 var g_pool: ?*Pool = null;
 var g_connect_ctx: ?*ConnectCtx = null;
@@ -46,6 +62,104 @@ var g_initialized = false;
 /// counters rendered by `prometheusText`. Global so pool callbacks keep a
 /// stable context pointer.
 var g_pool_metrics: zent.sql_pool_metrics.Bridge = .{};
+/// Optional single streaming read replica (Phase 1a of the read-replica plan,
+/// docs/zent-sharding-plan.md). All null/empty when `[database]
+/// replica_conninfo` is unset (the default), so the primary-only path is
+/// byte-for-byte the pre-replica behavior.
+var g_replica_pool: ?*Pool = null;
+var g_replica_connect_ctx: ?*ReplicaConnectCtx = null;
+/// `ReadWritePool` borrows its `read_pools` slice — keep the backing array
+/// global so the slice outlives `setupReplica`.
+var g_replica_read_pools: [1]*Pool = undefined;
+var g_rw: ?RwPool = null;
+/// Separate bridge for the replica pool; primary metrics keep their existing
+/// unlabeled `pool="zent"` series.
+var g_replica_bridge: zent.sql_pool_metrics.Bridge = .{};
+
+fn logReplicaInitFailed(err: anyerror, stage: []const u8) void {
+    core.logJson(.{
+        .event = "zent_replica_init_failed",
+        .stage = stage,
+        .err = @errorName(err),
+    });
+}
+
+fn parseOnReplicaError(value: []const u8) zent.sql_read_write_pool.OnReplicaError {
+    const trimmed = std.mem.trim(u8, value, " \t\r\n\"'");
+    if (std.mem.eql(u8, trimmed, "fail")) return .fail;
+    if (std.mem.eql(u8, trimmed, "retry_other_replica")) return .retry_other_replica;
+    // "fallback_primary", empty, or unknown → safe default.
+    return .fallback_primary;
+}
+
+/// Build the optional replica pool + ReadWritePool. Non-fatal: any failure
+/// cleans up its partial allocations, logs `zent_replica_init_failed`, and
+/// leaves the process on the primary-only path (`g_rw == null`).
+fn setupReplica(allocator: std.mem.Allocator, primary_pool: *Pool, max_connections: u32) void {
+    const db_cfg = config_mod.getConfig().database;
+    if (db_cfg.replica_conninfo.len == 0) return;
+
+    const rctx = allocator.create(ReplicaConnectCtx) catch |err| {
+        logReplicaInitFailed(err, "connect_ctx");
+        return;
+    };
+    const conninfo = allocator.dupe(u8, db_cfg.replica_conninfo) catch |err| {
+        allocator.destroy(rctx);
+        logReplicaInitFailed(err, "conninfo");
+        return;
+    };
+    rctx.* = .{ .conninfo = conninfo };
+
+    const rpool = allocator.create(Pool) catch |err| {
+        allocator.free(rctx.conninfo);
+        allocator.destroy(rctx);
+        logReplicaInitFailed(err, "pool");
+        return;
+    };
+    rpool.* = Pool.init(allocator, .{
+        .min_connections = 1,
+        .max_connections = max_connections,
+        .health_check_on_borrow = false,
+        // Same defaults/policy as the primary pool: statement_cache and
+        // reset_session_on_release stay at zent v0.99.5 defaults; queue up to
+        // 2 s on saturation; same connect retry budget.
+        .max_wait_ms = 2000,
+        .connect_ctx = rctx,
+        .connectCtx = connectReplica,
+        .max_retries = 4,
+        .retry_backoff_ms = 5,
+        .metrics = g_replica_bridge.metrics(Pool.Metrics),
+    }) catch |err| {
+        allocator.destroy(rpool);
+        allocator.free(rctx.conninfo);
+        allocator.destroy(rctx);
+        logReplicaInitFailed(err, "pool_init");
+        return;
+    };
+
+    g_replica_read_pools[0] = rpool;
+    g_rw = RwPool.init(allocator, primary_pool, g_replica_read_pools[0..], .{
+        .sticky_ms = db_cfg.replica_sticky_ms,
+        .lsn_wait_ms = db_cfg.replica_lsn_wait_ms,
+        .on_replica_error = parseOnReplicaError(db_cfg.replica_on_error),
+    }) catch |err| {
+        g_replica_read_pools[0] = undefined;
+        rpool.deinit();
+        allocator.destroy(rpool);
+        allocator.free(rctx.conninfo);
+        allocator.destroy(rctx);
+        logReplicaInitFailed(err, "read_write_pool");
+        return;
+    };
+    g_replica_pool = rpool;
+    g_replica_connect_ctx = rctx;
+    core.logJson(.{
+        .event = "zent_replica_ready",
+        .sticky_ms = db_cfg.replica_sticky_ms,
+        .lsn_wait_ms = db_cfg.replica_lsn_wait_ms,
+        .on_error = @tagName(parseOnReplicaError(db_cfg.replica_on_error)),
+    });
+}
 
 pub fn init(
     allocator: std.mem.Allocator,
@@ -80,7 +194,7 @@ pub fn init(
     // concurrent senders. Keep it a quarter of the legacy pool and cap it:
     // total per instance = max_conns + zent_max, which must stay below
     // PostgreSQL max_connections / replica count.
-    const cfg_max = @import("modules/config.zig").getConfig().database.max_conns;
+    const cfg_max = config_mod.getConfig().database.max_conns;
     const zent_max: u32 = @min(@max(cfg_max / 2, 8), 16);
     pool.* = try Pool.init(allocator, .{
         .min_connections = 1,
@@ -113,6 +227,9 @@ pub fn init(
     g_client = zent.codegen.client.makeClient(graph.types, allocator, pool.asDriver());
     g_allocator = allocator;
     g_initialized = true;
+    // Optional read replica (Phase 1a). Self-contained and non-fatal: on any
+    // failure the helper logs and cleans up, leaving the primary-only path.
+    setupReplica(allocator, pool, zent_max);
 }
 
 /// Legacy-executor adapter: wraps a zent Driver behind the db_postgres
@@ -205,6 +322,22 @@ pub const TxClientType = zent.codegen.client.TxClient(schema_infos);
 
 pub fn deinit() void {
     if (!g_initialized) return;
+    if (g_rw) |*rw| {
+        rw.deinit();
+        g_rw = null;
+    }
+    if (g_replica_pool) |rp| {
+        rp.deinit();
+        g_allocator.destroy(rp);
+        g_replica_pool = null;
+    }
+    if (g_replica_connect_ctx) |c| {
+        g_allocator.free(c.conninfo);
+        g_allocator.destroy(c);
+        g_replica_connect_ctx = null;
+    }
+    g_replica_read_pools = undefined;
+    g_replica_bridge = .{};
     g_pool.?.deinit();
     g_allocator.destroy(g_pool.?);
     const c = g_connect_ctx.?;
@@ -226,6 +359,15 @@ pub fn prometheusText(allocator: std.mem.Allocator) ![]u8 {
     var aw: std.Io.Writer.Allocating = .init(allocator);
     errdefer aw.deinit();
     try g_pool_metrics.writePrometheus(&aw.writer, "zent", g_pool.?.stats());
+    if (g_replica_pool) |rp| {
+        // Labeled scrape (zent issue #7): role/replica distinguish the replica
+        // pool's series from the primary's unlabeled `pool="zent"` series.
+        try g_replica_bridge.writePrometheusLabeled(&aw.writer, .{
+            .pool = "zent_replica",
+            .role = "replica",
+            .replica = 0,
+        }, rp.stats());
+    }
     return aw.toOwnedSlice();
 }
 
@@ -238,6 +380,32 @@ pub fn getClient() ?*ClientType {
 /// keeping the SQL itself (see docs/zent-migration.md).
 pub fn getDriver() ?zent.sql_driver.Driver {
     return if (g_initialized) g_pool.?.asDriver() else null;
+}
+
+/// Read-side driver for replica-aware callers. With a replica configured this
+/// routes through `ReadWritePool.read()`: replica outside the sticky window,
+/// primary inside it (or on fallback policy when all replicas are unhealthy),
+/// and `error.ReplicaUnavailable` under the `.fail` policy. Without a replica
+/// it returns the primary driver, identical to `getDriver()`. Null when the
+/// ORM layer is not initialized.
+pub fn getReadDriver() error{ReplicaUnavailable}!?zent.sql_driver.Driver {
+    if (!g_initialized) return null;
+    if (g_rw) |*rw| return try rw.read();
+    return g_pool.?.asDriver();
+}
+
+/// Mark that a write happened on the primary: subsequent `read()` calls stick
+/// to the primary for `replica_sticky_ms` and (when `replica_lsn_wait_ms > 0`)
+/// record the primary WAL replay position for replica catch-up waits. No-op
+/// when no replica is configured.
+pub fn noteWrite() void {
+    if (g_rw) |*rw| rw.noteWrite();
+}
+
+/// True when the optional read replica is configured and its `ReadWritePool`
+/// initialized successfully.
+pub fn replicaEnabled() bool {
+    return g_rw != null;
 }
 
 pub fn getAllocator() std.mem.Allocator {

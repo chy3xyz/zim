@@ -42,6 +42,9 @@ pub fn getMessages(conversation_id: []const u8, offset: i64, limit: i64) ![]Mess
 pub fn getLatestMessage(conversation_id: []const u8) !?Message {
     return root.getService().pers.getLatest(conversation_id);
 }
+pub fn getLatestMessagesByConversationIds(allocator: std.mem.Allocator, conv_ids: []const []const u8) ![]Message {
+    return root.getService().pers.getLatestByConversationIds(allocator, conv_ids);
+}
 pub fn getMessagesBySeqRange(conversation_id: []const u8, begin_seq: i64, end_seq: i64, limit: i64, ascending: bool) ![]Message {
     return root.getService().getMessagesBySeqRange(conversation_id, begin_seq, end_seq, limit, ascending);
 }

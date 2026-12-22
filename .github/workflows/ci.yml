@@ -141,6 +141,15 @@ jobs:
           # RTC media plane: fake LiveKit SFU harness (tokens + webhooks).
           bash ../scripts/rtc_sfu_smoke.sh
 
+      - name: Perf smoke (single + group)
+        # Isolated benchmark instances on ports 10200/10201 (bench_http.sh);
+        # reuses the binary built above via SKIP_BUILD=1.
+        timeout-minutes: 8
+        working-directory: src
+        env:
+          SKIP_BUILD: "1"
+        run: bash ../scripts/perf_smoke.sh
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30

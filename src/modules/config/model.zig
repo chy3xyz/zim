@@ -6,6 +6,15 @@ pub const DatabaseConfig = struct {
     password: []const u8,
     max_conns: u32,
     min_conns: u32,
+    /// Optional streaming replica libpq conninfo, e.g.
+    /// "host=10.0.0.2 port=5432 dbname=zim user=zim password=...". Empty = no replica.
+    replica_conninfo: []const u8 = "",
+    /// Read-your-writes sticky window on the primary after a local write (ms).
+    replica_sticky_ms: u32 = 1000,
+    /// After noteWrite, wait up to this many ms for replica apply (0 = off).
+    replica_lsn_wait_ms: u32 = 0,
+    /// "fallback_primary" | "fail" | "retry_other_replica".
+    replica_on_error: []const u8 = "fallback_primary",
 };
 
 pub const GatewayConfig = struct {

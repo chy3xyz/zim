@@ -10,6 +10,12 @@ user: zim
 password: "${ZIM_DB_PASSWORD}"
 max_conns: 20
 min_conns: 5
+# Optional streaming read replica (libpq conninfo). Unset/empty = primary-only.
+# Empty numeric env values keep the defaults (1000 / 0).
+replica_conninfo: "${?ZIM_REPLICA_CONNINFO}"
+replica_sticky_ms: "${?ZIM_REPLICA_STICKY_MS}"
+replica_lsn_wait_ms: "${?ZIM_REPLICA_LSN_WAIT_MS}"
+replica_on_error: "${?ZIM_REPLICA_ON_ERROR}"
 
 [gateway]
 host: 0.0.0.0

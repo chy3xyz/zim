@@ -263,6 +263,55 @@ pub const GroupPersistence = struct {
         return list.toOwnedSlice(self.allocator);
     }
 
+    /// Members of multiple groups in ONE query. Ordered by group_id then the
+    /// same role/join ordering as `getMembers`; callers bucket by group_id.
+    pub fn getMembersByGroupIds(self: *GroupPersistence, allocator: std.mem.Allocator, group_ids: []const []const u8) ![]model.GroupMember {
+        _ = allocator;
+        if (group_ids.len == 0) return self.allocator.alloc(model.GroupMember, 0);
+
+        var sql_buf = std.ArrayList(u8).empty;
+        defer sql_buf.deinit(self.allocator);
+        var params = std.ArrayList(db_mod.QueryParam).empty;
+        defer params.deinit(self.allocator);
+        try sql_buf.appendSlice(self.allocator, "SELECT gm.group_id, gm.user_id, gm.nickname, gm.face_url, gm.role_level, EXTRACT(EPOCH FROM gm.join_time)::bigint, gm.join_source, gm.inviter_user_id, gm.operator_user_id, COALESCE(EXTRACT(EPOCH FROM gm.mute_end_time)::bigint, 0), gm.ex, EXTRACT(EPOCH FROM gm.updated_at)::bigint, COALESCE(u.app_manager_level, 0) FROM group_members gm LEFT JOIN users u ON gm.user_id = u.user_id WHERE gm.group_id IN (");
+        for (group_ids, 0..) |id, i| {
+            if (i > 0) try sql_buf.appendSlice(self.allocator, ", ");
+            try sql_buf.print(self.allocator, "${d}", .{i + 1});
+            try params.append(self.allocator, .{ .string = id });
+        }
+        try sql_buf.appendSlice(self.allocator, ") ORDER BY gm.group_id, gm.role_level ASC, gm.join_time ASC");
+
+        const result = try self.db.queryParams(sql_buf.items, params.items);
+        defer {
+            for (result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(result.rows);
+        }
+
+        var list = std.ArrayList(model.GroupMember).empty;
+        defer list.deinit(self.allocator);
+        for (result.rows) |row| {
+            try list.append(self.allocator, model.GroupMember{
+                .group_id = try self.allocator.dupe(u8, row[0]),
+                .user_id = try self.allocator.dupe(u8, row[1]),
+                .nickname = try self.allocator.dupe(u8, row[2]),
+                .face_url = try self.allocator.dupe(u8, row[3]),
+                .role_level = try std.fmt.parseInt(i16, row[4], 10),
+                .join_time = try std.fmt.parseInt(i64, row[5], 10),
+                .join_source = try std.fmt.parseInt(i16, row[6], 10),
+                .inviter_user_id = try self.allocator.dupe(u8, row[7]),
+                .operator_user_id = try self.allocator.dupe(u8, row[8]),
+                .mute_end_time = try std.fmt.parseInt(i64, row[9], 10),
+                .ex = try self.allocator.dupe(u8, row[10]),
+                .updated_at = std.fmt.parseInt(i64, row[11], 10) catch 0,
+                .app_manager_level = std.fmt.parseInt(i16, row[12], 10) catch 0,
+            });
+        }
+        return list.toOwnedSlice(self.allocator);
+    }
+
     /// Owner/admin members of a group (role_level 20/60), owner first.
     /// Used for join-application tips (contentType 1503).
     pub fn getAdminMembers(self: *GroupPersistence, allocator: std.mem.Allocator, group_id: []const u8) ![]model.GroupMember {
@@ -487,6 +536,39 @@ pub const GroupPersistence = struct {
         var list = std.ArrayList(model.Group).empty;
         defer list.deinit(self.allocator);
 
+        for (result.rows) |row| {
+            try list.append(self.allocator, try self.parseGroupRow(row));
+        }
+        return list.toOwnedSlice(self.allocator);
+    }
+
+    /// Groups by ID in ONE query (same 18-column SELECT/order as `getJoinedGroups`).
+    pub fn getGroupsByIds(self: *GroupPersistence, ids: []const []const u8) ![]model.Group {
+        if (ids.len == 0) return self.allocator.alloc(model.Group, 0);
+
+        var sql_buf = std.ArrayList(u8).empty;
+        defer sql_buf.deinit(self.allocator);
+        var params = std.ArrayList(db_mod.QueryParam).empty;
+        defer params.deinit(self.allocator);
+        try sql_buf.appendSlice(self.allocator, "SELECT g.group_id, g.group_name, g.notification, g.introduction, g.face_url, g.ex, g.status, g.creator_user_id, g.group_type, g.need_verification, g.look_member_info, g.apply_member_friend, COALESCE(EXTRACT(EPOCH FROM g.notification_update_time)::bigint, 0), g.notification_user_id, g.display_is_read, EXTRACT(EPOCH FROM g.create_time)::bigint, EXTRACT(EPOCH FROM g.updated_at)::bigint, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id)::bigint FROM groups g WHERE g.group_id IN (");
+        for (ids, 0..) |id, i| {
+            if (i > 0) try sql_buf.appendSlice(self.allocator, ", ");
+            try sql_buf.print(self.allocator, "${d}", .{i + 1});
+            try params.append(self.allocator, .{ .string = id });
+        }
+        try sql_buf.append(self.allocator, ')');
+
+        const result = try self.db.queryParams(sql_buf.items, params.items);
+        defer {
+            for (result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(result.rows);
+        }
+
+        var list = std.ArrayList(model.Group).empty;
+        defer list.deinit(self.allocator);
         for (result.rows) |row| {
             try list.append(self.allocator, try self.parseGroupRow(row));
         }

@@ -10,6 +10,22 @@ compatible with OpenIM.
 
 ### Changed
 
+- **Batch reads + CI perf smoke + read-replica foundation (Phase 126)**:
+  - JSSDK conversation listing prefetches the latest message per conversation
+    (`DISTINCT ON` one query) and all referenced groups in one query; the
+    incremental group-members batch fallback (`groupIDs`) fetches all members
+    in one query instead of one per group (authorization loop unchanged).
+    New APIs: `message.getLatestMessagesByConversationIds`,
+    `group.getGroupsByIds`, `group.getMembersByGroupIds`.
+  - New `scripts/perf_smoke.sh` (single-chat + group-chat isolated runs on
+    ports 10200/10201, 0-error / minimal-throughput / WS assertions) wired as
+    `ci.sh [12/12]` and a GitHub Actions `test` job step.
+  - zent read-replica Phase 1a (`docs/zent-sharding-plan.md`): optional
+    `[database] replica_conninfo/replica_sticky_ms/replica_lsn_wait_ms/
+    replica_on_error` config, `ReadWritePool(PostgresDriver)` + second pool in
+    `zent_db` (non-fatal on init failure), `getReadDriver()` / `noteWrite()` /
+    `replicaEnabled()`, labeled `zent_replica` pool metrics; default disabled
+    keeps primary-only behaviour unchanged.
 - **Second hot-path/read-path wave (Phase 125)**: authMiddleware caches the
   verified caller in the request (`ctx.setAttr`) so handlers no longer parse the
   same token twice; bot `.message_sent` skips JSON parsing for non-`bot_`

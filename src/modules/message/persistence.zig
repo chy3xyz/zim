@@ -344,6 +344,41 @@ pub const MessagePersistence = struct {
         return try self.parseMessageRow(result.rows[0]);
     }
 
+    /// Latest persisted message per conversation in ONE query (same column list
+    /// and semantic as `getLatest`: latest seq including non-history messages).
+    pub fn getLatestByConversationIds(self: *MessagePersistence, allocator: std.mem.Allocator, conv_ids: []const []const u8) ![]model.Message {
+        _ = allocator;
+        if (conv_ids.len == 0) return self.allocator.alloc(model.Message, 0);
+
+        var sql_buf = std.ArrayList(u8).empty;
+        defer sql_buf.deinit(self.allocator);
+        var params = std.ArrayList(db_mod.QueryParam).empty;
+        defer params.deinit(self.allocator);
+        try sql_buf.appendSlice(self.allocator, "SELECT DISTINCT ON (conversation_id) msg_id, conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, EXTRACT(EPOCH FROM create_time)::bigint, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, COALESCE(EXTRACT(EPOCH FROM edit_time)::bigint, 0) FROM messages WHERE conversation_id IN (");
+        for (conv_ids, 0..) |id, i| {
+            if (i > 0) try sql_buf.appendSlice(self.allocator, ", ");
+            try sql_buf.print(self.allocator, "${d}", .{i + 1});
+            try params.append(self.allocator, .{ .string = id });
+        }
+        try sql_buf.appendSlice(self.allocator, ") ORDER BY conversation_id, seq DESC");
+
+        const result = try self.db.queryParams(sql_buf.items, params.items);
+        defer {
+            for (result.rows) |row| {
+                for (row) |cell| self.allocator.free(cell);
+                _ = self.allocator.free(row);
+            }
+            _ = self.allocator.free(result.rows);
+        }
+
+        var list = std.ArrayList(model.Message).empty;
+        defer list.deinit(self.allocator);
+        for (result.rows) |row| {
+            try list.append(self.allocator, try self.parseMessageRow(row));
+        }
+        return list.toOwnedSlice(self.allocator);
+    }
+
     pub fn getByConversation(self: *MessagePersistence, allocator: std.mem.Allocator, conversation_id: []const u8, offset: i64, limit: i64) ![]model.Message {
         _ = allocator;
         const sql = "SELECT msg_id, conversation_id, sender_id, receiver_id, group_id, client_msg_id, server_msg_id, sender_platform_id, sender_nickname, sender_face_url, session_type, msg_from, content_type, content, seq, send_time, EXTRACT(EPOCH FROM create_time)::bigint, status, is_read, options, offline_push, at_user_id_list, attached_info, ex, key_version, is_revoke, revoke_content, is_edit, COALESCE(EXTRACT(EPOCH FROM edit_time)::bigint, 0) FROM messages WHERE conversation_id = $1 AND COALESCE((options->>'isHistory')::boolean, TRUE) = TRUE ORDER BY seq DESC LIMIT $2 OFFSET $3";
