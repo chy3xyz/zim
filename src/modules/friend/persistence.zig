@@ -1,6 +1,6 @@
 const std = @import("std");
 const core = @import("core");
-const db_mod = @import("../db_postgres.zig");
+const db_mod = @import("../db_postgres/service.zig");
 const zent = @import("zent");
 const zent_db = @import("../../zent_db.zig");
 const model = @import("model.zig");

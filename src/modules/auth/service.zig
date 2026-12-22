@@ -1,9 +1,9 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
 const core = @import("core");
-const config_mod = @import("../config.zig");
-const user_mod = @import("../../modules/user.zig");
-const admin_pers = @import("../admin/persistence.zig");
+const config_mod = @import("../config/api.zig");
+const user_mod = @import("../../modules/user/api.zig");
+const admin_mod = @import("../admin/service.zig");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
 
@@ -363,7 +363,7 @@ pub const AuthService = struct {
     pub fn loginWithPassword(self: *AuthService, user_id: []const u8, password: []const u8, platform_id: i32) !model.TokenInfo {
         if (!loginAllowed(user_id)) return error.TooManyAttempts;
         // Admin block (Phase 89): banned accounts cannot log in.
-        if (admin_pers.isBlocked(user_id)) return error.BannedUser;
+        if (admin_mod.isBlocked(user_id)) return error.BannedUser;
         // See `login`: a storage error must not masquerade as a missing user.
         const user = try user_mod.getUser(user_id);
         if (user == null) return error.UserNotFound;

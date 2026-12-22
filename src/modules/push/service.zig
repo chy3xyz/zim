@@ -1,15 +1,15 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
 const core = @import("core");
-const config_mod = @import("../config.zig");
-const event_bus_mod = @import("../event_bus.zig");
-const user_mod = @import("../user.zig");
-const conversation_mod = @import("../conversation.zig");
-const ws_module = @import("../websocket.zig");
-const third_mod = @import("../third.zig");
+const config_mod = @import("../config/api.zig");
+const event_bus_mod = @import("../event_bus/api.zig");
+const user_mod = @import("../user/api.zig");
+const conversation_mod = @import("../conversation/api.zig");
+const ws_module = @import("../websocket/api.zig");
+const third_mod = @import("../third/api.zig");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
-const vendor = @import("vendor.zig");
+const vendor = @import("vendor/vendor.zig");
 
 /// Shape of an item in the `push_notification` / `offline_push` PGMQ queues.
 const QueuedPush = struct {
@@ -327,7 +327,7 @@ pub fn getOfflineRecipients(event_payload: []const u8, allocator: std.mem.Alloca
             try appendOwned(&recipients, allocator, receiver_id);
         }
     } else if (session_type == 2) {
-        const group_members = @import("../group.zig").getGroupMembers(group_id) catch return allocator.alloc([]const u8, 0);
+        const group_members = @import("../group/api.zig").getGroupMembers(group_id) catch return allocator.alloc([]const u8, 0);
         defer {
             for (group_members) |m| allocator.free(m.user_id);
             allocator.free(group_members);

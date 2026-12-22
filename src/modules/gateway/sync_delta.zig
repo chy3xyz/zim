@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const core = @import("core");
-const db_mod = @import("../db_postgres.zig");
+const db_mod = @import("../db_postgres/service.zig");
 
 pub const Change = struct {
     entity_id: []const u8,

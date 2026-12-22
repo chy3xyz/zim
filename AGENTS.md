@@ -1333,6 +1333,40 @@ Edit `config/config.yaml`:
 - **验证**：`zig build test --summary all` **136/136 通过、0 泄漏**；`zig build`
   退出码 0；fmt 干净；`scripts/ci.sh` 全绿（新增 doctor/harden，见提交）
 
+
+## Phase 128: zmodu v0.43.21（子域聚合目录）+ modulith 模块/子域配置落地
+
+- **升级**：zmodu `v0.43.20 → v0.43.21`（`Module.aggregate` 组合目录豁免、
+  `doctor` 子域/聚合校验；版本引用全仓同步）
+- **模块元数据落地（doctor 此前 modules:0 → 现 20 模块真实校验）**：
+  - 18 个模块 `info` 字面量迁至 `src/modules/<name>/module.zig`（补 event_bus /
+    ws_fanout 两个目录），`module.zig` 委托 init/deinit；删除 `src/modules/<name>.zig`
+    根 barrel，改为模块内公开 `api.zig` / `service.zig`；全仓 import 路径同步。
+  - 模块依赖按实际 import 补齐（`zmodu doctor .` 0 blocking；仅 gateway 15 依赖
+    advisory）；跨模块私有依赖消除：`auth` 改走 `admin/service.zig`；`websocket`
+    的 RTC 参与者查询改为 `main` 注入回调 `setSignalParticipantsProvider` →
+    `gateway.getRtcParticipantIds`（消除 gateway<->websocket 环）；group→message
+    的类型依赖通过把 `ContentType` 移到 `core.zig`（别名兼容）消除模块环。
+  - 公开面整理：去掉公开文件对 `persistence.zig` 的直接引用/私有再导出；
+    `admin/bot` 服务门面显式再导出 persistence 符号（原 `_mod.persistence.*` 调用点
+    改为门面直接调用）；`conversation/service.zig` 暴露 `ConversationStorage` 别名；
+    `ws_bus.zig` 移入 `websocket/` 并列为公开面（sdk/ws_fanout 共享 import 合规）。
+- **子域配置（v0.43.21 `Module.domains` + `aggregate`）**：
+  - **gateway**：`domains = rtc`（`rtc/{model,sfu,store}.zig` 公开），
+    `aggregate = handlers`（16 个 HTTP handler 为组合层，可组合 rtc 公开面；
+    rtc 不得反向 import 组合文件）；`gateway/api.zig` 适配新路径。
+  - **third**：`domains = webhook`（`webhook/webhook.zig`）、
+    `object_storage`（`storage/{model,presign}.zig`）；user/friend/group/message
+    的 webhook import 改走子域公开面，根 model 保持 `ObjectStorageConfig` 再导出。
+  - **push**：`domains = vendor`（`vendor/vendor.zig`，FCM/APNs 厂商投递），核心
+    队列/离线投递保留在根组合层。
+  - 文档：`docs/modulith-subdomains.md`（已落地配置 + 后续候选：websocket/admin/
+    office/organization/message/group/auth/crontask/bot 及判定原则）。
+- **质量门禁**：`zmodu audit .`（src）0 违规、`deadcode .` 0 死声明（清理迁移后
+  22 处未用 const）、`doctor .` 20 模块 0 blocking、`harden ..` blocking=0；
+  `zig build test --summary all` **136/136 通过、0 泄漏**；fmt 干净；`scripts/ci.sh`
+  全绿（见提交）。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -1483,7 +1517,7 @@ cd src && zig build run
 
 ## Framework
 
-[zmodu](https://github.com/chy3xyz/zmodu) v0.43.20 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 #5/#6/#8；v0.43.13 #7 Phase A/#11/#13；v0.43.14 `drain_batch` + per-peer 指标 + sidecar 工具；v0.43.15 批量写 160k delivered/s、#16 at-least-once Phase 1、#17 sidecar 离线构建；v0.43.16 #14 10k WS 证据、#16 Phase 2 持久化 inflight、#21 ack_v1、#22 top-N、#23 容量公式；v0.43.19 #27/#28 drain 加固；v0.43.20 `harden`/`doctor` 工具、`UploadGuard`、`panicHook`、`productionProfile`/`Preflight` 检查；Zig toolchain 0.17.1) provides:
+[zmodu](https://github.com/chy3xyz/zmodu) v0.43.21 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 #5/#6/#8；v0.43.13 #7 Phase A/#11/#13；v0.43.14 `drain_batch` + per-peer 指标 + sidecar 工具；v0.43.15 批量写 160k delivered/s、#16 at-least-once Phase 1、#17 sidecar 离线构建；v0.43.16 #14 10k WS 证据、#16 Phase 2 持久化 inflight、#21 ack_v1、#22 top-N、#23 容量公式；v0.43.19 #27/#28 drain 加固；v0.43.20 `harden`/`doctor` 工具、`UploadGuard`、`panicHook`、`productionProfile`/`Preflight` 检查；v0.43.21 子域聚合目录 `Module.aggregate`；Zig toolchain 0.17.1) provides:
 - Module system with lifecycle (init/deinit)
 - Dependency validation at startup
 - Event bus (`TypedEventBus`, `ThreadSafeEventBus`) for decoupled communication

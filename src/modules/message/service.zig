@@ -1,13 +1,13 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
 const core = @import("core");
-const db_mod = @import("../db_postgres.zig");
-const event_bus_mod = @import("../event_bus.zig");
-const conversation_mod = @import("../conversation.zig");
-const config_mod = @import("../config.zig");
-const webhook = @import("../third/webhook.zig");
-const friend_mod = @import("../friend.zig");
-const group_mod = @import("../group.zig");
+const db_mod = @import("../db_postgres/service.zig");
+const event_bus_mod = @import("../event_bus/api.zig");
+const conversation_mod = @import("../conversation/api.zig");
+const config_mod = @import("../config/api.zig");
+const webhook = @import("../third/webhook/webhook.zig");
+const friend_mod = @import("../friend/api.zig");
+const group_mod = @import("../group/api.zig");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
 const zent = @import("zent");
@@ -53,7 +53,7 @@ fn validateMessage(input: model.MessageSendInput) !void {
     // Content-type filter (Go filterMsg: webhook allowed_types/denied_types).
     // When attention_ids is set, filtering only applies to messages whose
     // sender or receiver is on the attention list; everyone else passes.
-    const wc = @import("../config.zig").getConfig().webhook;
+    const wc = @import("../config/api.zig").getConfig().webhook;
     const ct = @backingInt(input.content_type);
     const in_attention = wc.attention_ids.len == 0 or
         listContains(wc.attention_ids, input.send_id) or
@@ -116,7 +116,7 @@ pub const MessageService = struct {
     allocator: std.mem.Allocator,
     pers: persistence.MessagePersistence,
 
-    pub fn init(allocator: std.mem.Allocator, db: *@import("../db_postgres.zig").PostgresClient) MessageService {
+    pub fn init(allocator: std.mem.Allocator, db: *@import("../db_postgres/service.zig").PostgresClient) MessageService {
         return .{
             .allocator = allocator,
             .pers = persistence.MessagePersistence.init(allocator, db),

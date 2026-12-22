@@ -20,7 +20,7 @@ The two framework dependencies are **path dependencies**, not packages:
 
 ```text
 zim/                       # this repository
-../zig_ws/zigmodu/         # zmodu v0.43.20  (repo: chy3xyz/zmodu)
+../zig_ws/zigmodu/         # zmodu v0.43.21  (repo: chy3xyz/zmodu)
 ../zig_ws/zent/            # zent v0.99.5   (repo: chy3xyz/zent)
 ```
 
@@ -30,7 +30,7 @@ Clone them next to the repo before building:
 git clone https://github.com/chy3xyz/zim.git
 cd zim
 mkdir -p ../zig_ws
-git clone --branch v0.43.20 https://github.com/chy3xyz/zmodu.git ../zig_ws/zigmodu
+git clone --branch v0.43.21 https://github.com/chy3xyz/zmodu.git ../zig_ws/zigmodu
 git clone --branch v0.99.5  https://github.com/chy3xyz/zent.git  ../zig_ws/zent
 ```
 

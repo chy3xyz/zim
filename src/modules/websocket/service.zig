@@ -1,8 +1,8 @@
 const std = @import("std");
 const core = @import("core");
 const model = @import("model.zig");
-const message_mod = @import("../message.zig");
-const conversation_mod = @import("../conversation.zig");
+const message_mod = @import("../message/api.zig");
+const conversation_mod = @import("../conversation/api.zig");
 const sdkws = @import("sdkws");
 
 const WSClient = model.WSClient;

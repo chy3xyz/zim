@@ -2,11 +2,11 @@ const std = @import("std");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
 const core = @import("core");
-const auth_mod = @import("../../auth.zig");
-const user_mod = @import("../../user.zig");
+const auth_mod = @import("../../auth/api.zig");
+const user_mod = @import("../../user/api.zig");
 const user_model = @import("../../user/model.zig");
-const admin_mod = @import("../../admin.zig");
-const message_mod = @import("../../message.zig");
+const admin_mod = @import("../../admin/service.zig");
+const message_mod = @import("../../message/api.zig");
 
 /// Valid 24-hex ObjectID-shaped token: upstream clients validate the format
 /// before deciding whether a version log can be continued.
@@ -148,7 +148,7 @@ pub fn getAuthenticatedUserID(ctx: *http.Context) ?[]const u8 {
 /// secret only bootstraps tokens via /admin/login and /auth/get_admin_token.
 pub fn requireAdminCaller(ctx: *http.Context) ?[]const u8 {
     const caller = getAuthenticatedUserID(ctx) orelse return null;
-    if (admin_mod.persistence.isAdminUser(caller)) return caller;
+    if (admin_mod.isAdminUser(caller)) return caller;
     return null;
 }
 

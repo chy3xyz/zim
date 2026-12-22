@@ -6,10 +6,10 @@
 //! a sink: `main.zig` wires it to `message.sendNotification`, tests wire a
 //! recorder/no-op. With no sink wired every helper below is a no-op.
 const std = @import("std");
-const message_model = @import("../message/model.zig");
+const core = @import("core");
 const model = @import("model.zig");
 
-pub const ContentType = message_model.ContentType;
+pub const ContentType = core.ContentType;
 
 /// Same contract as `message.sendNotification`
 /// (send_id, recv_id, group_id, content_type, content).

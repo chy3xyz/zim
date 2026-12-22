@@ -1,6 +1,7 @@
+pub const ConversationStorage = @import("persistence.zig").ConversationPersistence;
 const std = @import("std");
 const core = @import("core");
-const event_bus_mod = @import("../../modules/event_bus.zig");
+const event_bus_mod = @import("../../modules/event_bus/api.zig");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
 

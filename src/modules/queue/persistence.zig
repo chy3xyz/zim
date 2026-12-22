@@ -1,5 +1,5 @@
 const std = @import("std");
-const db_mod = @import("../db_postgres.zig");
+const db_mod = @import("../db_postgres/service.zig");
 const model = @import("model.zig");
 
 fn freeRows(allocator: std.mem.Allocator, result: db_mod.QueryResult) void {

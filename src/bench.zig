@@ -3,15 +3,15 @@
 const std = @import("std");
 const core = @import("core");
 
-const config_mod = @import("modules/config.zig");
-const db_mod = @import("modules/db_postgres.zig");
-const user_mod = @import("modules/user.zig");
-const auth_mod = @import("modules/auth.zig");
-const friend_mod = @import("modules/friend.zig");
-const group_mod = @import("modules/group.zig");
-const message_mod = @import("modules/message.zig");
-const conversation_mod = @import("modules/conversation.zig");
-const event_bus_mod = @import("modules/event_bus.zig");
+const config_mod = @import("modules/config/api.zig");
+const db_mod = @import("modules/db_postgres/service.zig");
+const user_mod = @import("modules/user/api.zig");
+const auth_mod = @import("modules/auth/api.zig");
+const friend_mod = @import("modules/friend/api.zig");
+const group_mod = @import("modules/group/api.zig");
+const message_mod = @import("modules/message/api.zig");
+const conversation_mod = @import("modules/conversation/api.zig");
+const event_bus_mod = @import("modules/event_bus/api.zig");
 
 const Noop = struct {
     fn h(_: core.Event) void {}

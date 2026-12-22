@@ -2,7 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const model = @import("model.zig");
 const persistence = @import("persistence.zig");
-const presign = @import("presign.zig");
+const presign = @import("storage/presign.zig");
 
 pub const ThirdService = struct {
     allocator: std.mem.Allocator,
@@ -37,7 +37,7 @@ pub const ThirdService = struct {
         self.inited = false;
     }
 
-    pub fn initStorage(self: *ThirdService, cfg: model.ObjectStorageConfig, db: *@import("../../modules/db_postgres.zig").PostgresClient) !void {
+    pub fn initStorage(self: *ThirdService, cfg: model.ObjectStorageConfig, db: *@import("../../modules/db_postgres/service.zig").PostgresClient) !void {
         self.releaseStorageConfig();
         const allocator = core.getGlobalAllocator();
         const endpoint = try allocator.dupe(u8, cfg.endpoint);

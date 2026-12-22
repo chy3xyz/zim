@@ -1,25 +1,8 @@
 const std = @import("std");
 const core = @import("core");
-const zmodu = @import("zmodu");
-const config_mod = @import("../config.zig");
+const config_mod = @import("../config/api.zig");
 const service = @import("service.zig");
-const vendor = @import("vendor.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "push",
-    .description = "Push notification worker - online filter, DND filter, offline push queue delivery (gateway or FCM/APNs)",
-    .dependencies = &.{
-        "config",
-        "queue",
-        "user",
-        "conversation",
-        "third",
-    },
-    .runtime = .{
-        .worker_count = 2,
-        .max_concurrent = 100,
-    },
-};
+const vendor = @import("vendor/vendor.zig");
 
 var g_service: ?service.PushService = null;
 var g_running = std.atomic.Value(bool).init(false);

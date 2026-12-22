@@ -13,27 +13,26 @@
 //! and this switch runs against a virtual capture client on the logic node.
 
 const std = @import("std");
-const zmodu = @import("zmodu");
 const core = @import("core");
 const sdkws = @import("sdkws");
 const gob = @import("../gob.zig");
 const model = @import("model.zig");
 const service = @import("service.zig");
 const conn = @import("ws_conn.zig");
-const user_mod = @import("../user.zig");
-const ws_bus = @import("../ws_bus.zig");
+const user_mod = @import("../user/api.zig");
+const ws_bus = @import("ws_bus.zig");
 
 const WSClient = conn.WSClient;
 
-pub const info: zmodu.api.Module = .{
-    .name = "websocket",
-    .description = "WebSocket server for real-time IM communication",
-    .dependencies = &.{ "config", "auth", "event_bus" },
-    .runtime = .{
-        .worker_count = 4,
-        .max_concurrent = 1000,
-    },
-};
+/// Signal scoping provider (Phase 88): wired by main to the RTC persistence
+/// lookup so websocket never imports the gateway module (dependency-cycle
+/// free). Null falls back to the legacy authenticated-peer broadcast.
+pub const ParticipantIdsFn = *const fn ([]const u8) anyerror![]const []const u8;
+var g_participant_ids_fn: ?ParticipantIdsFn = null;
+
+pub fn setSignalParticipantsProvider(provider: ?ParticipantIdsFn) void {
+    g_participant_ids_fn = provider;
+}
 
 // ---- connection-layer re-exports (public API preserved) ----
 
@@ -285,7 +284,8 @@ fn handleWSSendSignalMsg(client: *WSClient, req_id: i32, msg_incr: []const u8, o
     // anyone not in the room). Unknown room falls back to the legacy
     // broadcast so out-of-band signals keep flowing.
     const participants: ?[]const []const u8 = blk: {
-        const ids = @import("../gateway/rtc_persistence.zig").getParticipantIds(signal_req.room_id) catch |err| {
+        const provider = g_participant_ids_fn orelse break :blk null;
+        const ids = provider(signal_req.room_id) catch |err| {
             core.logJson(.{ .event = "ws_signal_participants", .err = @errorName(err) });
             break :blk null;
         };

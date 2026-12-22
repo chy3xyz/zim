@@ -1,15 +1,7 @@
 const std = @import("std");
 const core = @import("core");
-const zmodu = @import("zmodu");
-const db_mod = @import("../db_postgres.zig");
+const db_mod = @import("../db_postgres/service.zig");
 const service = @import("service.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "queue",
-    .description = "PGMQ message queue wrapper",
-    .dependencies = &.{"db_postgres"},
-    .runtime = .{ .max_concurrent = 50 },
-};
 
 var g_service: ?service.QueueService = null;
 

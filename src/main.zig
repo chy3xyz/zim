@@ -1,33 +1,50 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
 
-/// App-root panic hook (zmodu v0.43.20 harden checklist): stack traces include
+/// App-root panic hook (zmodu v0.43.21 harden checklist): stack traces include
 /// the active HTTP METHOD /path when a panic happens in a request.
 pub const panic = zmodu.panicHook;
 const sdkws = @import("sdkws");
 const core = @import("core");
 
 // Module imports
-const config = @import("modules/config.zig");
-const event_bus = @import("modules/event_bus.zig");
-const db_postgres = @import("modules/db_postgres.zig");
-const user = @import("modules/user.zig");
-const auth = @import("modules/auth.zig");
-const admin = @import("modules/admin.zig");
-const bot = @import("modules/bot.zig");
-const conversation = @import("modules/conversation.zig");
-const message = @import("modules/message.zig");
-const group = @import("modules/group.zig");
-const friend = @import("modules/friend.zig");
-const queue = @import("modules/queue.zig");
-const push = @import("modules/push.zig");
-const ws_module = @import("modules/websocket.zig");
-const ws_fanout = @import("modules/ws_fanout.zig");
-const gateway = @import("modules/gateway.zig");
-const office = @import("modules/office.zig");
-const organization = @import("modules/organization.zig");
-const third = @import("modules/third.zig");
-const crontask = @import("modules/crontask.zig");
+const config = @import("modules/config/api.zig");
+const db_postgres = @import("modules/db_postgres/service.zig");
+const user = @import("modules/user/api.zig");
+const admin = @import("modules/admin/service.zig");
+const bot = @import("modules/bot/service.zig");
+const conversation = @import("modules/conversation/api.zig");
+const message = @import("modules/message/api.zig");
+const group = @import("modules/group/api.zig");
+const friend = @import("modules/friend/api.zig");
+const push = @import("modules/push/api.zig");
+const ws_module = @import("modules/websocket/api.zig");
+const ws_fanout = @import("modules/ws_fanout/api.zig");
+const gateway = @import("modules/gateway/api.zig");
+const third = @import("modules/third/api.zig");
+const crontask = @import("modules/crontask/api.zig");
+
+// Module definitions (zmodu modulith metadata + lifecycle)
+const config_mod = @import("modules/config/module.zig");
+const event_bus_mod = @import("modules/event_bus/module.zig");
+const db_postgres_mod = @import("modules/db_postgres/module.zig");
+const user_mod = @import("modules/user/module.zig");
+const auth_mod = @import("modules/auth/module.zig");
+const admin_mod = @import("modules/admin/module.zig");
+const bot_mod = @import("modules/bot/module.zig");
+const conversation_mod = @import("modules/conversation/module.zig");
+const message_mod = @import("modules/message/module.zig");
+const group_mod = @import("modules/group/module.zig");
+const friend_mod = @import("modules/friend/module.zig");
+const queue_mod = @import("modules/queue/module.zig");
+const push_mod = @import("modules/push/module.zig");
+const ws_module_mod = @import("modules/websocket/module.zig");
+const ws_fanout_mod = @import("modules/ws_fanout/module.zig");
+const gateway_mod = @import("modules/gateway/module.zig");
+const office_mod = @import("modules/office/module.zig");
+const organization_mod = @import("modules/organization/module.zig");
+const third_mod = @import("modules/third/module.zig");
+const crontask_mod = @import("modules/crontask/module.zig");
 
 // Event handler functions (using core.Event for zmodu-native TypedEventBus)
 fn onUserCreated(ev: core.Event) void {
@@ -844,15 +861,15 @@ pub fn main(init: std.process.Init) !void {
     core.logInfo("========================================", .{});
     core.logInfo("  ZIM Server v0.4.0 (Modulith)", .{});
     core.logInfo("  OpenIM Server Rewrite in Zig", .{});
-    core.logInfo("  Framework: zmodu v0.43.20", .{});
+    core.logInfo("  Framework: zmodu v0.43.21", .{});
     core.logInfo("  Mode: Deep Integration (ThreadSafeEventBus + WorkerPool + RuntimeOptions)", .{});
     core.logInfo("========================================", .{});
 
     // Structured startup event (readable JSON) — same sink as access logs.
-    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.20", .mode = "modulith" });
+    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.21", .mode = "modulith" });
 
     // Initialize Application using the zmodu ApplicationBuilder (fluent API)
-    // zmodu v0.43.20's comptime ModuleGraph.analyze (new allowed_dependencies /
+    // zmodu v0.43.21's comptime ModuleGraph.analyze (new allowed_dependencies /
     // internal checks) calls helpers without an inner quota; raise the frame
     // budget so zim's 20-module graph builds (same class as EvalQuota.forUnits).
     @setEvalBranchQuota(1_000_000);
@@ -863,26 +880,26 @@ pub fn main(init: std.process.Init) !void {
         .withAutoDocs(true)
         .withDocsPath("modules.puml")
         .build(.{
-        config,
-        event_bus,
-        db_postgres,
-        admin,
-        bot,
-        user,
-        auth,
-        conversation,
-        message,
-        group,
-        friend,
-        office,
-        organization,
-        queue,
-        push,
-        third,
-        crontask,
-        ws_module,
-        ws_fanout,
-        gateway,
+        config_mod,
+        event_bus_mod,
+        db_postgres_mod,
+        admin_mod,
+        bot_mod,
+        user_mod,
+        auth_mod,
+        conversation_mod,
+        message_mod,
+        group_mod,
+        friend_mod,
+        office_mod,
+        organization_mod,
+        queue_mod,
+        push_mod,
+        third_mod,
+        crontask_mod,
+        ws_module_mod,
+        ws_fanout_mod,
+        gateway_mod,
     });
     core.setApp(&app);
     defer {
@@ -999,6 +1016,10 @@ pub fn main(init: std.process.Init) !void {
     core.logInfo("Conversations: {d} active", .{conversation.conversationCount()});
     core.logInfo("Messages: {d} stored", .{message.messageCount()});
     core.logInfo("Groups: {d} created", .{group.groupCount()});
+
+    // Wire RTC participant scoping into the websocket signal handler (callback
+    // keeps websocket free of a gateway module dependency).
+    ws_module.setSignalParticipantsProvider(&gateway.getRtcParticipantIds);
 
     // Start HTTP + WebSocket servers (non-blocking)
     try gateway.startHttpServer(init.io, allocator, config.getConfig().gateway.http_port);

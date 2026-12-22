@@ -21,8 +21,8 @@ const std = @import("std");
 const zent = @import("zent");
 const core = @import("core");
 const schemas = @import("zent_schemas.zig");
-const db_mod = @import("modules/db_postgres.zig");
-const config_mod = @import("modules/config.zig");
+const db_mod = @import("modules/db_postgres/service.zig");
+const config_mod = @import("modules/config/api.zig");
 
 const graph = zent.codegen.graph.buildGraph(schemas.all);
 pub const ClientType = zent.codegen.client.Client(graph.types);

@@ -10,6 +10,21 @@ compatible with OpenIM.
 
 ### Changed
 
+- **zmodu `v0.43.20 → v0.43.21` + Modulith subdomains (Phase 128)**:
+  `zmodu doctor` now discovers all 20 zim modules from `module.zig` metadata
+  (moved out of the legacy `src/modules/<name>.zig` barrels; public surfaces
+  are module-local `api.zig`/`service.zig`/`model.zig`). Module dependencies
+  were reconciled with actual imports (0 doctor blocking findings), cross-module
+  private imports removed (`auth → admin/service.zig`, `websocket` RTC lookup
+  injected from `main` to break the gateway↔websocket cycle), and the
+  group→message type edge removed by moving `ContentType` into `core.zig`.
+  Adopted v0.43.21 `Module.domains` + `Module.aggregate`: `gateway` (`rtc`
+  subdomain + `handlers` aggregate directory), `third` (`webhook` and
+  `object_storage` subdomains), `push` (`vendor` subdomain). Added
+  `docs/modulith-subdomains.md` with implemented configs and next candidates
+  (websocket/admin/office/organization/message/group/auth/crontask/bot).
+  Verification: 136/136 tests, audit/deadcode 0, doctor 20 modules 0 blocking,
+  harden blocking=0.
 - **zmodu `v0.43.19 → v0.43.20` (Phase 127)**: adopt the new `harden` /
   `doctor` gates. Fixes blocking findings with real hardening: non-CSPRNG
   fallback replaced by `std.Io.randomSecure`, xlsx/CSV imports guarded by

@@ -1,23 +1,7 @@
 const std = @import("std");
 const core = @import("core");
-const zmodu = @import("zmodu");
-const db_mod = @import("../db_postgres.zig");
+const db_mod = @import("../db_postgres/service.zig");
 const service = @import("service.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "message",
-    .description = "Message storage - send, recall, delete, pagination, conversation auto-management",
-    .dependencies = &.{
-        "conversation",
-        "group",
-        "db_postgres",
-    },
-    .runtime = .{
-        .max_concurrent = 200,
-        .cb_failure_threshold = 10,
-        .cb_timeout_seconds = 10,
-    },
-};
 
 var g_service: ?service.MessageService = null;
 

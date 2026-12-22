@@ -1,15 +1,7 @@
 const std = @import("std");
 const core = @import("core");
-const zmodu = @import("zmodu");
-const db_mod = @import("../db_postgres.zig");
+const db_mod = @import("../db_postgres/service.zig");
 const service = @import("service.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "organization",
-    .description = "Organization and department management",
-    .dependencies = &.{ "user", "db_postgres" },
-    .runtime = .{ .max_concurrent = 50 },
-};
 
 var g_service: ?service.OrganizationService = null;
 

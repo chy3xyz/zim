@@ -1,7 +1,7 @@
 const std = @import("std");
 const core = @import("core");
-const config_mod = @import("../config.zig");
-const third_mod = @import("../third.zig");
+const config_mod = @import("../config/api.zig");
+const third_mod = @import("../third/api.zig");
 const persistence = @import("persistence.zig");
 
 pub const CrontaskService = struct {
@@ -9,7 +9,7 @@ pub const CrontaskService = struct {
     owner: [16]u8 = undefined,
     owner_set: bool = false,
 
-    pub fn init(db: *@import("../db_postgres.zig").PostgresClient) CrontaskService {
+    pub fn init(db: *@import("../db_postgres/service.zig").PostgresClient) CrontaskService {
         return .{ .pers = persistence.CrontaskPersistence.init(db) };
     }
 

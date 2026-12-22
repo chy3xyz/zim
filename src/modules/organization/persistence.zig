@@ -1,5 +1,5 @@
 const std = @import("std");
-const db_mod = @import("../../modules/db_postgres.zig");
+const db_mod = @import("../../modules/db_postgres/service.zig");
 const model = @import("model.zig");
 
 const department_columns = "department_id, name, face_url, parent_department_id, order_val, EXTRACT(EPOCH FROM create_time)::bigint, " ++

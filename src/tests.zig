@@ -3,15 +3,15 @@ const std = @import("std");
 // NOTE: keep tests independent of HTTP server state; they use direct module calls + Testkit.
 const core = @import("core");
 const zmodu = @import("zmodu");
-const gateway = @import("modules/gateway.zig");
+const gateway = @import("modules/gateway/api.zig");
 const auth_svc = @import("modules/auth/service.zig");
 
 // Pull the opt-in zmodu fanout adapter's own tests (wire shape, peer parsing,
 // secret parsing — no sockets) into the test binary.
 test {
     _ = @import("modules/ws_fanout_zmodu.zig");
-    _ = @import("modules/ws_fanout.zig");
-    _ = @import("modules/ws_bus.zig");
+    _ = @import("modules/ws_fanout/api.zig");
+    _ = @import("modules/websocket/ws_bus.zig");
 }
 
 // ============================================================
@@ -113,7 +113,7 @@ test "core event bus async dispatch frees payload" {
 // Auth login brute-force limiter
 // ============================================================
 test "security: weak JWT + object-storage secret predicates" {
-    const config_mod = @import("modules/config.zig");
+    const config_mod = @import("modules/config/api.zig");
     // Too short / blank.
     try std.testing.expect(config_mod.isWeakJwtSecret(""));
     try std.testing.expect(config_mod.isWeakJwtSecret("short"));
@@ -142,7 +142,7 @@ test "security: weak JWT + object-storage secret predicates" {
 }
 
 test "security: constant-time secret compare + admin secret fallback" {
-    const config_mod = @import("modules/config.zig");
+    const config_mod = @import("modules/config/api.zig");
 
     // Constant-time compare: equality, differing content, prefix/suffix and
     // length mismatches all behave like a normal equality operator.
@@ -176,8 +176,8 @@ test "auth: password change upgrades storage and invalidates old password" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const user_mod = @import("modules/user.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const user_mod = @import("modules/user/api.zig");
     const uid = try ctx.register("pwd_upgrade");
 
     try std.testing.expect(try auth_mod.changePassword(uid, "test1234", "newpass99"));
@@ -489,8 +489,8 @@ test "message: mark-as-read advances conversation has_read_seq" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
-    const conversation_mod = @import("modules/conversation.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
 
     const a = try ctx.register("mr_a");
     const b = try ctx.register("mr_b");
@@ -519,8 +519,8 @@ test "message: read receipt does not overwrite conversation preview" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
-    const conversation_mod = @import("modules/conversation.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
 
     const a = try ctx.register("rr_a");
     const b = try ctx.register("rr_b");
@@ -578,15 +578,15 @@ test "integration: auth→friend→group→message pipeline (PostgreSQL)" {
     };
     try core.getEventBus().subscribeAsync(.message_sent, Noop.h, "itest");
 
-    const config_mod = @import("modules/config.zig");
-    const db_mod = @import("modules/db_postgres.zig");
-    const user_mod = @import("modules/user.zig");
-    const auth_mod = @import("modules/auth.zig");
-    const friend_mod = @import("modules/friend.zig");
-    const group_mod = @import("modules/group.zig");
-    const message_mod = @import("modules/message.zig");
-    const conversation_mod = @import("modules/conversation.zig");
-    const event_bus_mod = @import("modules/event_bus.zig");
+    const config_mod = @import("modules/config/api.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
+    const user_mod = @import("modules/user/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const friend_mod = @import("modules/friend/api.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
+    const event_bus_mod = @import("modules/event_bus/api.zig");
 
     config_mod.init() catch return;
     defer config_mod.deinit();
@@ -807,21 +807,21 @@ const IntegrationCtx = struct {
         core.init(allocator, std.testing.io) catch return null;
         core.initMetrics();
 
-        const config_mod = @import("modules/config.zig");
-        const db_mod = @import("modules/db_postgres.zig");
-        const user_mod = @import("modules/user.zig");
-        const conversation_mod = @import("modules/conversation.zig");
-        const auth_mod = @import("modules/auth.zig");
-        const friend_mod = @import("modules/friend.zig");
-        const group_mod = @import("modules/group.zig");
-        const message_mod = @import("modules/message.zig");
-        const event_bus_mod = @import("modules/event_bus.zig");
-        const queue_mod = @import("modules/queue.zig");
-        const push_mod = @import("modules/push.zig");
-        const office_mod = @import("modules/office.zig");
-        const organization_mod = @import("modules/organization.zig");
-        const third_mod = @import("modules/third.zig");
-        const bot_mod = @import("modules/bot.zig");
+        const config_mod = @import("modules/config/api.zig");
+        const db_mod = @import("modules/db_postgres/service.zig");
+        const user_mod = @import("modules/user/api.zig");
+        const conversation_mod = @import("modules/conversation/api.zig");
+        const auth_mod = @import("modules/auth/api.zig");
+        const friend_mod = @import("modules/friend/api.zig");
+        const group_mod = @import("modules/group/api.zig");
+        const message_mod = @import("modules/message/api.zig");
+        const event_bus_mod = @import("modules/event_bus/api.zig");
+        const queue_mod = @import("modules/queue/api.zig");
+        const push_mod = @import("modules/push/api.zig");
+        const office_mod = @import("modules/office/api.zig");
+        const organization_mod = @import("modules/organization/api.zig");
+        const third_mod = @import("modules/third/api.zig");
+        const bot_mod = @import("modules/bot/service.zig");
 
         config_mod.init() catch return null;
         db_mod.init() catch {
@@ -875,22 +875,22 @@ const IntegrationCtx = struct {
         // in-flight AI job may still be sending a reply through message_mod
         // (allocating via serviceAllocator, which falls back to the global
         // allocator once the request allocator is cleared).
-        @import("modules/bot.zig").deinit();
+        @import("modules/bot/service.zig").deinit();
         core.setRequestAllocator(null);
-        const config_mod = @import("modules/config.zig");
-        const db_mod = @import("modules/db_postgres.zig");
-        const user_mod = @import("modules/user.zig");
-        const conversation_mod = @import("modules/conversation.zig");
-        const auth_mod = @import("modules/auth.zig");
-        const friend_mod = @import("modules/friend.zig");
-        const group_mod = @import("modules/group.zig");
-        const message_mod = @import("modules/message.zig");
-        const event_bus_mod = @import("modules/event_bus.zig");
-        const queue_mod = @import("modules/queue.zig");
-        const push_mod = @import("modules/push.zig");
-        const office_mod = @import("modules/office.zig");
-        const organization_mod = @import("modules/organization.zig");
-        const third_mod = @import("modules/third.zig");
+        const config_mod = @import("modules/config/api.zig");
+        const db_mod = @import("modules/db_postgres/service.zig");
+        const user_mod = @import("modules/user/api.zig");
+        const conversation_mod = @import("modules/conversation/api.zig");
+        const auth_mod = @import("modules/auth/api.zig");
+        const friend_mod = @import("modules/friend/api.zig");
+        const group_mod = @import("modules/group/api.zig");
+        const message_mod = @import("modules/message/api.zig");
+        const event_bus_mod = @import("modules/event_bus/api.zig");
+        const queue_mod = @import("modules/queue/api.zig");
+        const push_mod = @import("modules/push/api.zig");
+        const office_mod = @import("modules/office/api.zig");
+        const organization_mod = @import("modules/organization/api.zig");
+        const third_mod = @import("modules/third/api.zig");
         message_mod.deinit();
         third_mod.deinit();
         organization_mod.deinit();
@@ -921,7 +921,7 @@ const IntegrationCtx = struct {
 
     /// Register a user with a unique id, returning its uid.
     fn register(self: *IntegrationCtx, tag: []const u8) ![]const u8 {
-        const auth_mod = @import("modules/auth.zig");
+        const auth_mod = @import("modules/auth/api.zig");
         const id = try self.uid(tag);
         const nickname = try std.fmt.allocPrint(self.arena_ptr.allocator(), "A2 {s}", .{tag});
         _ = try auth_mod.registerWithPassword(nickname, "test1234", "", null, null, id);
@@ -931,7 +931,7 @@ const IntegrationCtx = struct {
     /// Make a and b friends (request + accept).
     fn makeFriends(self: *IntegrationCtx, a: []const u8, b: []const u8) !void {
         _ = self;
-        const friend_mod = @import("modules/friend.zig");
+        const friend_mod = @import("modules/friend/api.zig");
         _ = try friend_mod.sendFriendRequest(a, b, "hi");
         try friend_mod.respondFriendRequest(a, b, true, "ok");
     }
@@ -948,7 +948,7 @@ test "zent: ORM client interops with zim persistence on users" {
 
     const zent_db = @import("zent_db.zig");
     const zent = @import("zent");
-    const user_mod = @import("modules/user.zig");
+    const user_mod = @import("modules/user/api.zig");
 
     const client = zent_db.getClient() orelse {
         std.log.warn("[zent] layer not initialized — skipping", .{});
@@ -1006,7 +1006,7 @@ test "zent: collects CRUD through office service" {
         return;
     }
 
-    const office_mod = @import("modules/office.zig");
+    const office_mod = @import("modules/office/api.zig");
     const arena = ctx.arena_ptr.allocator();
     const a = try ctx.register("col_a");
 
@@ -1057,8 +1057,8 @@ test "zent: auth token + verification code + fcm + webhook lifecycle" {
     }
 
     const core_mod = core;
-    const auth_mod = @import("modules/auth.zig");
-    const third_mod = @import("modules/third.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const third_mod = @import("modules/third/api.zig");
     const arena = ctx.arena_ptr.allocator();
 
     // -- auth_tokens: login stores → parseToken reads → forceLogout deletes --
@@ -1122,7 +1122,7 @@ test "verification code: area-code phone target round-trips" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
+    const auth_mod = @import("modules/auth/api.zig");
     const arena = ctx.arena_ptr.allocator();
     const phone = try std.fmt.allocPrint(arena, "138{d:0>8}", .{@mod(ctx.suffix, 100000000)});
     const code = try auth_mod.sendVerificationCode(phone, null, "86");
@@ -1146,7 +1146,7 @@ test "zent: office work moment + tag lifecycle through service" {
         return;
     }
 
-    const office_mod = @import("modules/office.zig");
+    const office_mod = @import("modules/office/api.zig");
     const arena = ctx.arena_ptr.allocator();
     const a = try ctx.register("wm_a"); // author
     const b = try ctx.register("wm_b"); // friend / liker / commenter
@@ -1230,8 +1230,8 @@ test "friend blacklist blocks messages both ways until removed" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const friend_mod = @import("modules/friend.zig");
-    const message_mod = @import("modules/message.zig");
+    const friend_mod = @import("modules/friend/api.zig");
+    const message_mod = @import("modules/message/api.zig");
 
     const a = try ctx.register("blk_a");
     const b = try ctx.register("blk_b");
@@ -1289,8 +1289,8 @@ test "friend: chatRelation snapshot combines direction blocks and friendship" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const friend_mod = @import("modules/friend.zig");
-    const user_mod = @import("modules/user.zig");
+    const friend_mod = @import("modules/friend/api.zig");
+    const user_mod = @import("modules/user/api.zig");
     const a = try ctx.register("rel_a");
     const b = try ctx.register("rel_b");
 
@@ -1334,7 +1334,7 @@ test "group: sendGuard + member ids + member count summary" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const group_mod = @import("modules/group.zig");
+    const group_mod = @import("modules/group/api.zig");
     const a = try ctx.register("grp_guard_a");
     const b = try ctx.register("grp_guard_b");
     const c = try ctx.register("grp_guard_c");
@@ -1383,8 +1383,8 @@ test "group dismiss removes members and blocks further messages" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const group_mod = @import("modules/group.zig");
-    const message_mod = @import("modules/message.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const message_mod = @import("modules/message/api.zig");
 
     const a = try ctx.register("grp_a");
     const b = try ctx.register("grp_b");
@@ -1433,7 +1433,7 @@ test "message modify sets is_edit, recall sets is_revoke, sender-only" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
+    const message_mod = @import("modules/message/api.zig");
 
     const a = try ctx.register("ed_a");
     const b = try ctx.register("ed_b");
@@ -1472,8 +1472,8 @@ test "message options: persistent/history/unread semantics" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
-    const conversation_mod = @import("modules/conversation.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
     const a = try ctx.register("opt_a");
     const b = try ctx.register("opt_b");
     try ctx.makeFriends(a, b);
@@ -1521,8 +1521,8 @@ test "message content is JSON-escaped in conversation preview" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
-    const conversation_mod = @import("modules/conversation.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
     const a = try ctx.register("json_a");
     const b = try ctx.register("json_b");
     try ctx.makeFriends(a, b);
@@ -1545,7 +1545,7 @@ test "message destructive operations are scoped to caller and requested IDs" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
+    const message_mod = @import("modules/message/api.zig");
     const a = try ctx.register("safe_a");
     const b = try ctx.register("safe_b");
     const c = try ctx.register("safe_c");
@@ -1589,7 +1589,7 @@ test "conversation seq increments monotonically and maxSeq tracks head" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
+    const message_mod = @import("modules/message/api.zig");
 
     const a = try ctx.register("sq_a");
     const b = try ctx.register("sq_b");
@@ -1632,7 +1632,7 @@ test "security: token identity is bound across sensitive HTTP handlers" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
+    const auth_mod = @import("modules/auth/api.zig");
     const a = try ctx.register("sec_a");
     const b = try ctx.register("sec_b");
     const tok_a = try auth_mod.loginWithPassword(a, "test1234", 1);
@@ -1733,8 +1733,8 @@ test "security: group mutations require owner/admin role" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const group_mod = @import("modules/group.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const group_mod = @import("modules/group/api.zig");
     const owner = try ctx.register("gsec_owner");
     const member = try ctx.register("gsec_member");
     const outsider = try ctx.register("gsec_outsider");
@@ -1855,8 +1855,8 @@ test "notifications: kick/mute/member-info/remark emits carry tip payloads" {
     Capture.enabled = true;
     defer Capture.reset();
 
-    const group_mod = @import("modules/group.zig");
-    const friend_mod = @import("modules/friend.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const friend_mod = @import("modules/friend/api.zig");
     const arena = ctx.arena_ptr.allocator();
     const owner = try ctx.register("ntf_owner");
     const member = try ctx.register("ntf_member");
@@ -1906,8 +1906,8 @@ test "incremental sync: version log reports friend insert and delete" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const friend_mod = @import("modules/friend.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const friend_mod = @import("modules/friend/api.zig");
     const a = try ctx.register("inc_a");
     const b = try ctx.register("inc_b");
     const c = try ctx.register("inc_c");
@@ -1965,10 +1965,10 @@ test "incremental sync: group marker and version-log retention" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const group_mod = @import("modules/group.zig");
+    const group_mod = @import("modules/group/api.zig");
     const sync_delta = @import("modules/gateway/sync_delta.zig");
     const crontask_pers = @import("modules/crontask/persistence.zig");
-    const db_mod = @import("modules/db_postgres.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
     const owner = try ctx.register("gmark_owner");
     const member = try ctx.register("gmark_member");
     const gid = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "gmark_{d}", .{ctx.suffix});
@@ -2005,8 +2005,8 @@ test "camelCase contract: user/friend/black/message/conversation JSON" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const friend_mod = @import("modules/friend.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const friend_mod = @import("modules/friend/api.zig");
 
     const a = try ctx.register("ct_a");
     const b = try ctx.register("ct_b");
@@ -2121,8 +2121,8 @@ test "push: offline recipient decision (online/offline/DND)" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const user_mod = @import("modules/user.zig");
-    const conversation_mod = @import("modules/conversation.zig");
+    const user_mod = @import("modules/user/api.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
     const push_svc = @import("modules/push/service.zig");
     const msg_model = @import("modules/message/model.zig");
 
@@ -2182,8 +2182,8 @@ test "push: queueOfflinePush reports accepted count only on PGMQ success" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const db_mod = @import("modules/db_postgres.zig");
-    const queue_mod = @import("modules/queue.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
+    const queue_mod = @import("modules/queue/api.zig");
     const push_service = @import("modules/push/service.zig");
 
     const probe = db_mod.getClient().queryParams("SELECT count(*) FROM pg_extension WHERE extname = 'pgmq'", &.{}) catch return;
@@ -2233,8 +2233,8 @@ test "queue: PGMQ lifecycle or graceful degradation" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const db_mod = @import("modules/db_postgres.zig");
-    const queue_mod = @import("modules/queue.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
+    const queue_mod = @import("modules/queue/api.zig");
 
     // Probe pgmq availability through the same pooled client. Result rows are
     // owned by the request arena (serviceAllocator) — no manual frees.
@@ -2269,9 +2269,9 @@ test "crontask: cleanup removes revoked messages and expired tokens" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const db_mod = @import("modules/db_postgres.zig");
-    const message_mod = @import("modules/message.zig");
-    const auth_mod = @import("modules/auth.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
 
     const a = try ctx.register("ct_a");
     const b = try ctx.register("ct_b");
@@ -2322,7 +2322,7 @@ test "group: ownership transfer is validated and atomic" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const group_mod = @import("modules/group.zig");
+    const group_mod = @import("modules/group/api.zig");
 
     const a = try ctx.register("tr_a");
     const b = try ctx.register("tr_b");
@@ -2362,7 +2362,7 @@ test "group: join verification modes (direct/request/reject)" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const group_mod = @import("modules/group.zig");
+    const group_mod = @import("modules/group/api.zig");
 
     const owner = try ctx.register("jv_owner");
     const guest = try ctx.register("jv_guest");
@@ -2397,8 +2397,8 @@ test "group: member list respects look_member_info" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const group_mod = @import("modules/group.zig");
-    const auth_mod = @import("modules/auth.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
 
     const owner = try ctx.register("lm_owner");
     const member = try ctx.register("lm_member");
@@ -2454,9 +2454,9 @@ test "message: @all marks sender conversation group_at_type" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const group_mod = @import("modules/group.zig");
-    const message_mod = @import("modules/message.zig");
-    const conversation_mod = @import("modules/conversation.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
     const msg_model = @import("modules/message/model.zig");
 
     const a = try ctx.register("at_a");
@@ -2526,7 +2526,7 @@ test "non-arena service query results are free-able" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const user_mod = @import("modules/user.zig");
+    const user_mod = @import("modules/user/api.zig");
     const uid = try ctx.register("na_a");
 
     // Simulate a non-request context (crontask/worker): results land on the
@@ -2590,10 +2590,10 @@ test "config: reload is safe" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const config_mod = @import("modules/config.zig");
-    const auth_mod = @import("modules/auth.zig");
-    const third_mod = @import("modules/third.zig");
-    const db_mod = @import("modules/db_postgres.zig");
+    const config_mod = @import("modules/config/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const third_mod = @import("modules/third/api.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
     const auth = auth_mod.getAuth();
     const secret_before = auth.secret;
     const cfg_before = config_mod.getConfig();
@@ -2626,7 +2626,7 @@ test "config: reload is safe" {
 // Object storage presign: path-style RustFS, virtual-host S3,
 // and public_endpoint override (URL and signed Host must agree)
 // ============================================================
-const presign_mod = @import("modules/third/presign.zig");
+const presign_mod = @import("modules/third/storage/presign.zig");
 const storage_model = @import("modules/third/model.zig");
 
 fn expectUrlAuthority(url: []const u8, scheme: []const u8, expected_host: []const u8) !void {
@@ -2799,7 +2799,7 @@ test "object storage: server request signing is deterministic (initiate shape)" 
 }
 
 test "object storage: calcPartSize floors at 5MiB and caps at 10000 parts" {
-    const third_mod = @import("modules/third.zig");
+    const third_mod = @import("modules/third/api.zig");
     const mib: i64 = 1024 * 1024;
     try std.testing.expectEqual(@as(i64, 5 * mib), third_mod.calcPartSize(0));
     try std.testing.expectEqual(@as(i64, 5 * mib), third_mod.calcPartSize(3 * mib));
@@ -2817,7 +2817,7 @@ test "handler contract: statistics/office/rtc/organization/third" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
+    const auth_mod = @import("modules/auth/api.zig");
     const a = try ctx.register("xc_a");
     const tok = try auth_mod.loginWithPassword(a, "test1234", 1);
 
@@ -2908,8 +2908,8 @@ test "handler contract: statistics/office/rtc/organization/third" {
     try std.testing.expect(std.mem.indexOf(u8, org.body, "\"errCode\":0") != null);
 
     // /third/fcm_update_token — FCM token persistence (needs storage+db init)
-    const cfg = @import("modules/config.zig").getConfig();
-    const db_client = @import("modules/db_postgres.zig").getClient();
+    const cfg = @import("modules/config/api.zig").getConfig();
+    const db_client = @import("modules/db_postgres/service.zig").getClient();
     const third_cfg = @import("modules/third/model.zig").ObjectStorageConfig{
         .endpoint = cfg.object_storage.endpoint,
         .access_key = cfg.object_storage.access_key,
@@ -2920,7 +2920,7 @@ test "handler contract: statistics/office/rtc/organization/third" {
         .force_path_style = cfg.object_storage.force_path_style,
         .public_endpoint = cfg.object_storage.public_endpoint,
     };
-    try @import("modules/third.zig").initStorage(third_cfg, db_client, allocator);
+    try @import("modules/third/api.zig").initStorage(third_cfg, db_client, allocator);
     const fcm_body = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "{{\"userID\":\"{s}\",\"fcmToken\":\"fcm-xc-1\",\"platformID\":2}}", .{a});
     var fcm = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/third/fcm_update_token", .{
         .body = fcm_body,
@@ -2956,8 +2956,8 @@ test "handler contract: user/group/conversation" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const group_mod = @import("modules/group.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const group_mod = @import("modules/group/api.zig");
     const a = try ctx.register("uc_a");
     const b = try ctx.register("uc_b");
     const tok = try auth_mod.loginWithPassword(a, "test1234", 1);
@@ -3000,7 +3000,7 @@ test "handler contract: user/group/conversation" {
     try std.testing.expect(std.mem.indexOf(u8, gg.body, "\"errCode\":0") != null);
 
     // Group conversation is created on first group message — send one first.
-    _ = try @import("modules/message.zig").sendMessage(.{
+    _ = try @import("modules/message/api.zig").sendMessage(.{
         .send_id = a,
         .recv_id = b,
         .group_id = gid.group_id,
@@ -3029,9 +3029,9 @@ test "group read: members page, counts, pagination, membership" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const group_mod = @import("modules/group.zig");
-    const message_mod = @import("modules/message.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const message_mod = @import("modules/message/api.zig");
 
     const a = try ctx.register("gr_a");
     const b = try ctx.register("gr_b");
@@ -3201,10 +3201,10 @@ test "notifications tail: seq-marked group read emits 2155; updateFriend emits f
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const group_mod = @import("modules/group.zig");
-    const friend_mod = @import("modules/friend.zig");
-    const message_mod = @import("modules/message.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const friend_mod = @import("modules/friend/api.zig");
+    const message_mod = @import("modules/message/api.zig");
     const arena = ctx.arena_ptr.allocator();
 
     const Capture = struct {
@@ -3335,9 +3335,9 @@ test "zent: conversation upsert monotonic + read/update/delete" {
         return;
     }
 
-    const db_mod = @import("modules/db_postgres.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
     const conv_pers_mod = @import("modules/conversation/persistence.zig");
-    const conversation_mod = @import("modules/conversation.zig");
+    const conversation_mod = @import("modules/conversation/api.zig");
     const core_mod = core;
     const arena = ctx.arena_ptr.allocator();
     const owner = try ctx.register("cnv_a");
@@ -3420,7 +3420,7 @@ test "rtc: meeting lifecycle persists and restores" {
         return;
     }
 
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const arena = ctx.arena_ptr.allocator();
     const host = try ctx.register("rtc_host");
@@ -3499,7 +3499,7 @@ test "rtc: restart archives stale active rooms" {
         return;
     }
 
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const arena = ctx.arena_ptr.allocator();
     const host = try ctx.register("rtc_stale");
@@ -3538,7 +3538,7 @@ test "rtc: participant roster exposes host + members with join metadata" {
         return;
     }
 
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const arena = ctx.arena_ptr.allocator();
     const host = try ctx.register("rtc_roster_host");
@@ -3577,8 +3577,8 @@ test "handler contract: rtc roster permission + moderation SFU fallback" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
 
     const host = try ctx.register("rtc_http_host");
@@ -3691,8 +3691,8 @@ test "handler contract: rtc body identity is never trusted" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const rtc_h = @import("modules/gateway/handlers/rtc.zig");
     const zent_db = @import("zent_db.zig");
@@ -3967,8 +3967,8 @@ test "handler contract: rtc invite pushes 1004 to unjoined callee with video pay
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const rtc_h = @import("modules/gateway/handlers/rtc.zig");
     const zent_db = @import("zent_db.zig");
@@ -4044,8 +4044,8 @@ test "handler contract: rtc cancel signals all invitees + closes room, host only
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const rtc_h = @import("modules/gateway/handlers/rtc.zig");
     const zent_db = @import("zent_db.zig");
@@ -4141,8 +4141,8 @@ test "handler contract: rtc reject pushes 1004 signalType=3 to host" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const rtc_h = @import("modules/gateway/handlers/rtc.zig");
     const zent_db = @import("zent_db.zig");
@@ -4205,8 +4205,8 @@ test "handler contract: rtc accept pushes 1004 signalType=2 to the host" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const rtc_h = @import("modules/gateway/handlers/rtc.zig");
     const zent_db = @import("zent_db.zig");
@@ -4298,8 +4298,8 @@ test "handler contract: rtc group reject persists a 2001 rtc_rejected tip" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const rtc_h = @import("modules/gateway/handlers/rtc.zig");
     const zent = @import("zent");
@@ -4428,8 +4428,8 @@ test "handler contract: rtc moderation endpoints are host-only" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const rtc_pers = @import("modules/gateway/rtc_persistence.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const rtc_pers = @import("modules/gateway/rtc/store.zig");
     const gw_root = @import("modules/gateway/root.zig");
     const zent_db = @import("zent_db.zig");
     if (zent_db.getDriver() == null) {
@@ -4541,7 +4541,7 @@ test "zent: third searchLogs dynamic WHERE + pagination" {
         return;
     }
 
-    const third_mod = @import("modules/third.zig");
+    const third_mod = @import("modules/third/api.zig");
     const arena = ctx.arena_ptr.allocator();
     const log_a = try ctx.uid("log_u1");
     const log_b = try ctx.uid("log_u2");
@@ -4607,8 +4607,8 @@ test "admin: allow_register toggle + user blocks + secret gate" {
     defer ctx.deinit();
 
     const admin_pers = @import("modules/admin/persistence.zig");
-    const admin_mod = @import("modules/admin.zig");
-    const config_mod = @import("modules/config.zig");
+    const admin_mod = @import("modules/admin/service.zig");
+    const config_mod = @import("modules/config/api.zig");
     const arena = ctx.arena_ptr.allocator();
     // Effective admin credential: [admin] secret when set, else [jwt] secret.
     const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
@@ -4626,7 +4626,7 @@ test "admin: allow_register toggle + user blocks + secret gate" {
     try std.testing.expect(admin_mod.isBlocked(banned));
     try std.testing.expect(!admin_mod.isBlocked("never-blocked-user"));
 
-    const auth_mod = @import("modules/auth.zig");
+    const auth_mod = @import("modules/auth/api.zig");
     try std.testing.expectError(error.BannedUser, auth_mod.loginWithPassword(banned, "test1234", 1));
 
     const rows = try admin_pers.searchBlocks(arena, 0, 50);
@@ -4665,13 +4665,13 @@ test "admin: app versions + defaults + notifications + logs HTTP contract" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const admin_mod = @import("modules/admin.zig");
+    const admin_mod = @import("modules/admin/service.zig");
     const admin_pers = @import("modules/admin/persistence.zig");
-    const config_mod = @import("modules/config.zig");
-    const auth_mod = @import("modules/auth.zig");
-    const group_mod = @import("modules/group.zig");
-    const user_mod = @import("modules/user.zig");
-    const third_mod = @import("modules/third.zig");
+    const config_mod = @import("modules/config/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const user_mod = @import("modules/user/api.zig");
+    const third_mod = @import("modules/third/api.zig");
     const zent_db = @import("zent_db.zig");
     const arena = ctx.arena_ptr.allocator();
     const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
@@ -4988,10 +4988,10 @@ test "admin parity: invitation codes + IP limits + applets/latest/client-config/
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const admin_mod = @import("modules/admin.zig");
-    const config_mod = @import("modules/config.zig");
-    const auth_mod = @import("modules/auth.zig");
-    const user_mod = @import("modules/user.zig");
+    const admin_mod = @import("modules/admin/service.zig");
+    const config_mod = @import("modules/config/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const user_mod = @import("modules/user/api.zig");
     const zent_db = @import("zent_db.zig");
     const arena = ctx.arena_ptr.allocator();
     const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
@@ -5276,10 +5276,10 @@ test "admin accounts: super-admin CRUD + secondary admin login + add_user" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const admin_mod = @import("modules/admin.zig");
-    const config_mod = @import("modules/config.zig");
-    const auth_mod = @import("modules/auth.zig");
-    const user_mod = @import("modules/user.zig");
+    const admin_mod = @import("modules/admin/service.zig");
+    const config_mod = @import("modules/config/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const user_mod = @import("modules/user/api.zig");
     const zent_db = @import("zent_db.zig");
     const arena = ctx.arena_ptr.allocator();
     const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
@@ -5480,10 +5480,10 @@ test "admin import + config center: json/xlsx/template + /config/*" {
     var ictx = IntegrationCtx.init(allocator) orelse return;
     defer ictx.deinit();
 
-    const admin_mod = @import("modules/admin.zig");
-    const config_mod = @import("modules/config.zig");
-    const auth_mod = @import("modules/auth.zig");
-    const user_mod = @import("modules/user.zig");
+    const admin_mod = @import("modules/admin/service.zig");
+    const config_mod = @import("modules/config/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const user_mod = @import("modules/user/api.zig");
     const zent_db = @import("zent_db.zig");
     const xlsx = @import("modules/gateway/handlers/xlsx.zig");
     const arena = ictx.arena_ptr.allocator();
@@ -5650,7 +5650,7 @@ test "admin import + config center: json/xlsx/template + /config/*" {
     });
     defer batch_bad.deinit(kit);
     try std.testing.expect(std.mem.indexOf(u8, batch_bad.body, "\"errCode\":0") == null);
-    try std.testing.expect(zent_db.getDriver() != null and admin_mod.persistence.getConfigDocument("log") == null);
+    try std.testing.expect(zent_db.getDriver() != null and admin_mod.getConfigDocument("log") == null);
 
     // Reset one section -> back to live config.yaml serialization.
     var reset_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/reset_config", .{
@@ -5659,7 +5659,7 @@ test "admin import + config center: json/xlsx/template + /config/*" {
     });
     defer reset_resp.deinit(kit);
     try std.testing.expect(std.mem.indexOf(u8, reset_resp.body, "\"errCode\":0") != null);
-    try std.testing.expect(admin_mod.persistence.getConfigDocument("gateway") == null);
+    try std.testing.expect(admin_mod.getConfigDocument("gateway") == null);
 
     var en_resp = try zmodu.http.Testkit.dispatchOpts(&holder.server, .POST, "/config/get_enable_config_manager", .{
         .body = "{}",
@@ -5747,7 +5747,7 @@ test "admin: app versions latest exclusivity + default lists persistence" {
 // parser (allow / reject / modify) + send-path integration
 // ============================================================
 test "webhook: generic After callback matrix names" {
-    const wh = @import("modules/third/webhook.zig");
+    const wh = @import("modules/third/webhook/webhook.zig");
     const single = wh.afterEventName(.{ .type = .message_sent, .source_module = "test", .target_module = null, .payload = "{\"session_type\":1}", .timestamp = 0 });
     const group = wh.afterEventName(.{ .type = .message_sent, .source_module = "test", .target_module = null, .payload = "{\"session_type\":2}", .timestamp = 0 });
     try std.testing.expectEqualStrings("after_send_single_msg", single);
@@ -5811,7 +5811,7 @@ test "crontask: instance lease is exclusive and recoverable" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const db_mod = @import("modules/db_postgres.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
     const crontask_pers = @import("modules/crontask/persistence.zig");
     var pers = crontask_pers.CrontaskPersistence.init(db_mod.getClient());
     const name = "test-instance-lease";
@@ -5839,8 +5839,8 @@ test "organization: department tree + member CRUD lifecycle" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const org_mod = @import("modules/organization.zig");
-    const user_mod = @import("modules/user.zig");
+    const org_mod = @import("modules/organization/api.zig");
+    const user_mod = @import("modules/user/api.zig");
     const arena = ctx.arena_ptr.allocator();
 
     const a = try ctx.register("org_a");
@@ -5958,9 +5958,9 @@ test "organization: admin CRUD HTTP contract" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const auth_mod = @import("modules/auth.zig");
-    const org_mod = @import("modules/organization.zig");
-    const user_mod = @import("modules/user.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const org_mod = @import("modules/organization/api.zig");
+    const user_mod = @import("modules/user/api.zig");
     const a = try ctx.register("och_a");
     const tok = try auth_mod.loginWithPassword(a, "test1234", 1);
     const arena = ctx.arena_ptr.allocator();
@@ -6210,7 +6210,7 @@ test "db pool: parked waiters complete when slots are released" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const db_mod = @import("modules/db_postgres.zig");
+    const db_mod = @import("modules/db_postgres/service.zig");
     const conn_str = db_mod.getConnString();
     if (conn_str.len == 0) return;
 
@@ -6401,13 +6401,13 @@ test "bot agents: CRUD + admin-token-only auth + in-process AI reply (single + g
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const admin_mod = @import("modules/admin.zig");
-    const config_mod = @import("modules/config.zig");
-    const auth_mod = @import("modules/auth.zig");
-    const user_mod = @import("modules/user.zig");
-    const group_mod = @import("modules/group.zig");
-    const message_mod = @import("modules/message.zig");
-    const bot_mod = @import("modules/bot.zig");
+    const admin_mod = @import("modules/admin/service.zig");
+    const config_mod = @import("modules/config/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
+    const user_mod = @import("modules/user/api.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const bot_mod = @import("modules/bot/service.zig");
     const zent_db = @import("zent_db.zig");
     const arena = ctx.arena_ptr.allocator();
     const secret = config_mod.effectiveAdminSecret(config_mod.getConfig());
@@ -6480,7 +6480,7 @@ test "bot agents: CRUD + admin-token-only auth + in-process AI reply (single + g
     const bot_user = (try user_mod.getUser(bot_id)).?;
     try std.testing.expectEqual(user_mod.APP_MANAGER_ROBOT, bot_user.app_manager_level);
     // Robot accounts are not administrators and cannot exchange an admin token.
-    try std.testing.expect(!admin_mod.persistence.isAdminUser(bot_id));
+    try std.testing.expect(!admin_mod.isAdminUser(bot_id));
     try std.testing.expectError(error.AdminUserRequired, auth_mod.getAuth().getAdminToken(secret, bot_id));
 
     // Duplicate agent userID rejected.
@@ -6510,7 +6510,7 @@ test "bot agents: CRUD + admin-token-only auth + in-process AI reply (single + g
     });
     defer update_resp.deinit(kit);
     try std.testing.expect(std.mem.indexOf(u8, update_resp.body, "\"errCode\":0") != null);
-    const updated_agent = (try bot_mod.persistence.getAgent(arena, bot_id)).?;
+    const updated_agent = (try bot_mod.getAgent(arena, bot_id)).?;
     try std.testing.expectEqualStrings("AI Bot v2", updated_agent.nickname);
     try std.testing.expectEqualStrings("zim-test-2", updated_agent.model);
     try std.testing.expectEqualStrings("You are zim bot", updated_agent.prompts);
@@ -6589,7 +6589,7 @@ test "bot agents: CRUD + admin-token-only auth + in-process AI reply (single + g
     try std.testing.expect(std.mem.indexOf(u8, del_resp.body, "\"errCode\":0") != null);
     try std.testing.expect(std.mem.indexOf(u8, del_resp.body, "\"deleted\":1") != null);
     try std.testing.expect((try user_mod.getUser(bot_id)) == null);
-    try std.testing.expect(!bot_mod.persistence.agentExists(bot_id));
+    try std.testing.expect(!bot_mod.agentExists(bot_id));
 }
 
 // ============================================================
@@ -6597,7 +6597,7 @@ test "bot agents: CRUD + admin-token-only auth + in-process AI reply (single + g
 // ============================================================
 
 test "gateway: CORS allowlist policy" {
-    const gw = @import("modules/gateway.zig");
+    const gw = @import("modules/gateway/api.zig");
     try std.testing.expect(gw.corsAllowlistIsWildcard(""));
     try std.testing.expect(gw.corsAllowlistIsWildcard(" * "));
     try std.testing.expect(gw.corsOriginAllowed("", "https://evil.example"));
@@ -6719,9 +6719,9 @@ test "batch reads: latest messages per conversation + groups/members by ids" {
     var ctx = IntegrationCtx.init(allocator) orelse return;
     defer ctx.deinit();
 
-    const message_mod = @import("modules/message.zig");
-    const group_mod = @import("modules/group.zig");
-    const auth_mod = @import("modules/auth.zig");
+    const message_mod = @import("modules/message/api.zig");
+    const group_mod = @import("modules/group/api.zig");
+    const auth_mod = @import("modules/auth/api.zig");
     const arena = ctx.arena_ptr.allocator();
 
     const a = try ctx.register("batch_a");

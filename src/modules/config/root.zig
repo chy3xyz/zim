@@ -1,14 +1,7 @@
 const std = @import("std");
 const core = @import("core");
-const zmodu = @import("zmodu");
 const service = @import("service.zig");
 const model = @import("model.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "config",
-    .description = "Configuration loading module",
-    .dependencies = &.{},
-};
 
 var global_config: model.Config = undefined;
 var config_loaded: bool = false;

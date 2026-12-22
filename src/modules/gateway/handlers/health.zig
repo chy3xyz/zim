@@ -9,10 +9,10 @@ const http = zmodu.http;
 const gw_root = @import("../root.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
-const db_mod = @import("../../db_postgres.zig");
-const config_mod = @import("../../config.zig");
+const db_mod = @import("../../db_postgres/service.zig");
+const config_mod = @import("../../config/api.zig");
 const zent_db = @import("../../../zent_db.zig");
-const ws_fanout = @import("../../ws_fanout.zig");
+const ws_fanout = @import("../../ws_fanout/api.zig");
 
 pub fn handleHealth(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const json = try gw_root.healthJson(ctx.arenaAlloc());

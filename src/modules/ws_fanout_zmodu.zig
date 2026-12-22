@@ -47,10 +47,10 @@
 const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
-const config_mod = @import("config.zig");
-const ws = @import("websocket.zig");
+const config_mod = @import("config/api.zig");
+const ws = @import("websocket/api.zig");
 const sdkws = @import("sdkws");
-const ws_bus = @import("ws_bus.zig");
+const ws_bus = @import("websocket/ws_bus.zig");
 
 /// One topic for both message and notification pushes; `n` discriminates the
 /// client-side envelope (`msgs` vs `notificationMsgs`), exactly like the
@@ -701,7 +701,7 @@ fn onEvent(event: zmodu.DistributedEventBus.NetworkEvent) void {
 /// PostgreSQL path (`ws_fanout.handleNotification`). Strings are allocated from
 /// `allocator` (the callback arena), so the caller releases nothing.
 fn lookupMessage(allocator: std.mem.Allocator, server_msg_id: []const u8) ?sdkws.MsgData {
-    const db_mod = @import("db_postgres.zig");
+    const db_mod = @import("db_postgres/service.zig");
     const result = db_mod.getClient().queryParams(
         "SELECT sender_id, receiver_id, group_id, client_msg_id, server_msg_id, content, seq, send_time, content_type, session_type " ++
             "FROM messages WHERE server_msg_id = $1 LIMIT 1",
@@ -725,7 +725,7 @@ fn lookupMessage(allocator: std.mem.Allocator, server_msg_id: []const u8) ?sdkws
     };
 }
 
-fn freeRows(result: @import("db_postgres.zig").QueryResult) void {
+fn freeRows(result: @import("db_postgres/service.zig").QueryResult) void {
     const allocator = core.getAllocator();
     for (result.rows) |row| {
         for (row) |cell| allocator.free(cell);

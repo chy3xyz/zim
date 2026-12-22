@@ -4,7 +4,7 @@ const persistence = @import("persistence.zig");
 pub const QueueService = struct {
     pers: persistence.QueuePersistence,
 
-    pub fn init(allocator: std.mem.Allocator, db: *@import("../db_postgres.zig").PostgresClient) QueueService {
+    pub fn init(allocator: std.mem.Allocator, db: *@import("../db_postgres/service.zig").PostgresClient) QueueService {
         return .{ .pers = persistence.QueuePersistence.init(allocator, db) };
     }
 

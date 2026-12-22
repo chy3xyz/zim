@@ -1,18 +1,8 @@
 const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
-const db_mod = @import("../db_postgres.zig");
-const config_mod = @import("../config.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "gateway",
-    .description = "HTTP + WebSocket gateway for client communication",
-    .dependencies = &.{ "config", "auth", "user" },
-    .runtime = .{
-        .max_concurrent = 500,
-        .max_qps = 5000,
-    },
-};
+const db_mod = @import("../db_postgres/service.zig");
+const config_mod = @import("../config/api.zig");
 
 pub fn currentMillis() i64 {
     return core.unixNowMillis();

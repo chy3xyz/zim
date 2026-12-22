@@ -13,13 +13,13 @@ const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
-const admin_mod = @import("../../admin.zig");
-const auth_mod = @import("../../auth.zig");
-const config_mod = @import("../../config.zig");
-const group_mod = @import("../../group.zig");
-const user_mod = @import("../../user.zig");
+const admin_mod = @import("../../admin/service.zig");
+const auth_mod = @import("../../auth/api.zig");
+const config_mod = @import("../../config/api.zig");
+const group_mod = @import("../../group/api.zig");
+const user_mod = @import("../../user/api.zig");
 const user_model = @import("../../user/model.zig");
-const friend_mod = @import("../../friend.zig");
+const friend_mod = @import("../../friend/api.zig");
 const xlsx = @import("xlsx.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const dto = @import("../dto.zig");
@@ -56,19 +56,19 @@ pub fn handleAdminLogin(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
     const provided_password = req.password orelse req.secret orelse return sendFail(ctx, 400, "password required");
     var user_id_buf: ?[]const u8 = null;
     if (req.account) |account| {
-        if (admin_mod.persistence.getAdminByAccount(account)) |row| user_id_buf = row.user_id;
+        if (admin_mod.getAdminByAccount(account)) |row| user_id_buf = row.user_id;
     }
     const user_id = user_id_buf orelse req.adminUserID orelse req.account orelse return sendFail(ctx, 400, "account required");
 
     const token_info = auth_mod.loginWithPassword(user_id, provided_password, 1) catch |err| {
         return sendFail(ctx, core.ErrorCode.unauthorized, @errorName(err));
     };
-    if (!admin_mod.persistence.isAdminUser(user_id)) {
+    if (!admin_mod.isAdminUser(user_id)) {
         auth_mod.forceLogout(user_id);
         return sendFail(ctx, core.ErrorCode.unauthorized, "not an admin account");
     }
 
-    const admin_row = admin_mod.persistence.getAdminByUserId(user_id);
+    const admin_row = admin_mod.getAdminByUserId(user_id);
     const profile = user_mod.getUser(user_id) catch null;
     return sendOk(ctx, .{
         // Legacy zim fields (existing panel flows).
@@ -97,7 +97,7 @@ pub fn handleSetAllowRegister(ctx: *http.Context, _: *GatewayRoutes.State) anyer
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.setAllowRegister(req.allowRegister) catch |err| {
+    admin_mod.setAllowRegister(req.allowRegister) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{ .allowRegister = req.allowRegister });
@@ -118,14 +118,14 @@ pub fn handleBlockAdd(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void
     if (req.operatorUserID.len > 0 and !std.mem.eql(u8, req.operatorUserID, caller)) {
         return sendFail(ctx, core.ErrorCode.forbidden, "cannot record another operator");
     }
-    admin_mod.persistence.blockUser(req.userID, req.reason, caller) catch |err| {
+    admin_mod.blockUser(req.userID, req.reason, caller) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     core.logJson(.{ .event = "admin_block_user", .operator = caller, .target = req.userID, .reason = req.reason });
     // Kick live sessions so the ban takes effect immediately.
-    @import("../../websocket.zig").kickUser(req.userID, "account blocked by admin");
+    @import("../../websocket/api.zig").kickUser(req.userID, "account blocked by admin");
     // Other replicas may hold the socket; the origin instance skips itself.
-    @import("../../ws_fanout.zig").publishKick(&.{req.userID});
+    @import("../../ws_fanout/api.zig").publishKick(&.{req.userID});
     return sendOk(ctx, null);
 }
 
@@ -137,7 +137,7 @@ pub fn handleBlockDel(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.unblockUser(req.userID) catch |err| {
+    admin_mod.unblockUser(req.userID) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -165,10 +165,10 @@ pub fn handleBlockSearch(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
 
     const offset: i64 = (@as(i64, req.pageNumber) - 1) * req.showNumber;
-    const rows = admin_mod.persistence.searchBlocks(core.getAllocator(), offset, req.showNumber) catch |err| {
+    const rows = admin_mod.searchBlocks(core.getAllocator(), offset, req.showNumber) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
-    const total = admin_mod.persistence.countBlocks();
+    const total = admin_mod.countBlocks();
 
     var items = std.ArrayList(BlockUserView).empty;
     defer items.deinit(core.getAllocator());
@@ -243,7 +243,7 @@ pub fn handleAddVersion(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    const id = admin_mod.persistence.addAppVersion(
+    const id = admin_mod.addAppVersion(
         req.platform,
         req.version,
         req.url,
@@ -272,7 +272,7 @@ pub fn handleUpdateVersion(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    const found = admin_mod.persistence.updateAppVersion(
+    const found = admin_mod.updateAppVersion(
         req.id,
         req.platform,
         req.version,
@@ -297,7 +297,7 @@ pub fn handleDeleteVersion(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     if (req.id.len == 0) return sendOk(ctx, null);
-    admin_mod.persistence.deleteAppVersions(req.id) catch |err| {
+    admin_mod.deleteAppVersions(req.id) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -315,10 +315,10 @@ pub fn handlePageVersions(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.listAppVersions(core.getAllocator(), req.platform, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.listAppVersions(core.getAllocator(), req.platform, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
-    const total = admin_mod.persistence.countAppVersions(req.platform);
+    const total = admin_mod.countAppVersions(req.platform);
 
     var items = std.ArrayList(AppVersionView).empty;
     defer items.deinit(core.getAllocator());
@@ -354,7 +354,7 @@ pub fn handleDefaultUserAdd(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.addDefaultUsers(req.userIDs) catch |err| {
+    admin_mod.addDefaultUsers(req.userIDs) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -368,7 +368,7 @@ pub fn handleDefaultUserDel(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.removeDefaultUsers(req.userIDs) catch |err| {
+    admin_mod.removeDefaultUsers(req.userIDs) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -386,10 +386,10 @@ pub fn handleDefaultUserSearch(ctx: *http.Context, _: *GatewayRoutes.State) anye
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.listDefaultUsers(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.listDefaultUsers(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
-    const total = admin_mod.persistence.countDefaultUsers(req.keyword);
+    const total = admin_mod.countDefaultUsers(req.keyword);
 
     var items = std.ArrayList(DefaultUserView).empty;
     defer items.deinit(core.getAllocator());
@@ -413,7 +413,7 @@ pub fn handleDefaultGroupAdd(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.addDefaultGroups(req.groupIDs) catch |err| {
+    admin_mod.addDefaultGroups(req.groupIDs) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -427,7 +427,7 @@ pub fn handleDefaultGroupDel(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.removeDefaultGroups(req.groupIDs) catch |err| {
+    admin_mod.removeDefaultGroups(req.groupIDs) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -445,10 +445,10 @@ pub fn handleDefaultGroupSearch(ctx: *http.Context, _: *GatewayRoutes.State) any
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.listDefaultGroups(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.listDefaultGroups(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
-    const total = admin_mod.persistence.countDefaultGroups(req.keyword);
+    const total = admin_mod.countDefaultGroups(req.keyword);
 
     var items = std.ArrayList(dto.GroupJson).empty;
     defer items.deinit(core.getAllocator());
@@ -480,7 +480,7 @@ pub fn handleAddNotificationAccount(ctx: *http.Context, _: *GatewayRoutes.State)
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const nickname = req.nickName orelse req.nickname orelse "";
-    admin_mod.persistence.addNotificationAccount(req.userID, nickname, req.faceURL) catch |err| {
+    admin_mod.addNotificationAccount(req.userID, nickname, req.faceURL) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -498,7 +498,7 @@ pub fn handleUpdateNotificationAccount(ctx: *http.Context, _: *GatewayRoutes.Sta
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const nickname = req.nickName orelse req.nickname;
-    const found = admin_mod.persistence.updateNotificationAccount(req.userID, nickname, req.faceURL) catch |err| {
+    const found = admin_mod.updateNotificationAccount(req.userID, nickname, req.faceURL) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     if (!found) return sendFail(ctx, 404, "notification account not found");
@@ -517,10 +517,10 @@ pub fn handleSearchNotificationAccounts(ctx: *http.Context, _: *GatewayRoutes.St
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.listNotificationAccounts(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.listNotificationAccounts(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
-    const total = admin_mod.persistence.countNotificationAccounts(req.keyword);
+    const total = admin_mod.countNotificationAccounts(req.keyword);
 
     var items = std.ArrayList(NotificationAccountView).empty;
     defer items.deinit(core.getAllocator());
@@ -545,7 +545,7 @@ pub fn handleDeleteLogs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
         return sendFail(ctx, 400, @errorName(err));
     };
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.deleteLogs(req.logIDs) catch |err| {
+    admin_mod.deleteLogs(req.logIDs) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -599,7 +599,7 @@ pub fn handleAddIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     for (req.forbiddens) |f| {
         if (f.ip.len == 0) return sendFail(ctx, 400, "ip required");
     }
-    var items = std.ArrayList(admin_mod.persistence.IpForbiddenAdd).empty;
+    var items = std.ArrayList(admin_mod.IpForbiddenAdd).empty;
     defer items.deinit(core.getAllocator());
     for (req.forbiddens) |f| {
         try items.append(core.getAllocator(), .{
@@ -608,7 +608,7 @@ pub fn handleAddIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
             .limit_login = f.limitLogin,
         });
     }
-    admin_mod.persistence.addIpForbiddens(items.items) catch |err| {
+    admin_mod.addIpForbiddens(items.items) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -620,7 +620,7 @@ pub fn handleDelIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.deleteIpForbiddens(req.ips) catch |err| {
+    admin_mod.deleteIpForbiddens(req.ips) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -637,7 +637,7 @@ pub fn handleSearchIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anye
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.searchIpForbiddens(core.getAllocator(), req.keyword, req.status, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.searchIpForbiddens(core.getAllocator(), req.keyword, req.status, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     var items = std.ArrayList(IpForbiddenView).empty;
@@ -650,7 +650,7 @@ pub fn handleSearchIpForbidden(ctx: *http.Context, _: *GatewayRoutes.State) anye
             .createTime = r.create_time * 1000,
         });
     }
-    return sendOk(ctx, .{ .total = admin_mod.persistence.countIpForbiddens(req.keyword, req.status), .forbiddens = items.items });
+    return sendOk(ctx, .{ .total = admin_mod.countIpForbiddens(req.keyword, req.status), .forbiddens = items.items });
 }
 
 const UserPublicView = struct {
@@ -677,12 +677,12 @@ pub fn handleAddUserIpLimit(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     if (req.limits.len == 0) return sendFail(ctx, 400, "limits is empty");
-    var pairs = std.ArrayList(admin_mod.persistence.UserIpPair).empty;
+    var pairs = std.ArrayList(admin_mod.UserIpPair).empty;
     defer pairs.deinit(core.getAllocator());
     for (req.limits) |it| {
         try pairs.append(core.getAllocator(), .{ .user_id = it.userID, .ip = it.ip });
     }
-    admin_mod.persistence.addUserIpLimits(pairs.items) catch |err| {
+    admin_mod.addUserIpLimits(pairs.items) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -698,12 +698,12 @@ pub fn handleDelUserIpLimit(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    var pairs = std.ArrayList(admin_mod.persistence.UserIpPair).empty;
+    var pairs = std.ArrayList(admin_mod.UserIpPair).empty;
     defer pairs.deinit(core.getAllocator());
     for (req.limits) |it| {
         try pairs.append(core.getAllocator(), .{ .user_id = it.userID, .ip = it.ip });
     }
-    admin_mod.persistence.deleteUserIpLimits(pairs.items) catch |err| {
+    admin_mod.deleteUserIpLimits(pairs.items) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -719,7 +719,7 @@ pub fn handleSearchUserIpLimit(ctx: *http.Context, _: *GatewayRoutes.State) anye
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.searchUserIpLimits(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.searchUserIpLimits(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     var items = std.ArrayList(UserIpLimitView).empty;
@@ -732,7 +732,7 @@ pub fn handleSearchUserIpLimit(ctx: *http.Context, _: *GatewayRoutes.State) anye
             .user = .{ .userID = r.user_id, .nickname = r.nickname, .faceURL = r.face_url },
         });
     }
-    return sendOk(ctx, .{ .total = admin_mod.persistence.countUserIpLimits(req.keyword), .limits = items.items });
+    return sendOk(ctx, .{ .total = admin_mod.countUserIpLimits(req.keyword), .limits = items.items });
 }
 
 const InvitationView = struct {
@@ -749,7 +749,7 @@ pub fn handleAddInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) anye
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     if (req.codes.len == 0) return sendFail(ctx, 400, "codes is empty");
-    admin_mod.persistence.addInvitationCodes(req.codes) catch |err| {
+    admin_mod.addInvitationCodes(req.codes) catch |err| {
         if (err == error.InvitationCodeExists) return sendFail(ctx, 400, "code existed");
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
@@ -765,7 +765,7 @@ pub fn handleGenInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) anye
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     if (req.num <= 0 or req.len <= 0) return sendFail(ctx, 400, "num and len must be positive");
-    const codes = admin_mod.persistence.genInvitationCodes(core.getAllocator(), @intCast(req.len), @intCast(req.num), req.chars) catch |err| {
+    const codes = admin_mod.genInvitationCodes(core.getAllocator(), @intCast(req.len), @intCast(req.num), req.chars) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     defer {
@@ -781,7 +781,7 @@ pub fn handleDelInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) anye
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.deleteInvitationCodes(req.codes) catch |err| {
+    admin_mod.deleteInvitationCodes(req.codes) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -800,7 +800,7 @@ pub fn handleSearchInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) a
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.searchInvitationCodes(core.getAllocator(), req.keyword, req.status, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.searchInvitationCodes(core.getAllocator(), req.keyword, req.status, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     var items = std.ArrayList(InvitationView).empty;
@@ -816,7 +816,7 @@ pub fn handleSearchInvitationCode(ctx: *http.Context, _: *GatewayRoutes.State) a
                 null,
         });
     }
-    return sendOk(ctx, .{ .total = admin_mod.persistence.countInvitationCodes(req.keyword, req.status), .list = items.items });
+    return sendOk(ctx, .{ .total = admin_mod.countInvitationCodes(req.keyword, req.status), .list = items.items });
 }
 
 const AppletView = struct {
@@ -833,7 +833,7 @@ const AppletView = struct {
     createTime: i64,
 };
 
-fn appletView(r: admin_mod.persistence.AppletRow) AppletView {
+fn appletView(r: admin_mod.AppletRow) AppletView {
     return .{
         .id = r.id,
         .name = r.name,
@@ -864,7 +864,7 @@ pub fn handleAddApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    _ = admin_mod.persistence.addApplet(core.getAllocator(), .{
+    _ = admin_mod.addApplet(core.getAllocator(), .{
         .id = req.id,
         .name = req.name,
         .app_id = req.appID,
@@ -887,7 +887,7 @@ pub fn handleDelApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.deleteApplets(req.appletIds) catch |err| {
+    admin_mod.deleteApplets(req.appletIds) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -908,7 +908,7 @@ pub fn handleUpdateApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    const updated = admin_mod.persistence.updateApplet(.{
+    const updated = admin_mod.updateApplet(.{
         .id = req.id,
         .name = req.name,
         .app_id = req.appID,
@@ -936,18 +936,18 @@ pub fn handleSearchApplet(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.searchApplets(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
+    const rows = admin_mod.searchApplets(core.getAllocator(), req.keyword, page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     var items = std.ArrayList(AppletView).empty;
     defer items.deinit(core.getAllocator());
     for (rows) |r| try items.append(core.getAllocator(), appletView(r));
-    return sendOk(ctx, .{ .total = admin_mod.persistence.countApplets(req.keyword), .applets = items.items });
+    return sendOk(ctx, .{ .total = admin_mod.countApplets(req.keyword), .applets = items.items });
 }
 
 pub fn handleFindDefaultUser(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    const rows = admin_mod.persistence.listDefaultUsers(core.getAllocator(), "", 0, 1_000_000) catch |err| {
+    const rows = admin_mod.listDefaultUsers(core.getAllocator(), "", 0, 1_000_000) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     var ids = std.ArrayList([]const u8).empty;
@@ -958,7 +958,7 @@ pub fn handleFindDefaultUser(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
 
 pub fn handleFindDefaultGroup(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    const rows = admin_mod.persistence.listDefaultGroups(core.getAllocator(), "", 0, 1_000_000) catch |err| {
+    const rows = admin_mod.listDefaultGroups(core.getAllocator(), "", 0, 1_000_000) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     var ids = std.ArrayList([]const u8).empty;
@@ -974,7 +974,7 @@ pub fn handleLatestVersion(ctx: *http.Context, _: *GatewayRoutes.State) anyerror
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    const latest = admin_mod.persistence.latestAppVersion(req.platform);
+    const latest = admin_mod.latestAppVersion(req.platform);
     if (latest) |v| {
         return sendOk(ctx, .{
             .version = AppVersionView{
@@ -1004,14 +1004,14 @@ pub fn handleSetClientConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     if (parsed.value != .object) return sendFail(ctx, 400, "object body required");
     const config = parsed.value.object.get("config") orelse return sendFail(ctx, 400, "config required");
     if (config != .object) return sendFail(ctx, 400, "config must be an object");
-    var entries = std.ArrayList(admin_mod.persistence.KvRow).empty;
+    var entries = std.ArrayList(admin_mod.KvRow).empty;
     defer entries.deinit(core.getAllocator());
     var it = config.object.iterator();
     while (it.next()) |kv| {
         if (kv.value_ptr.* != .string) return sendFail(ctx, 400, "config values must be strings");
         try entries.append(core.getAllocator(), .{ .key = kv.key_ptr.*, .value = kv.value_ptr.*.string });
     }
-    admin_mod.persistence.setClientConfigs(entries.items) catch |err| {
+    admin_mod.setClientConfigs(entries.items) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -1023,13 +1023,13 @@ pub fn handleDelClientConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    admin_mod.persistence.deleteClientConfigs(req.keys) catch |err| {
+    admin_mod.deleteClientConfigs(req.keys) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
 }
 
-fn dayCountMap(allocator: std.mem.Allocator, days: []admin_mod.persistence.DayCountRow) !std.json.ObjectMap {
+fn dayCountMap(allocator: std.mem.Allocator, days: []admin_mod.DayCountRow) !std.json.ObjectMap {
     var map = try std.json.ObjectMap.init(allocator, &.{}, &.{});
     errdefer map.deinit(allocator);
     for (days) |d| {
@@ -1047,7 +1047,7 @@ pub fn handleNewUserCount(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     if (req.start > req.end and req.end != 0) return sendFail(ctx, 400, "start > end");
     const end_ms = if (req.end == 0) core.unixNowMillis() else req.end;
-    const res = admin_mod.persistence.newUserCountRange(core.getAllocator(), req.start, end_ms) catch |err| {
+    const res = admin_mod.newUserCountRange(core.getAllocator(), req.start, end_ms) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{
@@ -1065,7 +1065,7 @@ pub fn handleLoginUserCount(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     if (req.start > req.end and req.end != 0) return sendFail(ctx, 400, "start > end");
     const end_ms = if (req.end == 0) core.unixNowMillis() else req.end;
-    const res = admin_mod.persistence.loginUserCountRange(core.getAllocator(), req.start, end_ms) catch |err| {
+    const res = admin_mod.loginUserCountRange(core.getAllocator(), req.start, end_ms) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     const total_users = @as(i64, @intCast(user_mod.userCount()));
@@ -1085,7 +1085,7 @@ pub fn handleLoginUserCount(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
 
 fn requireSuperAdmin(ctx: *http.Context) bool {
     const caller = requireAdminCaller(ctx) orelse return false;
-    return admin_mod.persistence.isSuperAdmin(caller);
+    return admin_mod.isSuperAdmin(caller);
 }
 
 fn isHex32(s: []const u8) bool {
@@ -1124,7 +1124,7 @@ pub fn handleAddAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     if (!requireSuperAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "super admin required");
     if (req.account.len == 0) return sendFail(ctx, 400, "account required");
     if (req.password.len < 6) return sendFail(ctx, 400, "password too short");
-    if (admin_mod.persistence.getAdminByAccount(req.account) != null) {
+    if (admin_mod.getAdminByAccount(req.account) != null) {
         return sendFail(ctx, 400, "the account is registered");
     }
     const user_id = try user_model.generateUserID(core.getAllocator());
@@ -1143,10 +1143,10 @@ pub fn handleAddAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     };
     errdefer _ = user_mod.deleteUser(created.user_id);
     const stored_hash = try storeUserPassword(created.user_id, req.password);
-    admin_mod.persistence.setUserManagerLevel(created.user_id, 1) catch |err| {
+    admin_mod.setUserManagerLevel(created.user_id, 1) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
-    admin_mod.persistence.addAdminAccount(created.user_id, req.account, stored_hash, nickname, req.faceURL, 80) catch |err| {
+    admin_mod.addAdminAccount(created.user_id, req.account, stored_hash, nickname, req.faceURL, 80) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -1164,7 +1164,7 @@ pub fn handleDelAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
         }
     }
     for (req.userIDs) |uid| {
-        if (admin_mod.persistence.getAdminByUserId(uid)) |row| {
+        if (admin_mod.getAdminByUserId(uid)) |row| {
             if (row.level == 100) {
                 const msg = try std.fmt.allocPrint(core.getAllocator(), "{s} is superAdminID", .{uid});
                 defer core.getAllocator().free(msg);
@@ -1172,7 +1172,7 @@ pub fn handleDelAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
             }
         }
     }
-    admin_mod.persistence.deleteAdminAccounts(req.userIDs) catch |err| {
+    admin_mod.deleteAdminAccounts(req.userIDs) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -1188,7 +1188,7 @@ const AdminInfoView = struct {
     createTime: i64,
 };
 
-fn adminInfoView(row: admin_mod.persistence.AdminRow) AdminInfoView {
+fn adminInfoView(row: admin_mod.AdminRow) AdminInfoView {
     // NOTE(deviation): Go's GetAdminInfoResp carries the stored password;
     // zim never returns credential material — the field stays empty.
     return .{
@@ -1210,18 +1210,18 @@ pub fn handleSearchAdminAccount(ctx: *http.Context, _: *GatewayRoutes.State) any
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireSuperAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "super admin required");
     const page = resolvePage(req);
-    const rows = admin_mod.persistence.searchAdminAccounts(core.getAllocator(), page.offset, page.limit) catch |err| {
+    const rows = admin_mod.searchAdminAccounts(core.getAllocator(), page.offset, page.limit) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     var items = std.ArrayList(AdminInfoView).empty;
     defer items.deinit(core.getAllocator());
     for (rows) |r| try items.append(core.getAllocator(), adminInfoView(r));
-    return sendOk(ctx, .{ .total = admin_mod.persistence.countAdminAccounts(), .adminAccounts = items.items });
+    return sendOk(ctx, .{ .total = admin_mod.countAdminAccounts(), .adminAccounts = items.items });
 }
 
 pub fn handleAdminInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const caller = requireAdminCaller(ctx) orelse return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    if (admin_mod.persistence.getAdminByUserId(caller)) |row| {
+    if (admin_mod.getAdminByUserId(caller)) |row| {
         return sendOk(ctx, adminInfoView(row));
     }
     // Legacy seeded admin before its mirror row existed.
@@ -1247,7 +1247,7 @@ pub fn handleAdminUpdateInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     const caller = requireAdminCaller(ctx) orelse return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    if (req.level != null and !admin_mod.persistence.isSuperAdmin(caller)) {
+    if (req.level != null and !admin_mod.isSuperAdmin(caller)) {
         return sendFail(ctx, core.ErrorCode.forbidden, "only super admin may change level");
     }
     var new_hash: ?[]const u8 = null;
@@ -1255,7 +1255,7 @@ pub fn handleAdminUpdateInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
         if (pw.len < 6) return sendFail(ctx, 400, "password too short");
         new_hash = try storeUserPassword(caller, pw);
     }
-    const updated = admin_mod.persistence.updateAdminAccount(caller, .{
+    const updated = admin_mod.updateAdminAccount(caller, .{
         .account = req.account,
         .password_hash = new_hash,
         .face_url = req.faceURL,
@@ -1272,9 +1272,9 @@ pub fn handleAdminUpdateInfo(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
         }) catch {};
     }
     if (req.level) |lvl| {
-        admin_mod.persistence.setUserManagerLevel(caller, if (lvl >= 80) 1 else 0) catch {};
+        admin_mod.setUserManagerLevel(caller, if (lvl >= 80) 1 else 0) catch {};
     }
-    const row = admin_mod.persistence.getAdminByUserId(caller) orelse return sendFail(ctx, 404, "admin not found");
+    const row = admin_mod.getAdminByUserId(caller) orelse return sendFail(ctx, 404, "admin not found");
     return sendOk(ctx, .{
         .userID = row.user_id,
         .nickname = row.nickname,
@@ -1291,14 +1291,14 @@ pub fn handleChangeAdminPassword(ctx: *http.Context, _: *GatewayRoutes.State) an
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
     if (req.newPassword.len < 6) return sendFail(ctx, 400, "new password too short");
-    if (admin_mod.persistence.getAdminByUserId(req.userID) == null and !std.mem.eql(u8, req.userID, "admin")) {
+    if (admin_mod.getAdminByUserId(req.userID) == null and !std.mem.eql(u8, req.userID, "admin")) {
         return sendFail(ctx, 404, "admin not found");
     }
     if (!user_mod.verifyPassword(req.userID, req.currentPassword)) {
         return sendFail(ctx, 400, "password error");
     }
     const hash = try storeUserPassword(req.userID, req.newPassword);
-    admin_mod.persistence.changeAdminPasswordHash(req.userID, hash) catch |err| {
+    admin_mod.changeAdminPasswordHash(req.userID, hash) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, .{});
@@ -1411,7 +1411,7 @@ fn registerImportedUser(info: RegisterUserInfo, password_prehashed: bool) !void 
     }
 
     // Default friends/groups (best effort, like Go's registerChatUser).
-    if (admin_mod.persistence.listDefaultUsers(allocator, "", 0, 10_000)) |defaults| {
+    if (admin_mod.listDefaultUsers(allocator, "", 0, 10_000)) |defaults| {
         defer {
             for (defaults) |d| allocator.free(d.id);
             allocator.free(defaults);
@@ -1421,7 +1421,7 @@ fn registerImportedUser(info: RegisterUserInfo, password_prehashed: bool) !void 
         for (defaults) |d| if (!std.mem.eql(u8, d.id, created.user_id)) try ids.append(allocator, d.id);
         if (ids.items.len > 0) _ = friend_mod.importFriends(created.user_id, ids.items) catch {};
     } else |_| {}
-    if (admin_mod.persistence.listDefaultGroups(allocator, "", 0, 10_000)) |groups| {
+    if (admin_mod.listDefaultGroups(allocator, "", 0, 10_000)) |groups| {
         defer {
             for (groups) |g| allocator.free(g.id);
             allocator.free(groups);
@@ -1640,7 +1640,7 @@ pub fn handleGetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     if (!isConfigSection(req.configName)) {
         return sendFail(ctx, core.ErrorCode.config_manager, "config name not found");
     }
-    const data = admin_mod.persistence.getConfigDocument(req.configName) orelse
+    const data = admin_mod.getConfigDocument(req.configName) orelse
         try sectionJson(core.getAllocator(), req.configName);
     // Go returns the marshaled config as a JSON *string* in data.
     return sendOk(ctx, data);
@@ -1649,7 +1649,7 @@ pub fn handleGetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
 pub fn handleSetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     const req = ctx.bindJson(SetConfigReq) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    if (!admin_mod.persistence.configManagerEnabled()) {
+    if (!admin_mod.configManagerEnabled()) {
         return sendFail(ctx, core.ErrorCode.config_manager, "config manager is not enabled");
     }
     if (!isConfigSection(req.configName)) {
@@ -1658,7 +1658,7 @@ pub fn handleSetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     if (!validateConfigData(req.data)) {
         return sendFail(ctx, core.ErrorCode.config_manager, "data is not a JSON object");
     }
-    admin_mod.persistence.setConfigDocument(req.configName, req.data) catch |err| {
+    admin_mod.setConfigDocument(req.configName, req.data) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);
@@ -1670,7 +1670,7 @@ pub fn handleSetConfigs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    if (!admin_mod.persistence.configManagerEnabled()) {
+    if (!admin_mod.configManagerEnabled()) {
         return sendFail(ctx, core.ErrorCode.config_manager, "config manager is not enabled");
     }
     // Validate everything before storing anything (Go builds the etcd
@@ -1684,7 +1684,7 @@ pub fn handleSetConfigs(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!vo
         }
     }
     for (req.configs) |c| {
-        admin_mod.persistence.setConfigDocument(c.configName, c.data) catch |err| {
+        admin_mod.setConfigDocument(c.configName, c.data) catch |err| {
             return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
         };
     }
@@ -1697,19 +1697,19 @@ pub fn handleResetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    if (!admin_mod.persistence.configManagerEnabled()) {
+    if (!admin_mod.configManagerEnabled()) {
         return sendFail(ctx, core.ErrorCode.config_manager, "config manager is not enabled");
     }
     if (req.configName) |name| {
         if (!isConfigSection(name)) {
             return sendFail(ctx, core.ErrorCode.config_manager, "config name not found");
         }
-        admin_mod.persistence.deleteConfigDocument(name) catch |err| {
+        admin_mod.deleteConfigDocument(name) catch |err| {
             return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
         };
     } else {
         // Go resets every config back to its file values.
-        admin_mod.persistence.clearConfigDocuments() catch |err| {
+        admin_mod.clearConfigDocuments() catch |err| {
             return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
         };
     }
@@ -1718,7 +1718,7 @@ pub fn handleResetConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!v
 
 pub fn handleGetEnableConfigManager(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    return sendOk(ctx, .{ .enable = admin_mod.persistence.configManagerEnabled() });
+    return sendOk(ctx, .{ .enable = admin_mod.configManagerEnabled() });
 }
 
 pub fn handleSetEnableConfigManager(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
@@ -1727,14 +1727,14 @@ pub fn handleSetEnableConfigManager(ctx: *http.Context, _: *GatewayRoutes.State)
     };
     const req = ctx.bindJson(Req) catch |err| return sendFail(ctx, 400, @errorName(err));
     if (!requireAdmin(ctx)) return sendFail(ctx, core.ErrorCode.unauthorized, "admin required");
-    const was_enabled = admin_mod.persistence.configManagerEnabled();
+    const was_enabled = admin_mod.configManagerEnabled();
     if (req.enable and !was_enabled) {
         // Go: enabling the config center pushes all file configs into
         // etcd. zim equivalent: drop any stale overrides so the live
         // config.yaml values are the desired state again.
-        admin_mod.persistence.clearConfigDocuments() catch {};
+        admin_mod.clearConfigDocuments() catch {};
     }
-    admin_mod.persistence.setConfigManagerEnabled(req.enable) catch |err| {
+    admin_mod.setConfigManagerEnabled(req.enable) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
     return sendOk(ctx, null);

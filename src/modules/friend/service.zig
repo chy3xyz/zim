@@ -1,8 +1,8 @@
 const std = @import("std");
 const core = @import("core");
-const event_bus_mod = @import("../event_bus.zig");
-const db_mod = @import("../db_postgres.zig");
-const webhook = @import("../third/webhook.zig");
+const event_bus_mod = @import("../event_bus/api.zig");
+const db_mod = @import("../db_postgres/service.zig");
+const webhook = @import("../third/webhook/webhook.zig");
 const persistence = @import("persistence.zig");
 const model = @import("model.zig");
 

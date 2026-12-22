@@ -7,9 +7,9 @@ const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
-const bot_mod = @import("../../bot.zig");
-const admin_mod = @import("../../admin.zig");
-const user_mod = @import("../../user.zig");
+const bot_mod = @import("../../bot/service.zig");
+const admin_mod = @import("../../admin/service.zig");
+const user_mod = @import("../../user/api.zig");
 const user_model = @import("../../user/model.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
@@ -50,7 +50,7 @@ fn genAgentId(allocator: std.mem.Allocator) ![]const u8 {
         var buf: [14]u8 = undefined;
         @memcpy(buf[0..4], bot_mod.agent_prefix);
         for (bytes, 0..) |b, i| buf[4 + i] = '0' + (b % 10);
-        if (!bot_mod.persistence.agentExists(&buf) and !admin_mod.persistence.userExists(&buf)) {
+        if (!bot_mod.agentExists(&buf) and !admin_mod.userExists(&buf)) {
             return try allocator.dupe(u8, &buf);
         }
     }
@@ -90,7 +90,7 @@ pub fn handleBotCreate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     } else {
         agent_id = try genAgentId(arena);
     }
-    if (bot_mod.persistence.agentExists(agent_id) or admin_mod.persistence.userExists(agent_id)) {
+    if (bot_mod.agentExists(agent_id) or admin_mod.userExists(agent_id)) {
         return sendFail(ctx, core.ErrorCode.bot_error, "agent userID already exists");
     }
 
@@ -104,7 +104,7 @@ pub fn handleBotCreate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
         return sendFail(ctx, core.ErrorCode.bot_error, @errorName(err));
     };
 
-    bot_mod.persistence.createAgent(.{
+    bot_mod.createAgent(.{
         .user_id = agent_id,
         .nickname = nickname,
         .face_url = face_url,
@@ -117,7 +117,7 @@ pub fn handleBotCreate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
         _ = user_mod.deleteUser(agent_id);
         return sendFail(ctx, core.ErrorCode.bot_error, @errorName(err));
     };
-    admin_mod.persistence.addNotificationAccount(agent_id, nickname, face_url) catch {};
+    admin_mod.addNotificationAccount(agent_id, nickname, face_url) catch {};
     core.logJson(.{ .event = "bot_agent_created", .module = "bot", .agent = agent_id });
     return sendOk(ctx, .{ .userID = agent_id });
 }
@@ -143,7 +143,7 @@ pub fn handleBotUpdate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
     const new_model = strField(obj, "model");
     const new_prompts = strField(obj, "prompts");
 
-    const updated = bot_mod.persistence.updateAgent(user_id, .{
+    const updated = bot_mod.updateAgent(user_id, .{
         .nickname = new_nickname,
         .face_url = new_face,
         .url = new_url,
@@ -156,7 +156,7 @@ pub fn handleBotUpdate(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
 
     if (new_nickname != null or new_face != null) {
         _ = user_mod.updateUser(user_id, .{ .nickname = new_nickname, .face_url = new_face }) catch {};
-        _ = admin_mod.persistence.updateNotificationAccount(user_id, new_nickname, new_face) catch false;
+        _ = admin_mod.updateNotificationAccount(user_id, new_nickname, new_face) catch false;
     }
     core.logJson(.{ .event = "bot_agent_updated", .module = "bot", .agent = user_id });
     return sendOk(ctx, null);
@@ -184,11 +184,11 @@ pub fn handleBotDelete(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!voi
 
     var removed: i64 = 0;
     for (ids.items) |uid| {
-        if (!bot_mod.persistence.agentExists(uid)) continue;
-        bot_mod.persistence.deleteAgents(&.{uid}) catch |err| {
+        if (!bot_mod.agentExists(uid)) continue;
+        bot_mod.deleteAgents(&.{uid}) catch |err| {
             return sendFail(ctx, core.ErrorCode.bot_error, @errorName(err));
         };
-        admin_mod.persistence.removeNotificationAccount(uid) catch {};
+        admin_mod.removeNotificationAccount(uid) catch {};
         _ = user_mod.deleteUser(uid);
         removed += 1;
     }
@@ -236,10 +236,10 @@ pub fn handleBotPage(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void 
     if (show_number > 200) show_number = 200;
     const offset = (page_number - 1) * show_number;
 
-    const rows = bot_mod.persistence.listAgents(arena, filter.items, offset, show_number) catch |err| {
+    const rows = bot_mod.listAgents(arena, filter.items, offset, show_number) catch |err| {
         return sendFail(ctx, core.ErrorCode.db_error, @errorName(err));
     };
-    const total = bot_mod.persistence.countAgents(arena, filter.items);
+    const total = bot_mod.countAgents(arena, filter.items);
     var views = std.ArrayList(BotAgentView).empty;
     defer views.deinit(arena);
     for (rows) |r| {

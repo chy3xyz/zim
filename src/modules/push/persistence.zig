@@ -1,5 +1,5 @@
 const std = @import("std");
-const queue_mod = @import("../queue.zig");
+const queue_mod = @import("../queue/api.zig");
 
 pub const PushPersistence = struct {
     allocator: std.mem.Allocator,

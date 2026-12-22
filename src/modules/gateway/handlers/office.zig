@@ -6,8 +6,8 @@ const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
-const office_mod = @import("../../office.zig");
-const admin_mod = @import("../../admin.zig");
+const office_mod = @import("../../office/api.zig");
+const admin_mod = @import("../../admin/service.zig");
 const dto = @import("../dto.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
@@ -143,7 +143,7 @@ pub fn handleGetClientConfig(ctx: *http.Context, _: *GatewayRoutes.State) anyerr
     // clients read it; unknown fields are ignored by other consumers).
     const allocator = ctx.arenaAlloc();
     var config = try std.json.ObjectMap.init(allocator, &.{}, &.{});
-    const rows = admin_mod.persistence.getClientConfigMap(allocator) catch &.{};
+    const rows = admin_mod.getClientConfigMap(allocator) catch &.{};
     for (rows) |r| {
         config.put(allocator, r.key, .{ .string = r.value }) catch {};
     }

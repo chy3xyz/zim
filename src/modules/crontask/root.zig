@@ -1,16 +1,8 @@
 const std = @import("std");
 const core = @import("core");
-const zmodu = @import("zmodu");
-const db_mod = @import("../db_postgres.zig");
-const config_mod = @import("../config.zig");
+const db_mod = @import("../db_postgres/service.zig");
+const config_mod = @import("../config/api.zig");
 const service = @import("service.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "crontask",
-    .description = "Background cron tasks: message cleanup, webhook delivery, stats refresh",
-    .dependencies = &.{ "db_postgres", "config", "third" },
-    .runtime = .{ .max_concurrent = 10 },
-};
 
 // g_running is atomic: the loop reads it every slice and deinit writes it
 // from another thread — a plain bool races (the optimizer may hoist the

@@ -1,22 +1,8 @@
 const std = @import("std");
 const core = @import("core");
-const zmodu = @import("zmodu");
-const config_mod = @import("../config.zig");
+const config_mod = @import("../config/api.zig");
 const persistence = @import("persistence.zig");
 const model = @import("model.zig");
-
-pub const info = zmodu.api.Module{
-    .name = "db_postgres",
-    .description = "PostgreSQL database module using libpq",
-    .dependencies = &.{"config"},
-    .runtime = .{
-        .max_concurrent = 100,
-        .cb_failure_threshold = 10,
-        .cb_success_threshold = 2,
-        .cb_timeout_seconds = 10,
-        .cb_half_open_max_calls = 2,
-    },
-};
 
 var global_client: ?persistence.PostgresClient = null;
 var db_initialized: bool = false;

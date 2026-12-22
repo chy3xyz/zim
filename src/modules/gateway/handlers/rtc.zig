@@ -13,20 +13,20 @@ const std = @import("std");
 const core = @import("core");
 const zmodu = @import("zmodu");
 const http = zmodu.http;
-const ws_module = @import("../../websocket.zig");
-const config_mod = @import("../../config.zig");
+const ws_module = @import("../../websocket/api.zig");
+const config_mod = @import("../../config/api.zig");
 const sdkws = @import("sdkws");
 
 const gw_root = @import("../root.zig");
-const message_mod = @import("../../message.zig");
-const rtc_pers = @import("../rtc_persistence.zig");
-const rtc_sfu = @import("../rtc_sfu.zig");
+const message_mod = @import("../../message/api.zig");
+const rtc_pers = @import("../rtc/store.zig");
+const rtc_sfu = @import("../rtc/sfu.zig");
 const GatewayRoutes = @import("../handlers.zig").GatewayRoutes;
 const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
 const sendFail = helpers.sendFail;
 const dto = @import("../dto.zig");
-const model = @import("../model.zig");
+const model = @import("../rtc/model.zig");
 
 /// Max webhook body accepted from the SFU bridge (roster events are small).
 const sfu_webhook_max_body = 64 * 1024;

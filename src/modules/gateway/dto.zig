@@ -1,12 +1,12 @@
-const user_mod = @import("../user.zig");
-const group_mod = @import("../group.zig");
-const message_mod = @import("../message.zig");
-const conversation_mod = @import("../conversation.zig");
-const friend_mod = @import("../friend.zig");
-const office_mod = @import("../office.zig");
-const organization_mod = @import("../organization.zig");
-const third_mod = @import("../third.zig");
-const gw_model = @import("model.zig");
+const user_mod = @import("../user/api.zig");
+const group_mod = @import("../group/api.zig");
+const message_mod = @import("../message/api.zig");
+const conversation_mod = @import("../conversation/api.zig");
+const friend_mod = @import("../friend/api.zig");
+const office_mod = @import("../office/api.zig");
+const organization_mod = @import("../organization/api.zig");
+const third_mod = @import("../third/api.zig");
+const gw_model = @import("rtc/model.zig");
 
 // JSON DTO helpers for camelCase serialization (shared by gateway handlers)
 pub const UserJson = struct {

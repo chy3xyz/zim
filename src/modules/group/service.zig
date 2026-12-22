@@ -1,7 +1,9 @@
+pub const GroupSendGuard = @import("persistence.zig").GroupSendGuard;
+pub const GroupWithCount = @import("persistence.zig").GroupWithCount;
 const std = @import("std");
 const core = @import("core");
-const event_bus_mod = @import("../event_bus.zig");
-const webhook = @import("../third/webhook.zig");
+const event_bus_mod = @import("../event_bus/api.zig");
+const webhook = @import("../third/webhook/webhook.zig");
 const model = @import("model.zig");
 const notify = @import("notify.zig");
 const persistence = @import("persistence.zig");
@@ -12,7 +14,7 @@ pub const GroupService = struct {
     allocator: std.mem.Allocator,
     pers: persistence.GroupPersistence,
 
-    pub fn init(allocator: std.mem.Allocator, db: *@import("../db_postgres.zig").PostgresClient) GroupService {
+    pub fn init(allocator: std.mem.Allocator, db: *@import("../db_postgres/service.zig").PostgresClient) GroupService {
         return GroupService{
             .allocator = allocator,
             .pers = persistence.GroupPersistence.init(allocator, db),
