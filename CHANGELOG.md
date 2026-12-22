@@ -10,6 +10,19 @@ compatible with OpenIM.
 
 ### Changed
 
+- **Second hot-path/read-path wave (Phase 125)**: authMiddleware caches the
+  verified caller in the request (`ctx.setAttr`) so handlers no longer parse the
+  same token twice; bot `.message_sent` skips JSON parsing for non-`bot_`
+  payloads; per-message `[EventBus] Message sent` info log removed. Group sends
+  use one `sendGuard` query (validation 3→1) and lightweight `getMemberIds`
+  (no users JOIN) for fan-out/push. Conversation list uses `std.mem.sort` and a
+  single group+member-count query; friend specified-info uses hash maps +
+  `getUsersByIds` single IN query; JSSDK prefetches single-chat user profiles.
+  Fixed pre-existing `parseGroupRow` column misalignment (COUNT column shifted
+  `create_time`/`updated_at`/`member_count` in `get`/`getJoinedGroups`).
+  ReleaseFast: single chat 1,602.5 msg/s (p99 14.41 ms), group fan-out
+  (20-member group) 183.9 msg/s ≈ 3,678 conversation-row upserts/s, 0 errors.
+  New `load_test.py --mode group` + `bench_http.sh MODE=group`.
 - **Message hot path (Phase 124)**: single-chat send round trips cut from 9 to 5
   SQL round trips by fusing `seq_conversations` + `messages` INSERT into one
   data-modifying CTE, batching the sender+receiver conversation upserts into

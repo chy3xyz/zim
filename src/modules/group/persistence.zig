@@ -5,6 +5,18 @@ const zent = @import("zent");
 const zent_db = @import("../../zent_db.zig");
 const model = @import("model.zig");
 
+pub const GroupSendGuard = struct {
+    exists: bool = false,
+    status: model.GroupStatus = .ok,
+    is_member: bool = false,
+    mute_end_time: i64 = 0,
+};
+
+pub const GroupWithCount = struct {
+    group: model.Group,
+    member_count: i64,
+};
+
 pub const GroupPersistence = struct {
     allocator: std.mem.Allocator,
     db: *db_mod.PostgresClient,
@@ -124,6 +136,12 @@ pub const GroupPersistence = struct {
     }
 
     fn parseGroupRow(self: *GroupPersistence, row: []const []const u8) !model.Group {
+        // CREATE ... RETURNING has no count column; SELECT paths append the
+        // member count after updated_at (optional 18th column).
+        const member_count: u32 = if (row.len > 17)
+            (std.fmt.parseInt(u32, row[17], 10) catch 0)
+        else
+            0;
         return model.Group{
             .group_id = try self.allocator.dupe(u8, row[0]),
             .group_name = try self.allocator.dupe(u8, row[1]),
@@ -140,15 +158,14 @@ pub const GroupPersistence = struct {
             .notification_update_time = try std.fmt.parseInt(i64, row[12], 10),
             .notification_user_id = try self.allocator.dupe(u8, row[13]),
             .display_is_read = row[14][0] == 't',
-            // create RETURNING has no member_count; get() recomputes it.
-            .member_count = 0,
+            .member_count = member_count,
             .create_time = try std.fmt.parseInt(i64, row[15], 10),
             .updated_at = try std.fmt.parseInt(i64, row[16], 10),
         };
     }
 
     pub fn get(self: *GroupPersistence, group_id: []const u8) ?model.Group {
-        const sql = "SELECT group_id, group_name, notification, introduction, face_url, ex, status, creator_user_id, group_type, need_verification, look_member_info, apply_member_friend, COALESCE(EXTRACT(EPOCH FROM notification_update_time)::bigint, 0), notification_user_id, display_is_read, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id), EXTRACT(EPOCH FROM create_time)::bigint, EXTRACT(EPOCH FROM updated_at)::bigint FROM groups g WHERE g.group_id = $1";
+        const sql = "SELECT group_id, group_name, notification, introduction, face_url, ex, status, creator_user_id, group_type, need_verification, look_member_info, apply_member_friend, COALESCE(EXTRACT(EPOCH FROM notification_update_time)::bigint, 0), notification_user_id, display_is_read, EXTRACT(EPOCH FROM create_time)::bigint, EXTRACT(EPOCH FROM updated_at)::bigint, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id)::bigint FROM groups g WHERE g.group_id = $1";
         const params = &[_]db_mod.QueryParam{.{ .string = group_id }};
         const result = self.db.queryParams(sql, params) catch return null;
         defer {
@@ -160,6 +177,54 @@ pub const GroupPersistence = struct {
         }
         if (result.row_count == 0) return null;
         return self.parseGroupRow(result.rows[0]) catch null;
+    }
+
+    /// Group send permission snapshot in ONE query: existence/status,
+    /// membership, and mute_end_time for `user_id` (3 queries → 1).
+    pub fn sendGuard(self: *GroupPersistence, group_id: []const u8, user_id: []const u8) GroupSendGuard {
+        const sql = "SELECT g.status, (gm.user_id IS NOT NULL), COALESCE(EXTRACT(EPOCH FROM gm.mute_end_time)::bigint, 0) FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.group_id AND gm.user_id = $2 WHERE g.group_id = $1 LIMIT 1";
+        const params = &[_]db_mod.QueryParam{ .{ .string = group_id }, .{ .string = user_id } };
+        const result = self.db.queryParams(sql, params) catch return .{};
+        defer self.freeResult(result);
+        if (result.row_count == 0) return .{};
+        const row = result.rows[0];
+        return .{
+            .exists = true,
+            .status = @fromBackingInt(@intCast(std.fmt.parseInt(i16, row[0], 10) catch 0)),
+            .is_member = row[1].len > 0 and (row[1][0] == 't' or row[1][0] == 'T' or row[1][0] == '1'),
+            .mute_end_time = std.fmt.parseInt(i64, row[2], 10) catch 0,
+        };
+    }
+
+    /// Group row plus recomputed member count in ONE query (same columns as
+    /// `get` plus an explicit member_count column).
+    pub fn getWithMemberCount(self: *GroupPersistence, group_id: []const u8) ?GroupWithCount {
+        const sql = "SELECT group_id, group_name, notification, introduction, face_url, ex, status, creator_user_id, group_type, need_verification, look_member_info, apply_member_friend, COALESCE(EXTRACT(EPOCH FROM notification_update_time)::bigint, 0), notification_user_id, display_is_read, EXTRACT(EPOCH FROM create_time)::bigint, EXTRACT(EPOCH FROM updated_at)::bigint, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id)::bigint AS member_count FROM groups g WHERE g.group_id = $1";
+        const params = &[_]db_mod.QueryParam{.{ .string = group_id }};
+        const result = self.db.queryParams(sql, params) catch return null;
+        defer self.freeResult(result);
+        if (result.row_count == 0) return null;
+        const row = result.rows[0];
+        const group = self.parseGroupRow(row) catch return null;
+        return .{
+            .group = group,
+            .member_count = group.member_count,
+        };
+    }
+
+    /// Lightweight member ID list only (no profile columns / JOIN).
+    pub fn getMemberIds(self: *GroupPersistence, group_id: []const u8) ![]const []const u8 {
+        const sql = "SELECT user_id FROM group_members WHERE group_id = $1 ORDER BY role_level ASC, join_time ASC";
+        const params = &[_]db_mod.QueryParam{.{ .string = group_id }};
+        const result = try self.db.queryParams(sql, params);
+        defer self.freeResult(result);
+
+        var list = std.ArrayList([]const u8).empty;
+        defer list.deinit(self.allocator);
+        for (result.rows) |row| {
+            try list.append(self.allocator, try self.allocator.dupe(u8, row[0]));
+        }
+        return list.toOwnedSlice(self.allocator);
     }
 
     pub fn getMembers(self: *GroupPersistence, allocator: std.mem.Allocator, group_id: []const u8) ![]model.GroupMember {
@@ -408,7 +473,7 @@ pub const GroupPersistence = struct {
 
     pub fn getJoinedGroups(self: *GroupPersistence, allocator: std.mem.Allocator, user_id: []const u8) ![]model.Group {
         _ = allocator;
-        const sql = "SELECT g.group_id, g.group_name, g.notification, g.introduction, g.face_url, g.ex, g.status, g.creator_user_id, g.group_type, g.need_verification, g.look_member_info, g.apply_member_friend, COALESCE(EXTRACT(EPOCH FROM g.notification_update_time)::bigint, 0), g.notification_user_id, g.display_is_read, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id), EXTRACT(EPOCH FROM g.create_time)::bigint, EXTRACT(EPOCH FROM g.updated_at)::bigint FROM groups g INNER JOIN group_members gm ON g.group_id = gm.group_id WHERE gm.user_id = $1 ORDER BY g.updated_at DESC";
+        const sql = "SELECT g.group_id, g.group_name, g.notification, g.introduction, g.face_url, g.ex, g.status, g.creator_user_id, g.group_type, g.need_verification, g.look_member_info, g.apply_member_friend, COALESCE(EXTRACT(EPOCH FROM g.notification_update_time)::bigint, 0), g.notification_user_id, g.display_is_read, EXTRACT(EPOCH FROM g.create_time)::bigint, EXTRACT(EPOCH FROM g.updated_at)::bigint, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id)::bigint FROM groups g INNER JOIN group_members gm ON g.group_id = gm.group_id WHERE gm.user_id = $1 ORDER BY g.updated_at DESC";
         const params = &[_]db_mod.QueryParam{.{ .string = user_id }};
         const result = try self.db.queryParams(sql, params);
         defer {
@@ -430,7 +495,7 @@ pub const GroupPersistence = struct {
 
     pub fn getJoinedGroupsSince(self: *GroupPersistence, allocator: std.mem.Allocator, user_id: []const u8, since: i64) ![]model.Group {
         _ = allocator;
-        const sql = "SELECT g.group_id, g.group_name, g.notification, g.introduction, g.face_url, g.ex, g.status, g.creator_user_id, g.group_type, g.need_verification, g.look_member_info, g.apply_member_friend, COALESCE(EXTRACT(EPOCH FROM g.notification_update_time)::bigint, 0), g.notification_user_id, g.display_is_read, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id), EXTRACT(EPOCH FROM g.create_time)::bigint, EXTRACT(EPOCH FROM g.updated_at)::bigint FROM groups g INNER JOIN group_members gm ON g.group_id = gm.group_id WHERE gm.user_id = $1 AND (EXTRACT(EPOCH FROM g.updated_at)::bigint > $2 OR EXTRACT(EPOCH FROM gm.updated_at)::bigint > $2) ORDER BY g.updated_at DESC";
+        const sql = "SELECT g.group_id, g.group_name, g.notification, g.introduction, g.face_url, g.ex, g.status, g.creator_user_id, g.group_type, g.need_verification, g.look_member_info, g.apply_member_friend, COALESCE(EXTRACT(EPOCH FROM g.notification_update_time)::bigint, 0), g.notification_user_id, g.display_is_read, EXTRACT(EPOCH FROM g.create_time)::bigint, EXTRACT(EPOCH FROM g.updated_at)::bigint, (SELECT COUNT(*) FROM group_members WHERE group_id = g.group_id)::bigint FROM groups g INNER JOIN group_members gm ON g.group_id = gm.group_id WHERE gm.user_id = $1 AND (EXTRACT(EPOCH FROM g.updated_at)::bigint > $2 OR EXTRACT(EPOCH FROM gm.updated_at)::bigint > $2) ORDER BY g.updated_at DESC";
         const params = &[_]db_mod.QueryParam{ .{ .string = user_id }, .{ .bigint = since } };
         const result = try self.db.queryParams(sql, params);
         defer {

@@ -1205,6 +1205,48 @@ Edit `config/config.yaml`:
   全通过；`scripts/ci.sh` 十一门禁全绿；docs（benchmark / zent-migration / ROADMAP /
   CHANGELOG / AGENTS / zent-sharding-plan）已同步
 
+## Phase 125: 第二波 swarm — 群/读路径减查询 + 认证/日志热路径 + 群聊基准
+
+- **并行产出**（3 个子代理 + 主线程）：
+  - **群消息热路径**（group/* + message/service + main + conversation handler）：
+    * `group.persistence.sendGuard(group_id, user_id)` 单条 `groups LEFT JOIN
+      group_members` 返回 exists/status/is_member/mute_end_time；validateMessage
+      `.group` 3 查询→1，错误顺序保持 GroupNotFound→Banned/Dismissed/Muted→
+      NotGroupMember→SenderMuted
+    * `group.getMemberIds(group_id)` 只取 `user_id`（无 users JOIN），用于单聊/群
+      会话同步（Tx/Zent 双路径）、组通知扇出与 `main.onMessageSent` 的群推送/通知
+      推送（释放逻辑同步）
+    * `group.getGroupWithMemberCount` 单查询返回 group + member_count；会话列表
+      `get_sorted_conversation_list` 冒泡排序改 `std.mem.sort`，每群 2 查询→1
+    * `main.onMessageSent` 移除每消息 `[EventBus] Message sent` info 日志（热路径 I/O）
+  - **认证/订阅热路径**（主线程）：`authMiddleware` 校验后 `ctx.setAttr("auth_user_id",
+    user_id)`，`helpers.getAuthenticatedUserID` 优先读请求属性——每请求 token 缓存
+    解析 2→1；`bot.onMessageSent` 对不含 `bot_` 的 payload 跳过 JSON 解析
+  - **读路径 N+1**（user/* + friend/jssdk handler）：
+    * `user_mod.getUsersByIds(ids)` 单条动态 `IN ($1...)` 批量查询（空输入返回空）
+    * `friend.handleGetSpecifiedFriendsInfo`：all_friends/all_blacks 用 StringHashMap
+      索引（去 O(N·M)）+ 一次批量查用户（N→1），响应顺序/空值语义不变
+    * `jssdk.sendJssdkConversations`：单聊会话用户一次批量预取（`buildJsConversation`
+      公共签名保留，批失败回退单查）；group/message 每会话查询仍待 message 批量化
+  - **群聊基准模式**（scripts）：`load_test.py --mode single|group`（群模式通过
+    `/group/create_group` 建全员群，所有发送者发 sessionType=2；summary 增 `mode`/
+    `group_id`）；`bench_http.sh` 增 `MODE`/第 8 参数（`MODE=group bash scripts/bench_http.sh ...`）
+  - **顺带修复既有 bug**：`parseGroupRow` 在带 COUNT 列的 `get`/`getJoinedGroups`/
+    `getJoinedGroupsSince` 行上按无 COUNT 布局解析（create_time=COUNT、updated_at=
+    create_time、member_count 恒 0）→ 统一 SELECT 列序为 create/updated/COUNT 尾列，
+    parse 可选第 18 列，`Group.member_count` u32；新增回归断言（create_time >
+    1e9、member_count=2）
+- **实测**（ReleaseFast，同机，`bench_http.sh`）：
+  - 单聊同参数（20 用户/6s/10 线程/20 连接）：**1,602.5 msg/s**，0 错误/9,619，
+    p50/p95/p99 **5.92/8.67/14.41 ms**（Phase 124: 1,596.6 / p99 16.23）
+  - 群聊（20 人群/10s/10 线程）：**183.9 msg/s ≈ 3,678 会话行 upsert/s**，0 错误/1,846，
+    p50/p95/p99 39.21/153.25/229.42 ms——20× 写放大下单主库排队明显，作为群路径基线
+- **验证**：`zig build test --summary all` **134/134 通过、0 泄漏**（新增 group
+  sendGuard/getMemberIds/getGroupWithMemberCount 与批量用户查询回归测试）；
+  bench_http 单聊/群聊全过；`scripts/ci.sh` 十一门禁全绿（见提交）
+- 文档：`docs/benchmark.md` Phase 125、CHANGELOG Unreleased、`docs/competitive-analysis.md`
+  单实例吞吐更新、AGENTS/completeness
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

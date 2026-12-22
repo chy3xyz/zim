@@ -119,6 +119,12 @@ sdk_smoke            CONNECT → 1001 → 1003 → 2001 → NOTIFY(1501) PASS
   失败 abort 并重抛；小文件单 PUT 路径不变；part_size 不可达时本地规则兜底。
   Dart 单测 +5（fake transport 全链路/失败 abort/小文件不触发/本地规则 + loopback
   HTTP 线形状），media_upload 29/29、zim_sdk 全量 76 过。
+- **第二波热/读路径优化** ✅（Phase 125）：token 请求内缓存（每请求解析 2→1）、
+  bot 非 bot_ 负载跳过解析、去每消息事件日志；群发送校验 3→1 查询、扇出/推送
+  轻量 getMemberIds；会话列表 std.mem.sort + 群+人数单查询；好友指定资料批量
+  用户查询去 O(N·M)/N+1；JSSDK 单聊用户批量预取；修复 parseGroupRow COUNT
+  列错位（create_time/updated_at/member_count）。实测单聊 1,602.5 msg/s
+  （p99 14.4ms），20 人群群聊 183.9 msg/s≈3,678 会话行/s，0 错误。
 - **热路径性能 + 容量路线** ✅（Phase 124）：单聊发送 SQL 往返 9→5（seq+消息
   单语句 CTE、双会话单次多行 upsert、关系校验单条 EXISTS SQL）；同参数 ReleaseFast
   1,475→1,596.6 msg/s（+8.2%，p99 28.64→16.23 ms），40 线程饱和 1,781.8 msg/s

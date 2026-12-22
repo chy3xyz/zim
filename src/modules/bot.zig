@@ -187,6 +187,9 @@ pub fn onMessageSent(ev: core.Event) void {
     if (!g_running.load(.acquire)) return;
     const cfg = config_mod.getConfig().bot;
     if (!cfg.enabled) return;
+    // Fast path: agent ids are prefixed `bot_`. Skip JSON parsing for messages
+    // that cannot involve an agent (the vast majority of traffic).
+    if (std.mem.indexOf(u8, ev.payload, "bot_") == null) return;
 
     const parse_alloc = g_allocator;
     const parsed = std.json.parseFromSlice(std.json.Value, parse_alloc, ev.payload, .{}) catch return;

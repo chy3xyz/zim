@@ -51,6 +51,10 @@ pub fn getUser(user_id: []const u8) !?User {
     return svc().get(user_id);
 }
 
+pub fn getUsersByIds(ids: []const []const u8) ![]User {
+    return svc().getByIds(ids);
+}
+
 pub fn getUserByTelephone(telephone: []const u8) !?User {
     return svc().getByTelephone(telephone);
 }

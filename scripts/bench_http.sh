@@ -7,7 +7,7 @@
 # already listening on the default ports (:10000 / :10001).
 #
 # Usage:
-#   scripts/bench_http.sh [USERS] [DURATION] [THREADS] [CONNS] [WS_RATE] [API_PORT] [WS_PORT]
+#   scripts/bench_http.sh [USERS] [DURATION] [THREADS] [CONNS] [WS_RATE] [API_PORT] [WS_PORT] [MODE]
 #
 # Positional arguments override the environment, which overrides defaults:
 #   USERS      number of load users (even, min 2)        default: 40
@@ -18,9 +18,17 @@
 #   WS_RATE    WebSocket handshakes per second            default: 10
 #   API_PORT   HTTP port for the isolated instance        default: 10100
 #   WS_PORT    WS port for the isolated instance          default: 10101
+#   MODE       send phase mode: single | group            default: single
+#              single = pair chat; group = all users in one group (fan-out path)
+#
+# Examples:
+#   scripts/bench_http.sh                                 # single chat, defaults
+#   MODE=group bash scripts/bench_http.sh 40 10 10 40 10  # group fan-out benchmark
+#   scripts/bench_http.sh 40 10 10 40 10 10100 10101 group
 #
 # Environment:
 #   SKIP_BUILD=1   reuse the existing src/zig-out/bin/zim binary
+#   MODE=group     same as the 8th positional argument
 #
 # Requirements: bash, curl, python3, zig (for the build). No other deps.
 # The load_test.py JSON summary is printed to stdout and saved to
@@ -39,6 +47,7 @@ CONNS="${CONNS:-}"
 WS_RATE="${WS_RATE:-10}"
 API_PORT="${API_PORT:-10100}"
 WS_PORT="${WS_PORT:-10101}"
+MODE="${MODE:-single}"
 
 # Positional overrides
 [ $# -ge 1 ] && USERS="$1"
@@ -48,7 +57,8 @@ WS_PORT="${WS_PORT:-10101}"
 [ $# -ge 5 ] && WS_RATE="$5"
 [ $# -ge 6 ] && API_PORT="$6"
 [ $# -ge 7 ] && WS_PORT="$7"
-[ "$#" -gt 7 ] && { echo "bench_http.sh: too many arguments" >&2; exit 2; }
+[ $# -ge 8 ] && MODE="$8"
+[ "$#" -gt 8 ] && { echo "bench_http.sh: too many arguments" >&2; exit 2; }
 
 THREADS="${THREADS:-$USERS}"
 CONNS="${CONNS:-$USERS}"
@@ -75,6 +85,10 @@ for v in USERS DURATION THREADS CONNS WS_RATE API_PORT WS_PORT; do
 done
 case "$USERS" in
     *.*) die "invalid USERS: '$USERS' (must be an integer)" ;;
+esac
+case "$MODE" in
+    single|group) ;;
+    *) die "invalid MODE: '$MODE' (must be single or group)" ;;
 esac
 if [ "$USERS" -lt 2 ]; then
     die "USERS must be >= 2"
@@ -274,6 +288,7 @@ python3 "$LOAD_TEST" \
     --threads "$THREADS" \
     --conns "$CONNS" \
     --ws-rate "$WS_RATE" \
+    --mode "$MODE" \
     | tee "$SUMMARY"
 RC=${PIPESTATUS[0]}
 set +o pipefail

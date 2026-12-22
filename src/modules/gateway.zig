@@ -167,12 +167,16 @@ pub fn authMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) 
     const token = h.getBearerToken(ctx) orelse {
         return h.sendFail(ctx, 401, "Unauthorized");
     };
-    _ = auth_mod.parseToken(token) catch |err| {
+    const token_info = auth_mod.parseToken(token) catch |err| {
         return switch (err) {
             error.InvalidToken => h.sendFail(ctx, 401, "Unauthorized"),
             else => h.sendFail(ctx, 503, "Service Unavailable"),
         };
     };
+    // Cache the verified caller for handlers on this request: without it
+    // helpers.getAuthenticatedUserID parses/validates the same token a second
+    // time on every authenticated call (token-cache lock + dupes).
+    ctx.setAttr("auth_user_id", token_info.user_id) catch {};
     return next(ctx);
 }
 

@@ -45,6 +45,10 @@ pub const UserService = struct {
         return self.pers.get(user_id);
     }
 
+    pub fn getByIds(self: *UserService, ids: []const []const u8) ![]model.User {
+        return self.pers.getByIds(ids);
+    }
+
     pub fn getByTelephone(self: *UserService, telephone: []const u8) !?model.User {
         return self.pers.getByTelephone(telephone);
     }

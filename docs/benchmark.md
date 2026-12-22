@@ -237,3 +237,28 @@ A/B：`reset_session_on_release=false` 1,575 msg/s / p99 20.65 ms，约 6% 差�
 [zent-sharding-plan.md](zent-sharding-plan.md) 接线分片（3–5 分片 ≈ 3–5×）。4.4 分钟
 长跑 0 错误、无异常日志，但仍不替代 24h soak 资格验证。注：`load_test.py` 的
 `--threads` 缺省为 `--users/2`（20 用户 = 10 发送线程），上文已按实际参数标注。
+
+### Phase 125：第二波热路径 + 读路径 N+1 收敛（2026-12-22，ReleaseFast）
+
+- **认证/日志/订阅热路径**：`authMiddleware` 校验 token 后把调用者写入请求属性
+  `auth_user_id`，`helpers.getAuthenticatedUserID` 直接读取（每请求 1 次 token 缓存查询，
+  不再二次解析）；bot `.message_sent` 订阅对无 `bot_` 负载直接跳过 JSON 解析；
+  `main.onMessageSent` 删除每消息 `[EventBus] Message sent` info 日志。
+- **群消息热路径**：发送校验 `groups LEFT JOIN group_members` 单查询 `sendGuard`
+  （3→1，保持 NotFound/Banned/Dismissed/Muted/NotMember/SenderMuted 顺序）；会话扇出与
+  WS/通知推送改用轻量 `getMemberIds`（只取 user_id，无 users JOIN）。
+- **会话/好友/JSSDK 读路径**：`get_sorted_conversation_list` 冒泡改 `std.mem.sort`，
+  群资料+人数一次 `getGroupWithMemberCount`（替换每群 2 查询）；好友指定资料用
+  `StringHashMap` 索引 + `getUsersByIds` 单条 `IN` 批量查询（去 O(N·M) 与 N 次
+  `getUser`）；JSSDK 单聊用户批量预取。
+- **顺带修复既有 bug**：`parseGroupRow` 把带 COUNT 列的 `get`/`getJoinedGroups` 行
+  按无 COUNT 布局解析，导致 `create_time`/`updated_at`/`member_count` 错位——统一把
+  COUNT 放行尾并按可选第 18 列解析，新增回归测试。
+
+| 场景（`bench_http.sh`） | 吞吐 | 错误 | p50 / p95 / p99 | WS |
+|---|---|---|---|---|
+| 单聊（20 用户 / 6s / 10 线程 / 20 连接） | **1,602.5 msg/s**（Phase 124: 1,596.6） | 0 / 9,619 | 5.92 / 8.67 / **14.41 ms** | 20/20 |
+| 群聊（`MODE=group`，20 人群 / 10s / 10 线程） | **183.9 msg/s** ≈ **3,678 会话行 upsert/s** | 0 / 1,846 | 39.21 / 153.25 / 229.42 ms | 20/20 |
+
+群聊每条消息向 20 个成员会话做多行 upsert（20× 写放大），10 线程下单主库队列等待明显
+（p99 229 ms）；单聊 p99 从 16.23→14.41 ms。群聊模式为后续 zent 分片/批量调优提供基线。

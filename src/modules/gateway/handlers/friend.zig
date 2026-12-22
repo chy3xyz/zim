@@ -447,25 +447,32 @@ pub fn handleGetSpecifiedFriendsInfo(ctx: *http.Context, _: *GatewayRoutes.State
     const all_blacks = friend_mod.getBlacks(req.ownerUserID) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_specified_friends_info, @errorName(err));
     };
+    const allocator = core.getAllocator();
+    var friend_index = std.StringHashMap(usize).init(allocator);
+    defer friend_index.deinit();
+    for (all_friends, 0..) |f, i| {
+        try friend_index.put(f.friend_user_id, i);
+    }
+    var black_index = std.StringHashMap(usize).init(allocator);
+    defer black_index.deinit();
+    for (all_blacks, 0..) |b, i| {
+        try black_index.put(b.block_user_id, i);
+    }
+    const users = user_mod.getUsersByIds(req.friendUserIDs) catch |err| {
+        return sendFail(ctx, core.ErrorCode.get_specified_friends_info, @errorName(err));
+    };
+    var user_index = std.StringHashMap(usize).init(allocator);
+    defer user_index.deinit();
+    for (users, 0..) |u, i| {
+        try user_index.put(u.user_id, i);
+    }
     var infos = std.ArrayList(SpecInfo).empty;
-    defer infos.deinit(core.getAllocator());
+    defer infos.deinit(allocator);
     for (req.friendUserIDs) |uid| {
-        var friend_json: ?FriendJsonT = null;
-        for (all_friends) |f| {
-            if (std.mem.eql(u8, f.friend_user_id, uid)) {
-                friend_json = dto.friendInfoToJson(f);
-                break;
-            }
-        }
-        var black_json: ?BlackJsonT = null;
-        for (all_blacks) |b| {
-            if (std.mem.eql(u8, b.block_user_id, uid)) {
-                black_json = dto.blackInfoToJson(b);
-                break;
-            }
-        }
-        const user_info: ?UserJsonT = if (user_mod.getUser(uid) catch null) |u| dto.userToJson(u) else null;
-        try infos.append(core.getAllocator(), .{
+        const friend_json: ?FriendJsonT = if (friend_index.get(uid)) |i| dto.friendInfoToJson(all_friends[i]) else null;
+        const black_json: ?BlackJsonT = if (black_index.get(uid)) |i| dto.blackInfoToJson(all_blacks[i]) else null;
+        const user_info: ?UserJsonT = if (user_index.get(uid)) |i| dto.userToJson(users[i]) else null;
+        try infos.append(allocator, .{
             .userInfo = user_info,
             .friendInfo = friend_json,
             .blackInfo = black_json,

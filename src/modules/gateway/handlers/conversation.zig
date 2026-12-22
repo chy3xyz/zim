@@ -347,18 +347,12 @@ pub fn handleGetSortedConversationList(ctx: *http.Context, _: *GatewayRoutes.Sta
     const all_convs = conversation_mod.getConversationsByOwner(owner) catch |err| {
         return sendFail(ctx, core.ErrorCode.get_sorted_conversation_list, @errorName(err));
     };
-    // Sort by latestMsgSendTime descending (simple bubble sort)
-    var i: usize = 0;
-    while (i < all_convs.len) : (i += 1) {
-        var j: usize = i + 1;
-        while (j < all_convs.len) : (j += 1) {
-            if (all_convs[i].latest_msg_send_time < all_convs[j].latest_msg_send_time) {
-                const tmp = all_convs[i];
-                all_convs[i] = all_convs[j];
-                all_convs[j] = tmp;
-            }
+    // Sort by latestMsgSendTime descending.
+    std.mem.sort(conversation_mod.Conversation, all_convs, {}, struct {
+        fn lt(_: void, a: conversation_mod.Conversation, b: conversation_mod.Conversation) bool {
+            return a.latest_msg_send_time > b.latest_msg_send_time;
         }
-    }
+    }.lt);
 
     // Go OpenIM `GetSortedConversationListResp`: conversationElems + totals.
     // msgInfo mirrors Go `conversation.MsgInfo` (17 fields, json tags as-is).
@@ -454,13 +448,11 @@ pub fn handleGetSortedConversationList(ctx: *http.Context, _: *GatewayRoutes.Sta
 
         // Group conversations enrich msgInfo with group identity.
         if (c.conversation_type == .group) {
-            if (group_mod.getGroup(c.group_id)) |g| {
-                info.groupName = g.group_name;
-                info.groupFaceURL = g.face_url;
-                info.groupType = @backingInt(g.group_type);
-                if (group_mod.getGroupMembers(c.group_id)) |members| {
-                    info.groupMemberCount = @intCast(members.len);
-                } else |_| {}
+            if (group_mod.getGroupWithMemberCount(c.group_id)) |gc| {
+                info.groupName = gc.group.group_name;
+                info.groupFaceURL = gc.group.face_url;
+                info.groupType = @backingInt(gc.group.group_type);
+                info.groupMemberCount = gc.member_count;
             }
         }
 

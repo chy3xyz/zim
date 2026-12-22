@@ -47,8 +47,20 @@ pub const GroupService = struct {
         return self.pers.get(group_id);
     }
 
+    pub fn getGroupWithMemberCount(self: *GroupService, group_id: []const u8) ?persistence.GroupWithCount {
+        return self.pers.getWithMemberCount(group_id);
+    }
+
     pub fn getGroupMembers(self: *GroupService, group_id: []const u8) ![]model.GroupMember {
         return self.pers.getMembers(core.getAllocator(), group_id);
+    }
+
+    pub fn getMemberIds(self: *GroupService, group_id: []const u8) ![]const []const u8 {
+        return self.pers.getMemberIds(group_id);
+    }
+
+    pub fn sendGuard(self: *GroupService, group_id: []const u8, user_id: []const u8) persistence.GroupSendGuard {
+        return self.pers.sendGuard(group_id, user_id);
     }
 
     pub fn getGroupMembersSince(self: *GroupService, group_id: []const u8, since: i64) ![]model.GroupMember {

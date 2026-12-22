@@ -171,6 +171,9 @@ def main():
     ap.add_argument("--hold", type=float, default=0.0,
                     help="keep the WS sockets open this many seconds after the ramp "
                          "(lets a sidecar scrape per-instance connection counts)")
+    ap.add_argument("--mode", choices=("single", "group"), default="single",
+                    help="send phase mode: single = pair chat (default), "
+                         "group = all users in one group (fan-out hot path)")
     args = ap.parse_args()
     global HOST
     HOST = args.host
@@ -182,15 +185,27 @@ def main():
     for uid in ids:
         tokens[uid] = register_login(args.api, uid)
     pairs = [(ids[i], ids[i + 1]) for i in range(0, users, 2)]
-    for a, b in pairs:
-        try:
-            make_friends(args.api, a, b, tokens[a], tokens[b])
-        except Exception:
-            # A soak iteration reuses the same users: the friendship already
-            # exists, and add_friend/add_friend_response may reject a repeat.
-            # Fresh-user mode keeps the strict behaviour.
-            if not args.reuse_users:
-                raise
+    gid = None
+    if args.mode == "group":
+        body = post(args.api, "/group/create_group", {
+            "groupName": f"bench_group_{stamp}",
+            "creatorUserID": ids[0],
+            "memberUserIDs": ids[1:],
+        }, tokens[ids[0]])
+        data = body.get("data")
+        gid = data.get("groupID") if isinstance(data, dict) else None
+        if not gid:
+            raise RuntimeError(f"/group/create_group: missing data.groupID in response: {body}")
+    else:
+        for a, b in pairs:
+            try:
+                make_friends(args.api, a, b, tokens[a], tokens[b])
+            except Exception:
+                # A soak iteration reuses the same users: the friendship already
+                # exists, and add_friend/add_friend_response may reject a repeat.
+                # Fresh-user mode keeps the strict behaviour.
+                if not args.reuse_users:
+                    raise
 
     # ── HTTP send throughput ──────────────────────────────────────────────
     latencies = []
@@ -221,8 +236,32 @@ def main():
             n += 1
         return n
 
-    threads = [threading.Thread(target=sender, args=(pairs[i % len(pairs)],))
-               for i in range(workers)]
+    def group_sender(uid):
+        n = 0
+        while time.time() < deadline:
+            started = time.perf_counter()
+            try:
+                post(args.api, "/msg/send_msg", {
+                    "sendID": uid, "recvID": "", "groupID": gid, "sessionType": 2,
+                    "contentType": 101, "content": json.dumps({"content": "load"}),
+                }, tokens[uid])
+            except Exception as exc:  # noqa: BLE001 - report, do not abort the run
+                with lock:
+                    errors[0] += 1
+                    error_kinds[type(exc).__name__ + ": " + str(exc)[:80]] += 1
+                continue
+            elapsed = (time.perf_counter() - started) * 1000
+            with lock:
+                latencies.append(elapsed)
+            n += 1
+        return n
+
+    if args.mode == "group":
+        threads = [threading.Thread(target=group_sender, args=(ids[i % len(ids)],))
+                   for i in range(workers)]
+    else:
+        threads = [threading.Thread(target=sender, args=(pairs[i % len(pairs)],))
+                   for i in range(workers)]
     started_all = time.perf_counter()
     for t in threads:
         t.start()
@@ -276,6 +315,7 @@ def main():
             pass
 
     summary = {
+        "mode": args.mode,
         "users": users,
         "reuse_users": args.reuse_users,
         "tag": stamp,
@@ -298,6 +338,8 @@ def main():
             "p99_ms": round(percentile(ws_latencies, 0.99), 2),
         },
     }
+    if gid:
+        summary["group_id"] = gid
     print(json.dumps(summary, indent=2))
 
 

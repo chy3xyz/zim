@@ -34,6 +34,14 @@ const JsConvMsg = struct {
 };
 
 pub fn buildJsConversation(c: conversation_mod.Conversation) JsConvMsg {
+    return buildJsConversationWithUser(c, null, false);
+}
+
+fn buildJsConversationWithUser(
+    c: conversation_mod.Conversation,
+    prefetched_user: ?user_mod.User,
+    user_prefetch_applied: bool,
+) JsConvMsg {
     var msg = JsConvMsg{
         .conversation = dto.conversationToJson(c),
         .lastMsg = undefined,
@@ -44,7 +52,9 @@ pub fn buildJsConversation(c: conversation_mod.Conversation) JsConvMsg {
         if (msgs.len > 0) msg.lastMsg = dto.messageToJson(msgs[0]);
     } else |_| {}
     if (c.conversation_type == .single) {
-        if (user_mod.getUser(c.user_id)) |u| {
+        if (user_prefetch_applied) {
+            if (prefetched_user) |user| msg.user = dto.userToJson(user);
+        } else if (user_mod.getUser(c.user_id)) |u| {
             if (u) |user| msg.user = dto.userToJson(user);
         } else |_| {}
     } else if (c.conversation_type == .group) {
@@ -54,12 +64,44 @@ pub fn buildJsConversation(c: conversation_mod.Conversation) JsConvMsg {
 }
 
 pub fn sendJssdkConversations(ctx: *http.Context, convs: []conversation_mod.Conversation) anyerror!void {
+    const allocator = core.getAllocator();
+    var unique_user_ids = std.ArrayList([]const u8).empty;
+    defer unique_user_ids.deinit(allocator);
+    var seen_user_ids = std.StringHashMap(void).init(allocator);
+    defer seen_user_ids.deinit();
+    for (convs) |c| {
+        if (c.conversation_type != .single) continue;
+        if (seen_user_ids.contains(c.user_id)) continue;
+        try seen_user_ids.put(c.user_id, {});
+        try unique_user_ids.append(allocator, c.user_id);
+    }
+
+    var prefetched_users: []user_mod.User = &.{};
+    var user_prefetch_applied = unique_user_ids.items.len == 0;
+    var user_index = std.StringHashMap(usize).init(allocator);
+    defer user_index.deinit();
+    if (unique_user_ids.items.len > 0) {
+        if (user_mod.getUsersByIds(unique_user_ids.items)) |loaded| {
+            prefetched_users = loaded;
+            for (loaded, 0..) |u, i| {
+                try user_index.put(u.user_id, i);
+            }
+            user_prefetch_applied = true;
+        } else |_| {}
+    }
+
     var list = std.ArrayList(JsConvMsg).empty;
-    defer list.deinit(core.getAllocator());
+    defer list.deinit(allocator);
     var unread_total: i64 = 0;
     for (convs) |c| {
         unread_total += c.max_seq - c.has_read_seq;
-        try list.append(core.getAllocator(), buildJsConversation(c));
+        var prefetched_user: ?user_mod.User = null;
+        if (c.conversation_type == .single and user_prefetch_applied) {
+            if (user_index.get(c.user_id)) |i| {
+                prefetched_user = prefetched_users[i];
+            }
+        }
+        try list.append(allocator, buildJsConversationWithUser(c, prefetched_user, user_prefetch_applied));
     }
     return sendOk(ctx, .{ .unreadCount = unread_total, .conversations = list.items });
 }

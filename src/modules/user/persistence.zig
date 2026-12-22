@@ -95,6 +95,32 @@ pub const UserPersistence = struct {
         return try rowToUser(self.allocator, result.rows[0]);
     }
 
+    pub fn getByIds(self: *UserPersistence, ids: []const []const u8) ![]model.User {
+        if (ids.len == 0) return self.allocator.alloc(model.User, 0);
+
+        var sql_buf = std.ArrayList(u8).empty;
+        defer sql_buf.deinit(self.allocator);
+        var params = std.ArrayList(db_mod.QueryParam).empty;
+        defer params.deinit(self.allocator);
+        try sql_buf.appendSlice(self.allocator, "SELECT user_id, nickname, face_url, gender, level, birth, area_code, telephone, ex, app_manager_level, global_recv_msg_opt, register_type, password_hash, EXTRACT(EPOCH FROM create_time)::bigint FROM users WHERE user_id IN (");
+        for (ids, 0..) |id, i| {
+            if (i > 0) try sql_buf.appendSlice(self.allocator, ", ");
+            try sql_buf.print(self.allocator, "${d}", .{i + 1});
+            try params.append(self.allocator, .{ .string = id });
+        }
+        try sql_buf.append(self.allocator, ')');
+
+        const result = try self.db.queryParams(sql_buf.items, params.items);
+        defer freeResult(self.allocator, result);
+
+        var list = std.ArrayList(model.User).empty;
+        defer list.deinit(self.allocator);
+        for (result.rows) |row| {
+            try list.append(self.allocator, try rowToUser(self.allocator, row));
+        }
+        return list.toOwnedSlice(self.allocator);
+    }
+
     pub fn getByTelephone(self: *UserPersistence, telephone: []const u8) !?model.User {
         const sql = "SELECT user_id, nickname, face_url, gender, level, birth, area_code, telephone, ex, app_manager_level, global_recv_msg_opt, register_type, password_hash, EXTRACT(EPOCH FROM create_time)::bigint FROM users WHERE telephone = $1";
         const params = &[_]db_mod.QueryParam{.{ .string = telephone }};

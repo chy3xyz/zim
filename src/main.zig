@@ -62,7 +62,7 @@ fn onUserOffline(ev: core.Event) void {
 }
 
 fn onMessageSent(ev: core.Event) void {
-    core.logInfo("[EventBus] Message sent: {s}", .{ev.payload});
+    // Hot path: no per-message log here (HTTP access log + push metrics cover it).
     const allocator = core.getAllocator();
 
     const parsed = std.json.parseFromSlice(std.json.Value, allocator, ev.payload, .{}) catch {
@@ -125,22 +125,22 @@ fn onMessageSent(ev: core.Event) void {
             }
         },
         2 => { // Group chat
-            const members = group.getGroupMembers(group_id) catch |e| {
+            const member_ids = group.getMemberIds(group_id) catch |e| {
                 core.logWarn("Failed to get group members for push: {s}", .{@errorName(e)});
                 return;
             };
             defer {
-                for (members) |m| allocator.free(m.user_id);
-                allocator.free(members);
+                for (member_ids) |uid| allocator.free(uid);
+                allocator.free(member_ids);
             }
             var remote = std.ArrayList([]const u8).empty;
             defer remote.deinit(allocator);
-            for (members) |member| {
-                if (std.mem.eql(u8, member.user_id, sender_id)) continue;
-                if (ws_module.hasLocalClient(member.user_id)) {
-                    ws_module.pushMsgProtobuf(member.user_id, conversation_id, msg_data);
+            for (member_ids) |member_id| {
+                if (std.mem.eql(u8, member_id, sender_id)) continue;
+                if (ws_module.hasLocalClient(member_id)) {
+                    ws_module.pushMsgProtobuf(member_id, conversation_id, msg_data);
                 } else if (ws_fanout.isEnabled()) {
-                    remote.append(allocator, member.user_id) catch {};
+                    remote.append(allocator, member_id) catch {};
                 }
             }
             if (ws_fanout.isEnabled() and remote.items.len > 0) {
@@ -149,21 +149,21 @@ fn onMessageSent(ev: core.Event) void {
         },
         3 => { // System notification (friend/group tips, revoke notices)
             if (group_id.len > 0) {
-                const members = group.getGroupMembers(group_id) catch |e| {
+                const member_ids = group.getMemberIds(group_id) catch |e| {
                     core.logWarn("Failed to get group members for notification push: {s}", .{@errorName(e)});
                     return;
                 };
                 defer {
-                    for (members) |m| allocator.free(m.user_id);
-                    allocator.free(members);
+                    for (member_ids) |uid| allocator.free(uid);
+                    allocator.free(member_ids);
                 }
                 var remote = std.ArrayList([]const u8).empty;
                 defer remote.deinit(allocator);
-                for (members) |member| {
-                    if (ws_module.hasLocalClient(member.user_id)) {
-                        ws_module.pushNotificationProtobuf(member.user_id, conversation_id, msg_data);
+                for (member_ids) |member_id| {
+                    if (ws_module.hasLocalClient(member_id)) {
+                        ws_module.pushNotificationProtobuf(member_id, conversation_id, msg_data);
                     } else if (ws_fanout.isEnabled()) {
-                        remote.append(allocator, member.user_id) catch {};
+                        remote.append(allocator, member_id) catch {};
                     }
                 }
                 // Explicit non-member receiver (kicked/quit/dismissed tip):
@@ -171,8 +171,8 @@ fn onMessageSent(ev: core.Event) void {
                 // conversation-sync recipient set in message/service.zig.
                 if (receiver_id.len > 0) {
                     var is_member = false;
-                    for (members) |member| {
-                        if (std.mem.eql(u8, member.user_id, receiver_id)) {
+                    for (member_ids) |member_id| {
+                        if (std.mem.eql(u8, member_id, receiver_id)) {
                             is_member = true;
                             break;
                         }

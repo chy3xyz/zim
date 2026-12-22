@@ -9,7 +9,7 @@
 
 | 指标 | 实测值 | 测试口径 |
 |---|---|---|
-| 单实例吞吐 | **1,082–1,162 msg/s**，0 错误，p99 39–47ms | 全业务链路：事务 + 会话 upsert + seq + 扇出 + 通知 + 离线队列 |
+| 单实例吞吐 | **1,602.5 msg/s**（单聊；Phase 125 ReleaseFast），0 错误，p99 14.4ms；群聊 20 人群 183.9 msg/s ≈ 3,678 会话行 upsert/s | 全业务链路：事务 + 会话 upsert + seq + 扇出 + 通知 + 离线队列 |
 | 单实例连接 | **10k/10k WS**（zmodu 容器 harness）；macOS 全栈实测 1,253 握手/s | 带真实负载：每连接 1 msg/s × 120s，1.06M 帧 |
 | 握手延迟 | p50/p99 **0.83/1.36 ms** | 10k WS 容器 harness |
 | 总线扇出 | **160k delivered/s、0 drop** | zmodu v0.43.15+ 批量写（2 peers，300B，queue≥count） |

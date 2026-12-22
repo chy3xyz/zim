@@ -18,6 +18,8 @@ pub const GroupStatus = model.GroupStatus;
 pub const GroupType = model.GroupType;
 pub const MemberRole = model.MemberRole;
 pub const Group = model.Group;
+pub const GroupSendGuard = persistence.GroupSendGuard;
+pub const GroupWithCount = persistence.GroupWithCount;
 pub const DayCount = model.DayCount;
 pub const GroupMember = model.GroupMember;
 pub const GroupRequest = model.GroupRequest;
@@ -53,8 +55,20 @@ pub fn getGroup(group_id: []const u8) ?Group {
     return g_service.?.getGroup(group_id);
 }
 
+pub fn getGroupWithMemberCount(group_id: []const u8) ?GroupWithCount {
+    return g_service.?.getGroupWithMemberCount(group_id);
+}
+
+pub fn sendGuard(group_id: []const u8, user_id: []const u8) GroupSendGuard {
+    return g_service.?.sendGuard(group_id, user_id);
+}
+
 pub fn getGroupMembers(group_id: []const u8) ![]GroupMember {
     return g_service.?.getGroupMembers(group_id);
+}
+
+pub fn getMemberIds(group_id: []const u8) ![]const []const u8 {
+    return g_service.?.getMemberIds(group_id);
 }
 
 pub fn getGroupMembersSince(group_id: []const u8, since: i64) ![]GroupMember {

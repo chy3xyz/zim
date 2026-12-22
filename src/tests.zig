@@ -1290,8 +1290,16 @@ test "friend: chatRelation snapshot combines direction blocks and friendship" {
     defer ctx.deinit();
 
     const friend_mod = @import("modules/friend.zig");
+    const user_mod = @import("modules/user.zig");
     const a = try ctx.register("rel_a");
     const b = try ctx.register("rel_b");
+
+    // Batch user lookup (friend/JSSDK read paths): found users returned, unknown
+    // ids skipped, empty input returns an empty slice.
+    const batch = try user_mod.getUsersByIds(&.{ a, b, "no_such_user_batch" });
+    try std.testing.expectEqual(@as(usize, 2), batch.len);
+    const empty_batch = try user_mod.getUsersByIds(&.{});
+    try std.testing.expectEqual(@as(usize, 0), empty_batch.len);
 
     // Strangers: neither blocked nor friends.
     var rel = friend_mod.chatRelation(a, b);
@@ -1321,6 +1329,55 @@ test "friend: chatRelation snapshot combines direction blocks and friendship" {
 // ============================================================
 // A2-T2: group dismissal — members removed, messages rejected
 // ============================================================
+test "group: sendGuard + member ids + member count summary" {
+    const allocator = std.testing.allocator;
+    var ctx = IntegrationCtx.init(allocator) orelse return;
+    defer ctx.deinit();
+
+    const group_mod = @import("modules/group.zig");
+    const a = try ctx.register("grp_guard_a");
+    const b = try ctx.register("grp_guard_b");
+    const c = try ctx.register("grp_guard_c");
+    const gid = try std.fmt.allocPrint(ctx.arena_ptr.allocator(), "grp_guard_{d}", .{ctx.suffix});
+    _ = try group_mod.createGroup(.{
+        .group_id = gid,
+        .group_name = "Guard Group",
+        .creator_user_id = a,
+        .member_user_ids = &.{b},
+    });
+    defer _ = group_mod.dismissGroup(gid) catch {};
+
+    // One-query guard: existing member vs non-member vs missing group.
+    const member_guard = group_mod.sendGuard(gid, a);
+    try std.testing.expect(member_guard.exists);
+    try std.testing.expect(member_guard.is_member);
+    try std.testing.expectEqual(@as(i64, 0), member_guard.mute_end_time);
+    const outsider_guard = group_mod.sendGuard(gid, c);
+    try std.testing.expect(outsider_guard.exists);
+    try std.testing.expect(!outsider_guard.is_member);
+    const missing_guard = group_mod.sendGuard("no_such_group_id", a);
+    try std.testing.expect(!missing_guard.exists);
+
+    // Lightweight member ids (no profile columns).
+    const ids = try group_mod.getMemberIds(gid);
+    try std.testing.expectEqual(@as(usize, 2), ids.len);
+    var saw_a = false;
+    var saw_b = false;
+    for (ids) |uid| {
+        if (std.mem.eql(u8, uid, a)) saw_a = true;
+        if (std.mem.eql(u8, uid, b)) saw_b = true;
+    }
+    try std.testing.expect(saw_a and saw_b);
+
+    // Group + member count summary in one query; timestamps must be real
+    // epoch seconds (regression for COUNT-column parse alignment).
+    const summary = group_mod.getGroupWithMemberCount(gid).?;
+    try std.testing.expectEqual(@as(i64, 2), summary.member_count);
+    try std.testing.expect(summary.group.create_time > 1_000_000_000);
+    try std.testing.expect(summary.group.updated_at > 1_000_000_000);
+    try std.testing.expectEqual(@as(i64, 2), group_mod.getGroup(gid).?.member_count);
+}
+
 test "group dismiss removes members and blocks further messages" {
     const allocator = std.testing.allocator;
     var ctx = IntegrationCtx.init(allocator) orelse return;

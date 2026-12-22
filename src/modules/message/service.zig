@@ -87,26 +87,23 @@ fn validateMessage(input: model.MessageSendInput) !void {
             }
         },
         .group => {
-            // Group must exist
-            const group = group_mod.getGroup(input.group_id) orelse return error.GroupNotFound;
+            // Single-query guard: existence/status + membership + mute.
+            const guard = group_mod.sendGuard(input.group_id, input.send_id);
+            if (!guard.exists) return error.GroupNotFound;
             // Group must be active
-            switch (group.status) {
+            switch (guard.status) {
                 .banned => return error.GroupBanned,
                 .dismissed => return error.GroupDismissed,
                 .muted => return error.GroupMuted,
                 .ok => {},
             }
             // Sender must be a member
-            if (!group_mod.isMember(input.group_id, input.send_id)) {
+            if (!guard.is_member) {
                 return error.NotGroupMember;
             }
             // Sender must not be muted
-            const member = group_mod.getMember(input.group_id, input.send_id);
-            if (member) |m| {
-                const now = core.unixNowSeconds();
-                if (m.mute_end_time > now) {
-                    return error.SenderMuted;
-                }
+            if (guard.mute_end_time > core.unixNowSeconds()) {
+                return error.SenderMuted;
             }
         },
         .notification => {
@@ -605,10 +602,14 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
             defer targets.deinit();
             const base_type: i16 = 2;
             try targets.put(msg.sender_id, if (at_all) 2 else 0);
-            const members = group_mod.getGroupMembers(msg.group_id) catch return;
-            for (members) |m| {
-                if (std.mem.eql(u8, m.user_id, msg.sender_id)) continue;
-                try targets.put(m.user_id, if (at_all) 2 else 0);
+            const member_ids = group_mod.getMemberIds(msg.group_id) catch return;
+            defer {
+                for (member_ids) |uid| allocator.free(uid);
+                allocator.free(member_ids);
+            }
+            for (member_ids) |uid| {
+                if (std.mem.eql(u8, uid, msg.sender_id)) continue;
+                try targets.put(uid, if (at_all) 2 else 0);
             }
             for (at_users) |uid| {
                 if (std.mem.eql(u8, uid, msg.sender_id)) continue;
@@ -646,10 +647,14 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
             if (msg.group_id.len > 0) {
                 var batch = std.ArrayList(conversation_mod.ConversationStorage.UpsertItem).empty;
                 defer batch.deinit(allocator);
-                const members = group_mod.getGroupMembers(msg.group_id) catch return;
-                for (members) |m| {
+                const member_ids = group_mod.getMemberIds(msg.group_id) catch return;
+                defer {
+                    for (member_ids) |uid| allocator.free(uid);
+                    allocator.free(member_ids);
+                }
+                for (member_ids) |uid| {
                     try batch.append(allocator, .{
-                        .owner_user_id = m.user_id,
+                        .owner_user_id = uid,
                         .conversation_id = msg.conversation_id,
                         .conversation_type = 3,
                         .user_id = "",
@@ -667,8 +672,8 @@ fn syncConversationTx(tx: *db_mod.Tx, msg: model.Message, at_all: bool, at_users
                 // user) must still get the tip in their n_<group> box.
                 if (msg.receiver_id.len > 0) {
                     var already = false;
-                    for (members) |m| {
-                        if (std.mem.eql(u8, m.user_id, msg.receiver_id)) {
+                    for (member_ids) |uid| {
+                        if (std.mem.eql(u8, uid, msg.receiver_id)) {
                             already = true;
                             break;
                         }
@@ -765,10 +770,14 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
             var targets = std.StringHashMap(i16).init(allocator);
             defer targets.deinit();
             try targets.put(msg.sender_id, if (at_all) 2 else 0);
-            const members = group_mod.getGroupMembers(msg.group_id) catch return;
-            for (members) |m| {
-                if (std.mem.eql(u8, m.user_id, msg.sender_id)) continue;
-                try targets.put(m.user_id, if (at_all) 2 else 0);
+            const member_ids = group_mod.getMemberIds(msg.group_id) catch return;
+            defer {
+                for (member_ids) |uid| allocator.free(uid);
+                allocator.free(member_ids);
+            }
+            for (member_ids) |uid| {
+                if (std.mem.eql(u8, uid, msg.sender_id)) continue;
+                try targets.put(uid, if (at_all) 2 else 0);
             }
             for (at_users) |uid| {
                 if (std.mem.eql(u8, uid, msg.sender_id)) continue;
@@ -800,10 +809,14 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
             if (msg.group_id.len > 0) {
                 var upserts = std.ArrayList(conversation_mod.ConversationStorage.UpsertItem).empty;
                 defer upserts.deinit(allocator);
-                const members = group_mod.getGroupMembers(msg.group_id) catch return;
-                for (members) |m| {
+                const member_ids = group_mod.getMemberIds(msg.group_id) catch return;
+                defer {
+                    for (member_ids) |uid| allocator.free(uid);
+                    allocator.free(member_ids);
+                }
+                for (member_ids) |uid| {
                     try upserts.append(allocator, .{
-                        .owner_user_id = m.user_id,
+                        .owner_user_id = uid,
                         .conversation_id = msg.conversation_id,
                         .conversation_type = 3,
                         .user_id = "",
@@ -821,8 +834,8 @@ fn syncConversationZent(tx: *zent_db.TxClientType, msg: model.Message, at_all: b
                 // (kicked/quit/dismissed) still get the tip.
                 if (msg.receiver_id.len > 0) {
                     var already = false;
-                    for (members) |m| {
-                        if (std.mem.eql(u8, m.user_id, msg.receiver_id)) {
+                    for (member_ids) |uid| {
+                        if (std.mem.eql(u8, uid, msg.receiver_id)) {
                             already = true;
                             break;
                         }

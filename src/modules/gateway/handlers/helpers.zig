@@ -129,8 +129,13 @@ pub fn getBearerToken(ctx: *http.Context) ?[]const u8 {
 }
 
 /// Resolve the caller identity from the request token. Handlers must use this
-/// instead of trusting user IDs supplied in the JSON body.
+/// instead of trusting user IDs supplied in the JSON body. authMiddleware
+/// caches the already-verified user on the request (`auth_user_id`), so the
+/// hot path avoids a second token-cache lookup/parse.
 pub fn getAuthenticatedUserID(ctx: *http.Context) ?[]const u8 {
+    if (ctx.getAttr("auth_user_id")) |uid| {
+        if (uid.len > 0) return uid;
+    }
     const token = getBearerToken(ctx) orelse return null;
     const info = auth_mod.parseToken(token) catch return null;
     return info.user_id;
