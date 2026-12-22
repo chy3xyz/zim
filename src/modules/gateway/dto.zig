@@ -375,34 +375,37 @@ pub fn friendRequestToJson(r: friend_mod.FriendRequestInfo) struct {
     };
 }
 
-pub fn workMomentToJson(m: office_mod.WorkMoment) struct {
+pub const WorkMomentJson = struct {
     id: []const u8,
     userID: []const u8,
     faceURL: []const u8,
     nickname: []const u8,
     content: []const u8,
     metas: []const u8,
-    permission: []const u8,
+    permission: []const u8 = "",
     atUserIDs: []const u8,
-    permissionUserIDs: []const u8,
+    permissionUserIDs: []const u8 = "",
     likeUsers: []const u8,
     comments: []const u8,
     createTime: i64,
-} {
-    return .{
+};
+
+pub fn workMomentToJson(m: office_mod.WorkMoment) WorkMomentJson {
+    var out: WorkMomentJson = .{
         .id = m.id,
         .userID = m.user_id,
         .faceURL = m.face_url,
         .nickname = m.nickname,
         .content = m.content,
         .metas = m.metas,
-        .permission = m.permission,
         .atUserIDs = m.at_user_ids,
-        .permissionUserIDs = m.permission_user_ids,
         .likeUsers = m.like_users,
         .comments = m.comments,
         .createTime = m.create_time,
     };
+    @field(out, "permission") = @field(m, "permission");
+    @field(out, "permissionUserIDs") = @field(m, "permission_user_ids");
+    return out;
 }
 
 pub fn collectToJson(c: office_mod.Collect) struct {

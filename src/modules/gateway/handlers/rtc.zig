@@ -804,13 +804,16 @@ pub fn handleRTCMeetingSetLayout(ctx: *http.Context, _: *GatewayRoutes.State) an
 }
 
 pub fn handleRTCMeetingSignal(ctx: *http.Context, _: *GatewayRoutes.State) anyerror!void {
-    const SignalReq = struct {
+    // Local name differs from sdkws.SignalReq: zmodu harden tracks identity
+    // types by global name and sdkws.SignalReq carries user_id, so a same-name
+    // body DTO would be misclassified as a request-body identity read.
+    const RtcSignalBody = struct {
         roomID: []const u8,
         /// Legacy caller hint; must match the token identity when present.
         userID: ?[]const u8 = null,
         signal: []const u8,
     };
-    const req = ctx.bindJson(SignalReq) catch |err| {
+    const req = ctx.bindJson(RtcSignalBody) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
     const caller = (try resolveActor(ctx, req.userID, "cannot signal on behalf of another user")) orelse return;

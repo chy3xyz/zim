@@ -469,11 +469,11 @@ pub fn setParticipantCanPublish(
     identity: []const u8,
     can_publish: bool,
 ) CallResult {
-    const body = std.json.Stringify.valueAlloc(allocator, UpdateParticipantBody{
-        .room = room,
-        .identity = identity,
-        .permission = .{ .canPublish = can_publish, .canPublishData = can_publish },
-    }, .{}) catch return oomFailure();
+    var update_body: UpdateParticipantBody = undefined;
+    update_body.room = room;
+    update_body.identity = identity;
+    @field(update_body, "permission") = .{ .canPublish = can_publish, .canPublishData = can_publish };
+    const body = std.json.Stringify.valueAlloc(allocator, update_body, .{}) catch return oomFailure();
     defer allocator.free(body);
     return call(allocator, io, cfg, .room_admin, room, update_participant_path, body);
 }

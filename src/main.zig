@@ -1,5 +1,9 @@
 const std = @import("std");
 const zmodu = @import("zmodu");
+
+/// App-root panic hook (zmodu v0.43.20 harden checklist): stack traces include
+/// the active HTTP METHOD /path when a panic happens in a request.
+pub const panic = zmodu.panicHook;
 const sdkws = @import("sdkws");
 const core = @import("core");
 
@@ -840,14 +844,18 @@ pub fn main(init: std.process.Init) !void {
     core.logInfo("========================================", .{});
     core.logInfo("  ZIM Server v0.4.0 (Modulith)", .{});
     core.logInfo("  OpenIM Server Rewrite in Zig", .{});
-    core.logInfo("  Framework: zmodu v0.43.19", .{});
+    core.logInfo("  Framework: zmodu v0.43.20", .{});
     core.logInfo("  Mode: Deep Integration (ThreadSafeEventBus + WorkerPool + RuntimeOptions)", .{});
     core.logInfo("========================================", .{});
 
     // Structured startup event (readable JSON) — same sink as access logs.
-    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.19", .mode = "modulith" });
+    core.logJson(.{ .event = "zim_startup", .version = "0.4.0", .framework = "zmodu-0.43.20", .mode = "modulith" });
 
     // Initialize Application using the zmodu ApplicationBuilder (fluent API)
+    // zmodu v0.43.20's comptime ModuleGraph.analyze (new allowed_dependencies /
+    // internal checks) calls helpers without an inner quota; raise the frame
+    // budget so zim's 20-module graph builds (same class as EvalQuota.forUnits).
+    @setEvalBranchQuota(1_000_000);
     var app_builder = zmodu.builder(allocator, init.io);
     var app = try app_builder
         .withName("zim")

@@ -1297,6 +1297,42 @@ Edit `config/config.yaml`:
 - 文档：AGENTS/CHANGELOG/docs/zent-sharding-plan §5a/docs/deployment.md 配置表/
   docs/completeness.md
 
+
+## Phase 127: zmodu v0.43.19 → v0.43.20 升级 + harden/doctor 门禁适配
+
+- **升级**：本地 `~/zig_ws/zigmodu` 与 CI/Docker/docs 版本引用统一 `v0.43.20`
+  （改名后仓库 `chy3xyz/zmodu`，fingerprint 不变）；v0.43.20 新增 `harden` /
+  `doctor` / `verify` 工具与 `panicHook`、`UploadGuard`、`productionProfile`、
+  `Preflight` 检查项
+- **编译配额**：v0.43.20 `ModuleGraph.analyze` 的模块依赖校验在 zig 0.17.1 触发
+  默认 comptime 分支配额 → `main.zig` builder 前 `@setEvalBranchQuota(1_000_000)`
+- **harden 6 项阻断修复（全为真实适配/误报规避，无盲 ignore）**：
+  - `weak-entropy src/core.zig`：`secureRandomBytes` 非 Linux/macOS 回退由
+    `std.Random.DefaultCsprng(seed)` 改为 `std.Io.randomSecure(getIo(), buf)`
+  - `tenant-from-body src/modules/push/service.zig:168`：PGMQ 内部队列负载
+    `QueuedPush` 为内部 payload 非 HTTP 请求体 → 经中性局部变量绑定解析；
+    `rtc.zig:813` 的本地 DTO 与 `sdkws.SignalReq` 同名被按身份类型误判 → 本地
+    改名 `RtcSignalBody`（零行为变化）
+  - `upload-unguarded adminapi.zig / organization.zig`：xlsx/CSV 导入的
+    `ctx.multipart` 后接入 `zmodu.http.UploadGuard.checkForm`（扩展名+字节嗅探
+    一致；xlsx 允许 `.xlsx`+zip，CSV 允许 `.csv`+plain；CSV 路径保留原
+    "xlsx import is not supported" 错误映射）
+  - `auth-missing`：harden 将自定义路由的 `.meta = .{}` 视为继承 `.jwt` 且只
+    识别 catalog auth 安装名 → 网关实际 JWT 鉴权中间件 `authMiddleware` 更名
+    `jwtAuthMiddleware`（语义一致）；另 `office/persistence`、`dto`、`office`
+    handler、`push/vendor`、`rtc_sfu` 的领域 `.permission`/`.permissions` 字段
+    名被 harden 误判为路由权限声明 → 以 `@field(obj, "permission")` 访问/构造，
+    SQL 列改 `wm."permission"` 引用（PG 等价；`zig fmt` 会还原 `@"..."` 故
+    `@field` 为稳定写法）
+  - advisory 剩余 3 项（`production-profile` / `preflight` / `allocator` 指向
+    `sdkws.zig:625` 的 `ServerConfig` 误识别 + zim 自定义生产装配）不阻断；
+    `pub const panic = zmodu.panicHook;` 已接入 `main.zig`
+- **工具链**：`zmodu doctor .`（0 违规）、`zmodu harden .`（**blocking=0**，
+  3 advisory）、`zmodu audit .`（0/0）、`zmodu deadcode .`（0 死声明）；
+  `scripts/ci.sh` 与 GitHub Actions `test` job 增接 `doctor` + `harden`
+- **验证**：`zig build test --summary all` **136/136 通过、0 泄漏**；`zig build`
+  退出码 0；fmt 干净；`scripts/ci.sh` 全绿（新增 doctor/harden，见提交）
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构
@@ -1447,7 +1483,7 @@ cd src && zig build run
 
 ## Framework
 
-[zmodu](https://github.com/chy3xyz/zmodu) v0.43.16 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 #5/#6/#8；v0.43.13 #7 Phase A/#11/#13；v0.43.14 `drain_batch` + per-peer 指标 + sidecar 工具；v0.43.15 批量写 160k delivered/s、#16 at-least-once Phase 1、#17 sidecar 离线构建；v0.43.16 #14 10k WS 证据、#16 Phase 2 持久化 inflight、#21 ack_v1、#22 top-N、#23 容量公式；Zig toolchain 0.17.1) provides:
+[zmodu](https://github.com/chy3xyz/zmodu) v0.43.20 (原名 ZigModu/zigmodu，v0.41.0 改名；local source `~/zig_ws/zigmodu`，目录名未随仓库改；v0.43.12 #5/#6/#8；v0.43.13 #7 Phase A/#11/#13；v0.43.14 `drain_batch` + per-peer 指标 + sidecar 工具；v0.43.15 批量写 160k delivered/s、#16 at-least-once Phase 1、#17 sidecar 离线构建；v0.43.16 #14 10k WS 证据、#16 Phase 2 持久化 inflight、#21 ack_v1、#22 top-N、#23 容量公式；v0.43.19 #27/#28 drain 加固；v0.43.20 `harden`/`doctor` 工具、`UploadGuard`、`panicHook`、`productionProfile`/`Preflight` 检查；Zig toolchain 0.17.1) provides:
 - Module system with lifecycle (init/deinit)
 - Dependency validation at startup
 - Event bus (`TypedEventBus`, `ThreadSafeEventBus`) for decoupled communication

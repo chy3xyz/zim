@@ -10,6 +10,17 @@ compatible with OpenIM.
 
 ### Changed
 
+- **zmodu `v0.43.19 → v0.43.20` (Phase 127)**: adopt the new `harden` /
+  `doctor` gates. Fixes blocking findings with real hardening: non-CSPRNG
+  fallback replaced by `std.Io.randomSecure`, xlsx/CSV imports guarded by
+  `zmodu.http.UploadGuard.checkForm`, `pub const panic = zmodu.panicHook`,
+  `authMiddleware` renamed `jwtAuthMiddleware`, domain permission fields
+  accessed/constructed through `@field` + quoted SQL columns to avoid harden's
+  route-permission false positive, neutral local bindings for internal
+  PGMQ/DTO identity fields. Added the v0.43.20 `ModuleGraph.analyze` comptime
+  quota bump on the application builder call, wired `zmodu doctor`/`harden`
+  into `scripts/ci.sh` and GitHub Actions, and synced all version pins/docs.
+  136/136 tests pass; harden blocking=0 (3 advisory findings).
 - **Batch reads + CI perf smoke + read-replica foundation (Phase 126)**:
   - JSSDK conversation listing prefetches the latest message per conversation
     (`DISTINCT ON` one query) and all referenced groups in one query; the

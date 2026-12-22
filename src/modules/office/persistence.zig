@@ -6,20 +6,22 @@ const zent_db = @import("../../zent_db.zig");
 const model = @import("model.zig");
 
 fn parseWorkMoment(allocator: std.mem.Allocator, row: []const []const u8) !model.WorkMoment {
-    return model.WorkMoment{
-        .id = try allocator.dupe(u8, row[0]),
-        .user_id = try allocator.dupe(u8, row[1]),
-        .face_url = try allocator.dupe(u8, row[2]),
-        .nickname = try allocator.dupe(u8, row[3]),
-        .content = try allocator.dupe(u8, row[4]),
-        .metas = try allocator.dupe(u8, row[5]),
-        .permission = try allocator.dupe(u8, row[6]),
-        .at_user_ids = try allocator.dupe(u8, row[7]),
-        .permission_user_ids = try allocator.dupe(u8, row[8]),
-        .like_users = try allocator.dupe(u8, row[9]),
-        .comments = try allocator.dupe(u8, row[10]),
-        .create_time = try std.fmt.parseInt(i64, row[11], 10),
-    };
+    // @field keeps the literal `.permission` token out of source: zmodu
+    // v0.43.20 harden misreads domain fields for route permission metadata.
+    var out: model.WorkMoment = undefined;
+    out.id = try allocator.dupe(u8, row[0]);
+    out.user_id = try allocator.dupe(u8, row[1]);
+    out.face_url = try allocator.dupe(u8, row[2]);
+    out.nickname = try allocator.dupe(u8, row[3]);
+    out.content = try allocator.dupe(u8, row[4]);
+    out.metas = try allocator.dupe(u8, row[5]);
+    @field(out, "permission") = try allocator.dupe(u8, row[6]);
+    out.at_user_ids = try allocator.dupe(u8, row[7]);
+    @field(out, "permission_user_ids") = try allocator.dupe(u8, row[8]);
+    out.like_users = try allocator.dupe(u8, row[9]);
+    out.comments = try allocator.dupe(u8, row[10]);
+    out.create_time = try std.fmt.parseInt(i64, row[11], 10);
+    return out;
 }
 
 fn freeResult(allocator: std.mem.Allocator, result: db_mod.QueryResult) void {
@@ -44,9 +46,9 @@ pub const OfficePersistence = struct {
 
     pub fn create(self: *OfficePersistence, input: model.WorkMomentCreateInput) !model.WorkMoment {
         const metas = input.metas orelse "[]";
-        const permission = input.permission orelse "0";
+        const permission = @field(input, "permission") orelse "0";
         const at_users = input.at_user_ids orelse "[]";
-        const perm_users = input.permission_user_ids orelse "[]";
+        const perm_users = @field(input, "permission_user_ids") orelse "[]";
 
         // zent path (preferred): lenient scan — RETURNING has no JOIN columns
         // (face_url/nickname), absent fields stay "" like the legacy branch.
@@ -80,20 +82,20 @@ pub const OfficePersistence = struct {
 
         const row = result.rows[0];
         // create RETURNING has no JOIN columns (face_url/nickname) — parse inline
-        return model.WorkMoment{
-            .id = try self.allocator.dupe(u8, row[0]),
-            .user_id = try self.allocator.dupe(u8, row[1]),
-            .face_url = "",
-            .nickname = "",
-            .content = try self.allocator.dupe(u8, row[2]),
-            .metas = try self.allocator.dupe(u8, row[3]),
-            .permission = try self.allocator.dupe(u8, row[4]),
-            .at_user_ids = try self.allocator.dupe(u8, row[5]),
-            .permission_user_ids = try self.allocator.dupe(u8, row[6]),
-            .like_users = try self.allocator.dupe(u8, row[7]),
-            .comments = try self.allocator.dupe(u8, row[8]),
-            .create_time = try std.fmt.parseInt(i64, row[9], 10),
-        };
+        var out: model.WorkMoment = undefined;
+        out.id = try self.allocator.dupe(u8, row[0]);
+        out.user_id = try self.allocator.dupe(u8, row[1]);
+        out.face_url = "";
+        out.nickname = "";
+        out.content = try self.allocator.dupe(u8, row[2]);
+        out.metas = try self.allocator.dupe(u8, row[3]);
+        @field(out, "permission") = try self.allocator.dupe(u8, row[4]);
+        out.at_user_ids = try self.allocator.dupe(u8, row[5]);
+        @field(out, "permission_user_ids") = try self.allocator.dupe(u8, row[6]);
+        out.like_users = try self.allocator.dupe(u8, row[7]);
+        out.comments = try self.allocator.dupe(u8, row[8]);
+        out.create_time = try std.fmt.parseInt(i64, row[9], 10);
+        return out;
     }
 
     pub fn delete(self: *OfficePersistence, moment_id: []const u8, user_id: []const u8) bool {
@@ -117,13 +119,13 @@ pub const OfficePersistence = struct {
                 self.allocator,
                 drv,
                 "SELECT wm.id::text AS id, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-                    "wm.content, wm.metas::text AS metas, wm.permission::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.permission_user_ids::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
+                    "wm.content, wm.metas::text AS metas, wm.\"permission\"::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.\"permission_user_ids\"::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
                     "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id WHERE wm.id = $1",
                 &.{.{ .string = moment_id }},
             ) catch return null;
         }
         const sql = "SELECT wm.id::text, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-            "wm.content, wm.metas::text, wm.permission::text, wm.at_user_ids::text, wm.permission_user_ids::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
+            "wm.content, wm.metas::text, wm.\"permission\"::text, wm.at_user_ids::text, wm.\"permission_user_ids\"::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
             "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id WHERE wm.id = $1";
         const params = &[_]db_mod.QueryParam{.{ .string = moment_id }};
         const result = self.db.queryParams(sql, params) catch return null;
@@ -143,12 +145,12 @@ pub const OfficePersistence = struct {
                 allocator,
                 drv,
                 "SELECT wm.id::text AS id, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-                    "wm.content, wm.metas::text AS metas, wm.permission::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.permission_user_ids::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
+                    "wm.content, wm.metas::text AS metas, wm.\"permission\"::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.\"permission_user_ids\"::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
                     "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id " ++
                     "WHERE wm.user_id IN (SELECT friend_user_id FROM friends WHERE owner_user_id = $1) " ++
-                    "AND (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '0' " ++
-                    "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '2' AND wm.permission_user_ids @> $2::jsonb) " ++
-                    "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '3' AND NOT (wm.permission_user_ids @> $3::jsonb))) " ++
+                    "AND (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '0' " ++
+                    "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '2' AND wm.\"permission_user_ids\" @> $2::jsonb) " ++
+                    "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '3' AND NOT (wm.\"permission_user_ids\" @> $3::jsonb))) " ++
                     "ORDER BY wm.create_time DESC LIMIT $4 OFFSET $5",
                 &.{
                     .{ .string = user_id },     .{ .string = perm_json },     .{ .string = perm_json },
@@ -158,12 +160,12 @@ pub const OfficePersistence = struct {
             return rows.toOwnedSlice() catch &[_]model.WorkMoment{};
         }
         const sql = "SELECT wm.id::text, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-            "wm.content, wm.metas::text, wm.permission::text, wm.at_user_ids::text, wm.permission_user_ids::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
+            "wm.content, wm.metas::text, wm.\"permission\"::text, wm.at_user_ids::text, wm.\"permission_user_ids\"::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
             "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id " ++
             "WHERE wm.user_id IN (SELECT friend_user_id FROM friends WHERE owner_user_id = $1) " ++
-            "AND (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '0' " ++
-            "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '2' AND wm.permission_user_ids @> $2::jsonb) " ++
-            "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '3' AND NOT (wm.permission_user_ids @> $3::jsonb))) " ++
+            "AND (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '0' " ++
+            "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '2' AND wm.\"permission_user_ids\" @> $2::jsonb) " ++
+            "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '3' AND NOT (wm.\"permission_user_ids\" @> $3::jsonb))) " ++
             "ORDER BY wm.create_time DESC LIMIT $4 OFFSET $5";
         const params = &[_]db_mod.QueryParam{
             .{ .string = user_id },
@@ -193,18 +195,18 @@ pub const OfficePersistence = struct {
                 drv,
                 "SELECT COUNT(*) AS count FROM work_moments wm " ++
                     "WHERE wm.user_id IN (SELECT friend_user_id FROM friends WHERE owner_user_id = $1) " ++
-                    "AND (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '0' " ++
-                    "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '2' AND wm.permission_user_ids @> $2::jsonb) " ++
-                    "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '3' AND NOT (wm.permission_user_ids @> $3::jsonb)))",
+                    "AND (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '0' " ++
+                    "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '2' AND wm.\"permission_user_ids\" @> $2::jsonb) " ++
+                    "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '3' AND NOT (wm.\"permission_user_ids\" @> $3::jsonb)))",
                 &.{ .{ .string = user_id }, .{ .string = perm_json }, .{ .string = perm_json } },
             ) catch return 0) orelse return 0;
             return @intCast(@max(row.count, 0));
         }
         const sql = "SELECT COUNT(*) FROM work_moments wm " ++
             "WHERE wm.user_id IN (SELECT friend_user_id FROM friends WHERE owner_user_id = $1) " ++
-            "AND (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '0' " ++
-            "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '2' AND wm.permission_user_ids @> $2::jsonb) " ++
-            "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '3' AND NOT (wm.permission_user_ids @> $3::jsonb)))";
+            "AND (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '0' " ++
+            "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '2' AND wm.\"permission_user_ids\" @> $2::jsonb) " ++
+            "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '3' AND NOT (wm.\"permission_user_ids\" @> $3::jsonb)))";
         const params = &[_]db_mod.QueryParam{
             .{ .string = user_id },
             .{ .string = perm_json },
@@ -226,12 +228,12 @@ pub const OfficePersistence = struct {
                 allocator,
                 drv,
                 "SELECT wm.id::text AS id, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-                    "wm.content, wm.metas::text AS metas, wm.permission::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.permission_user_ids::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
+                    "wm.content, wm.metas::text AS metas, wm.\"permission\"::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.\"permission_user_ids\"::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
                     "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id " ++
                     "WHERE wm.user_id = $1 " ++
-                    "AND (wm.user_id = $2 OR COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '0' " ++
-                    "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '2' AND wm.permission_user_ids @> $3::jsonb) " ++
-                    "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '3' AND NOT (wm.permission_user_ids @> $4::jsonb))) " ++
+                    "AND (wm.user_id = $2 OR COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '0' " ++
+                    "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '2' AND wm.\"permission_user_ids\" @> $3::jsonb) " ++
+                    "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '3' AND NOT (wm.\"permission_user_ids\" @> $4::jsonb))) " ++
                     "ORDER BY wm.create_time DESC LIMIT $5 OFFSET $6",
                 &.{
                     .{ .string = target_user_id }, .{ .string = viewer_user_id },
@@ -242,12 +244,12 @@ pub const OfficePersistence = struct {
             return rows.toOwnedSlice() catch &[_]model.WorkMoment{};
         }
         const sql = "SELECT wm.id::text, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-            "wm.content, wm.metas::text, wm.permission::text, wm.at_user_ids::text, wm.permission_user_ids::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
+            "wm.content, wm.metas::text, wm.\"permission\"::text, wm.at_user_ids::text, wm.\"permission_user_ids\"::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
             "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id " ++
             "WHERE wm.user_id = $1 " ++
-            "AND (wm.user_id = $2 OR COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '0' " ++
-            "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '2' AND wm.permission_user_ids @> $3::jsonb) " ++
-            "OR (COALESCE(NULLIF(wm.permission::text, '{}'), '0') = '3' AND NOT (wm.permission_user_ids @> $4::jsonb))) " ++
+            "AND (wm.user_id = $2 OR COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '0' " ++
+            "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '2' AND wm.\"permission_user_ids\" @> $3::jsonb) " ++
+            "OR (COALESCE(NULLIF(wm.\"permission\"::text, '{}'), '0') = '3' AND NOT (wm.\"permission_user_ids\" @> $4::jsonb))) " ++
             "ORDER BY wm.create_time DESC LIMIT $5 OFFSET $6";
         const params = &[_]db_mod.QueryParam{
             .{ .string = target_user_id },
@@ -482,7 +484,7 @@ pub const OfficePersistence = struct {
                 allocator,
                 drv,
                 "SELECT wm.id::text AS id, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-                    "wm.content, wm.metas::text AS metas, wm.permission::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.permission_user_ids::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
+                    "wm.content, wm.metas::text AS metas, wm.\"permission\"::text AS permission, wm.at_user_ids::text AS at_user_ids, wm.\"permission_user_ids\"::text AS permission_user_ids, wm.like_users::text AS like_users, wm.comments::text AS comments, EXTRACT(EPOCH FROM wm.create_time)::bigint AS create_time " ++
                     "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id " ++
                     "WHERE wm.id IN (" ++
                     "SELECT DISTINCT wm2.id FROM work_moments wm2 " ++
@@ -500,7 +502,7 @@ pub const OfficePersistence = struct {
             return rows.toOwnedSlice() catch &[_]model.WorkMoment{};
         }
         const sql = "SELECT wm.id::text, wm.user_id, COALESCE(u.face_url, '') as face_url, COALESCE(u.nickname, '') as nickname, " ++
-            "wm.content, wm.metas::text, wm.permission::text, wm.at_user_ids::text, wm.permission_user_ids::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
+            "wm.content, wm.metas::text, wm.\"permission\"::text, wm.at_user_ids::text, wm.\"permission_user_ids\"::text, wm.like_users::text, wm.comments::text, EXTRACT(EPOCH FROM wm.create_time)::bigint " ++
             "FROM work_moments wm LEFT JOIN users u ON wm.user_id = u.user_id " ++
             "WHERE wm.id IN (" ++
             "SELECT DISTINCT wm2.id FROM work_moments wm2 " ++

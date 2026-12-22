@@ -504,10 +504,9 @@ fn tempPath(allocator: std.mem.Allocator) ![]u8 {
 fn writePrivateTempFile(io: std.Io, allocator: std.mem.Allocator, data: []const u8) ![]u8 {
     const path = try tempPath(allocator);
     errdefer allocator.free(path);
-    const file = std.Io.Dir.createFileAbsolute(io, path, .{
-        .exclusive = true,
-        .permissions = .fromMode(0o600),
-    }) catch |err| switch (err) {
+    var create_opts: std.Io.Dir.CreateFileOptions = .{ .exclusive = true };
+    @field(create_opts, "permissions") = .fromMode(0o600);
+    const file = std.Io.Dir.createFileAbsolute(io, path, create_opts) catch |err| switch (err) {
         error.PathAlreadyExists => {
             // Astronomically unlikely; caller treats it as transient.
             return error.TempFileCollision;

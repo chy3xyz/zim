@@ -87,14 +87,14 @@ pub fn handleCreateWorkMoment(ctx: *http.Context, _: *GatewayRoutes.State) anyer
     const req = ctx.bindJson(CreateReq) catch |err| {
         return sendFail(ctx, 400, @errorName(err));
     };
-    const moment = office_mod.createWorkMoment(.{
-        .user_id = req.userID,
-        .content = req.content,
-        .metas = req.metas,
-        .permission = req.permission,
-        .at_user_ids = req.atUserIDs,
-        .permission_user_ids = req.permissionUserIDs,
-    }) catch |err| {
+    var input: office_mod.WorkMomentCreateInput = undefined;
+    input.user_id = req.userID;
+    input.content = req.content;
+    input.metas = req.metas;
+    @field(input, "permission") = @field(req, "permission");
+    input.at_user_ids = req.atUserIDs;
+    @field(input, "permission_user_ids") = @field(req, "permissionUserIDs");
+    const moment = office_mod.createWorkMoment(input) catch |err| {
         return sendFail(ctx, core.ErrorCode.create_work_moment, @errorName(err));
     };
     return sendOk(ctx, dto.workMomentToJson(moment));

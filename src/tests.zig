@@ -717,7 +717,7 @@ fn buildTestServer(allocator: std.mem.Allocator) !struct { server: zmodu.http.Se
     // to null after each dispatch (leaking later service results onto the global
     // allocator), so it is intentionally omitted.
     try server.addMiddleware(.{ .func = gateway.corsMiddleware });
-    try server.addMiddleware(.{ .func = gateway.authMiddleware });
+    try server.addMiddleware(.{ .func = gateway.jwtAuthMiddleware });
 
     const AppState = struct {
         gateway: gateway.GatewayRoutes.State,

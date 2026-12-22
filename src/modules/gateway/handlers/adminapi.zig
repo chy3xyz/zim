@@ -2,7 +2,7 @@
 // Routes live in ../handlers.zig `admin_routes`.
 //
 // Auth model (Phase 121 — unified single-track): these routes are NOT in the
-// public whitelist, so authMiddleware requires a valid token; every handler
+// public whitelist, so jwtAuthMiddleware requires a valid token; every handler
 // then checks that the token owner holds the admin role (admin_accounts row or
 // legacy users.app_manager_level == 1) via helpers.requireAdminCaller. The
 // old `X-Admin-Secret` header is deprecated: still accepted from older panels
@@ -27,7 +27,7 @@ const helpers = @import("helpers.zig");
 const sendOk = helpers.sendOk;
 const sendFail = helpers.sendFail;
 
-/// Admin gate: valid token (authMiddleware) whose owner holds the admin role.
+/// Admin gate: valid token (jwtAuthMiddleware) whose owner holds the admin role.
 /// Returns the authenticated operator (the audit actor) on success.
 const requireAdminCaller = helpers.requireAdminCaller;
 
@@ -1484,6 +1484,11 @@ pub fn handleImportUserXlsx(ctx: *http.Context, _: *GatewayRoutes.State) anyerro
         return sendFail(ctx, core.ErrorCode.import_user, @errorName(err));
     };
     defer form.deinit();
+    zmodu.http.UploadGuard.checkForm(&form, .{
+        .extensions = &.{"xlsx"},
+        .formats = &.{.zip},
+        .max_bytes = 16 * 1024 * 1024,
+    }) catch |err| return sendFail(ctx, core.ErrorCode.import_user, @errorName(err));
     const part = form.file("data") orelse blk: {
         for (form.parts.items) |*p| {
             if (p.filename != null) break :blk p;

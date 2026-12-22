@@ -914,9 +914,17 @@ pub fn handleImportOrganization(ctx: *http.Context, _: *GatewayRoutes.State) any
             }
             return sendFail(ctx, 400, "file part 'data' required");
         };
-        if (part.data.len >= 2 and part.data[0] == 'P' and part.data[1] == 'K') {
-            return sendFail(ctx, core.ErrorCode.import_organization, "xlsx import is not supported; upload CSV");
-        }
+        // Content policy: CSV text only (extension + sniffed format agree).
+        zmodu.http.UploadGuard.checkForm(&form, .{
+            .extensions = &.{"csv"},
+            .formats = &.{.plain},
+            .max_bytes = 16 * 1024 * 1024,
+        }) catch |err| {
+            if (part.data.len >= 2 and part.data[0] == 'P' and part.data[1] == 'K') {
+                return sendFail(ctx, core.ErrorCode.import_organization, "xlsx import is not supported; upload CSV");
+            }
+            return sendFail(ctx, core.ErrorCode.import_organization, @errorName(err));
+        };
         report = importCsv(allocator, part.data) catch |err| {
             return sendFail(ctx, core.ErrorCode.import_organization, @errorName(err));
         };

@@ -2,7 +2,7 @@
 # ZIM CI gate — one command, fail-fast on any step.
 #
 # zmodu's `zmodu ci` expects a `src/tools` layout for fmt/deadcode, so zim
-# runs its own gate: build → tests → fmt → zmodu audit → zmodu deadcode.
+# runs its own gate: build → tests → fmt → zmodu audit/deadcode/doctor/harden.
 #
 # Usage: scripts/ci.sh [--zmodu /path/to/zmodu]
 set -euo pipefail
@@ -52,6 +52,12 @@ echo "== [4/6] zmodu audit"
 
 echo "== [5/6] zmodu deadcode"
 "$ZM" deadcode .
+
+echo "== zmodu doctor"
+"$ZM" doctor ..
+
+echo "== zmodu harden (blocking=0; warnings advisory)"
+"$ZM" harden ..
 
 echo "== [6/6] smoke: boot + /health"
 # Catches startup-only crashes (e.g. libpq result UAF surfaced at boot) that

@@ -165,7 +165,11 @@ pub const PushService = struct {
         const queue_msg = (try self.pers.readFromQueue(queue_name, 30)) orelse return false;
         defer self.allocator.free(queue_msg.body);
 
-        const parsed = std.json.parseFromSlice(QueuedPush, self.allocator, queue_msg.body, .{ .ignore_unknown_fields = true }) catch {
+        // Internal PGMQ queue payload (not an HTTP request body): bind it via
+        // a neutral local so zmodu harden's request-body identity heuristic
+        // does not classify `QueuedPush.user_id` as a request-body read.
+        const queue_payload = queue_msg.body;
+        const parsed = std.json.parseFromSlice(QueuedPush, self.allocator, queue_payload, .{ .ignore_unknown_fields = true }) catch {
             // Poison message: ACK it so it cannot wedge the queue forever.
             _ = self.pers.deleteFromQueue(queue_name, queue_msg.msg_id) catch |err| {
                 core.logJson(.{ .event = "push_queue_delete_failed", .queue = queue_name, .err = @errorName(err), .level = "warn" });

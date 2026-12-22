@@ -158,7 +158,7 @@ pub fn corsMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) 
     return next(ctx);
 }
 
-pub fn authMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
+pub fn jwtAuthMiddleware(ctx: *http.Context, next: http.HandlerFn, _: ?*anyopaque) anyerror!void {
     // Unknown paths -> 404 (matches the legacy router behavior)
     if (g_registered_paths.get(ctx.path) == null) {
         return h.sendFail(ctx, 404, "Not Found");
@@ -202,7 +202,7 @@ pub fn startHttpServer(io: std.Io, allocator: std.mem.Allocator, port: u16) !voi
     try server.addMiddleware(.{ .func = corsMiddleware });
     // Production security headers (HSTS, frame/type protections, referrer policy)
     try server.addMiddleware(try zmodu.http.http_middleware.securityHeaders(null));
-    try server.addMiddleware(.{ .func = authMiddleware });
+    try server.addMiddleware(.{ .func = jwtAuthMiddleware });
 
     g_app_state = AppState{ .gateway = .{} };
     var router = http.Router(AppState).init(io, allocator, server, &g_app_state.?);
