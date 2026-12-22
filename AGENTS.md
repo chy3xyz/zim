@@ -1367,6 +1367,28 @@ Edit `config/config.yaml`:
   `zig build test --summary all` **136/136 通过、0 泄漏**；fmt 干净；`scripts/ci.sh`
   全绿（见提交）。
 
+
+## Phase 129: 继续拆子域（crontask webhooks / bot agents+runtime / group notification）
+
+- **crontask**：`domains = webhooks`（`webhooks/deliver.zig` 公开），把
+  `deliverWebhookEvents`/`sendWebhookViaCurl`/`currentMillis` 从 `service.zig`
+  迁出；调度循环 `root.zig` 直接通过子域公开面调用，根服务保留
+  `CrontaskService`（cleanup/lease/queueDepth）。
+- **bot**：拆 `agents` 与 `runtime` 两个子域：
+  - `agents/{model,store}.zig`：Agent 结构/`agent_prefix`/`isAgentUserId` 与
+    `bot_agents` SQL（原 `persistence.zig` 迁移，删除旧文件）；
+  - `runtime/worker.zig`：消息检测、有界队列、worker、OpenAI 兼容调用与回复，
+    `allowed = &.{"agents"}` 只依赖 agents 公开面；
+  - `service.zig` 变为公开门面 + 生命周期（init/deinit 委托 worker.start/stop），
+    gateway/main/tests 调用面不变。
+- **group**：`domains = notification`（`notification/notify.zig` 公开）：sink 注入 +
+  1503/1505/1506 JSON 收敛；依赖 `model.GroupMember` 的
+  `isAdminRole/selectApplicationTipRecipients/freeMembers` 留在根 `service.zig`；
+  `notify.zig` 不再 import group 模型，`api/service` import 更新。
+- 文档：`docs/modulith-subdomains.md` 增加已落地 2.4–2.6 与候选表更新；
+  `zmodu doctor .` 20 模块 0 blocking（仅 gateway 依赖数 advisory）；
+  `zig build test --summary all` **136/136 通过**；`scripts/ci.sh` 全绿（见提交）。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

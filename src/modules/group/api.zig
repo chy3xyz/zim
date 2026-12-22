@@ -197,6 +197,6 @@ pub fn getSpecifiedUserGroupRequestInfo(user_id: []const u8, group_id: []const u
 
 /// Wire the system-notification sender (main.zig → message.sendNotification).
 /// Without it, group application tips (1503/1505/1506) are silent no-ops.
-pub fn setNotificationSink(sink: ?@import("notify.zig").Sink) void {
-    @import("notify.zig").setSink(sink);
+pub fn setNotificationSink(sink: ?@import("notification/notify.zig").Sink) void {
+    @import("notification/notify.zig").setSink(sink);
 }

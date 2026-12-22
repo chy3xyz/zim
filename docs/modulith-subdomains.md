@@ -73,6 +73,46 @@ Phase 128 把模块元数据从 `src/modules/<name>.zig` 迁入 `src/modules/<na
 - 后续如拆分 `delivery`，需先把 `push/service.zig` 中对 `root.zig` 的
   `@import("root.zig").getService()` 反转为注入，避免子域反向依赖组合层。
 
+### 2.4 `crontask`：`webhooks` 子域
+
+```zig
+.domains = &.{
+    .{ .name = "webhooks", .path = "webhooks", .public = &.{"deliver.zig"} },
+},
+```
+
+- webhook 待投递事件的 curl 投递（含 0600 `--config` 传 secret）从
+  `service.zig` 抽到 `webhooks/deliver.zig`；调度循环 `root.zig` 直接调用
+  子域公开面，`cleanup/leases/queueDepth` 仍在根服务中。
+
+### 2.5 `bot`：`agents` + `runtime` 两个子域
+
+```zig
+.domains = &.{
+    .{ .name = "agents", .path = "agents", .public = &.{ "model.zig", "store.zig" } },
+    .{ .name = "runtime", .path = "runtime", .public = &.{"worker.zig"}, .allowed = &.{"agents"} },
+},
+```
+
+- `agents`：机器人模型/前缀约定（`agents/model.zig`）+ `bot_agents` 持久化
+  （`agents/store.zig`，原 `persistence.zig` 迁移，不再以 persistence 命名暴露）。
+- `runtime`：消息事件检测、有界 AI 任务队列、OpenAI 兼容调用、回复投递
+  （`runtime/worker.zig`）；只依赖 `agents` 公开面（`allowed = &.{"agents"}`）。
+- `service.zig` 仅保留公开门面与模块生命周期（`start/stop` 委托 runtime）。
+
+### 2.6 `group`：`notification` 子域
+
+```zig
+.domains = &.{
+    .{ .name = "notification", .path = "notification", .public = &.{"notify.zig"} },
+},
+```
+
+- 应用入群通知（1503/1505/1506）的 sink 注入与 JSON 构造收敛到
+  `notification/notify.zig`（只依赖 `core.ContentType`，不反向依赖群模型）。
+- 依赖 `model.GroupMember` 的 receiver 筛选/释放 helper 留在 `service.zig`
+  根组合层；子域与主群业务解耦。
+
 ## 3. 仍需后续拆分的候选子域
 
 `zmodu doctor` 现在对全部 20 个模块生效；以下模块内部仍有多个内聚业务面，
@@ -85,10 +125,9 @@ Phase 128 把模块元数据从 `src/modules/<name>.zig` 迁入 `src/modules/<na
 | `office` | `moments` / `tags` / `collects` | `office/persistence.zig` 900 行 + `service.zig` 混合工作圈/标签/收藏；可按资源拆文件并声明各自表 owner |
 | `organization` | `departments`（部门树/排序） / `members`（成员/用户映射） | `persistence.zig` 558 行含两套实体，适合拆 `department`/`user` 子域 |
 | `message` | `send` / `query` / `recall-edit` / `receipt` | `message/service.zig` 866 行 + `persistence.zig` 841 行；热路径跨子域需通过 `service` 公开面 |
-| `group` | `membership`（成员/角色/申请） / `notification`（`notify.zig`） | `notify.zig` 已独立；可把群通知 JSON 构造下沉为子域接口 |
+| `group` | `membership`（成员/角色/申请） | `notification` 已拆出；群核心仍在 model/persistence/service，可按成员/申请再拆 |
 | `auth` | `tokens` / `verification`（验证码/限流） / `password` | 目前 `service.zig` 493 行单文件，逻辑上三块可分离 |
-| `crontask` | `cleanup` / `leases` / `webhook-dispatch` | 单线程循环目前统一调度，拆后可分别测试与限流 |
-| `bot` | `agents`（管理/配置） / `runtime`（AI 调用/回复队列） | `bot/service.zig` 现由管理+worker 运行时共置；拆后 `runtime` 只依赖 `agents` 公开面 |
+| `crontask` | `cleanup` / `leases` | `webhooks` 已拆出；清理与租约仍在 `CrontaskService`，可按执行任务拆分 |
 
 ### 3.1 判定原则（modulith 最佳实践）
 

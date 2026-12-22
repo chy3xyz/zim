@@ -3,6 +3,7 @@ const core = @import("core");
 const db_mod = @import("../db_postgres/service.zig");
 const config_mod = @import("../config/api.zig");
 const service = @import("service.zig");
+const webhooks = @import("webhooks/deliver.zig");
 
 // g_running is atomic: the loop reads it every slice and deinit writes it
 // from another thread — a plain bool races (the optimizer may hoist the
@@ -57,7 +58,7 @@ fn crontaskLoop() void {
         iteration += 1;
         std.log.info("[Crontask] Running scheduled tasks (iteration {d})", .{iteration});
 
-        service.deliverWebhookEvents(g_io orelse continue) catch |err| {
+        webhooks.deliverWebhookEvents(g_io orelse continue) catch |err| {
             std.log.err("[Crontask] deliverWebhookEvents failed: {}", .{err});
         };
 

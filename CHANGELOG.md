@@ -10,6 +10,14 @@ compatible with OpenIM.
 
 ### Changed
 
+- **Subdomain split round 2 (Phase 129)**: `crontask` gains a `webhooks`
+  subdomain (`webhooks/deliver.zig` owning curl delivery); `bot` splits into
+  `agents` (`agents/model.zig`, `agents/store.zig`) and `runtime`
+  (`runtime/worker.zig`, allowed `agents`) with `service.zig` as a stable
+  facade; `group` extracts `notification/notify.zig` (sink + 1503/1505/1506
+  payload builders, no model dependency) while member-dependent helpers stay
+  in the group service. Doctor still reports 20 modules, 0 blocking; tests
+  136/136.
 - **zmodu `v0.43.20 → v0.43.21` + Modulith subdomains (Phase 128)**:
   `zmodu doctor` now discovers all 20 zim modules from `module.zig` metadata
   (moved out of the legacy `src/modules/<name>.zig` barrels; public surfaces

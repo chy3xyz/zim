@@ -5,7 +5,7 @@ const core = @import("core");
 const event_bus_mod = @import("../event_bus/api.zig");
 const webhook = @import("../third/webhook/webhook.zig");
 const model = @import("model.zig");
-const notify = @import("notify.zig");
+const notify = @import("notification/notify.zig");
 const persistence = @import("persistence.zig");
 const zent = @import("zent");
 const zent_db = @import("../../zent_db.zig");
@@ -407,8 +407,8 @@ pub const GroupService = struct {
             core.logJson(.{ .event = "group_application_tip_members_failed", .module = "group", .level = "warn", .err = @errorName(e) });
             return;
         };
-        defer notify.freeMembers(allocator, members);
-        const recipients = notify.selectApplicationTipRecipients(allocator, members, user_id) catch return;
+        defer freeMembers(allocator, members);
+        const recipients = selectApplicationTipRecipients(allocator, members, user_id) catch return;
         defer allocator.free(recipients);
         if (recipients.len == 0) return;
         const content = notify.joinApplicationContent(allocator, group_id, user_id, req_msg) catch return;
@@ -458,3 +458,82 @@ pub const GroupService = struct {
         return list[0];
     }
 };
+/// Group owner/admin roles (schema mirrors Go's role levels: 20 owner,
+/// 60 admin, 100 ordinary member).
+pub fn isAdminRole(role_level: i16) bool {
+    return role_level == @backingInt(model.MemberRole.owner) or
+        role_level == @backingInt(model.MemberRole.admin);
+}
+
+/// Owner/admin recipients for a join-application tip, excluding the applicant
+/// (and anyone whose role is no longer administrative). Returned slices borrow
+/// from `members`.
+pub fn selectApplicationTipRecipients(
+    allocator: std.mem.Allocator,
+    members: []const model.GroupMember,
+    applicant_user_id: []const u8,
+) ![]const []const u8 {
+    var recipients = std.ArrayList([]const u8).empty;
+    defer recipients.deinit(allocator);
+    for (members) |member| {
+        if (std.mem.eql(u8, member.user_id, applicant_user_id)) continue;
+        if (!isAdminRole(member.role_level)) continue;
+        try recipients.append(allocator, member.user_id);
+    }
+    return recipients.toOwnedSlice(allocator);
+}
+
+/// Release a member list produced by `GroupPersistence` (every string field is
+/// owned by the caller).
+pub fn freeMembers(allocator: std.mem.Allocator, members: []model.GroupMember) void {
+    for (members) |member| {
+        allocator.free(member.group_id);
+        allocator.free(member.user_id);
+        allocator.free(member.nickname);
+        allocator.free(member.face_url);
+        allocator.free(member.inviter_user_id);
+        allocator.free(member.operator_user_id);
+        allocator.free(member.ex);
+    }
+    allocator.free(members);
+}
+
+const std_testing = @import("std");
+fn testGroupMember(user_id: []const u8, role_level: i16) model.GroupMember {
+    return .{
+        .group_id = "g1",
+        .user_id = user_id,
+        .nickname = "",
+        .face_url = "",
+        .app_manager_level = 0,
+        .role_level = role_level,
+        .join_time = 0,
+        .join_source = 0,
+        .inviter_user_id = "",
+        .operator_user_id = "",
+        .mute_end_time = 0,
+        .ex = "",
+        .updated_at = 0,
+    };
+}
+
+test "group notify: reviewer selection and admin roles" {
+    const allocator = std_testing.testing.allocator;
+    const members = [_]model.GroupMember{
+        testGroupMember("owner", @backingInt(model.MemberRole.owner)),
+        testGroupMember("admin", @backingInt(model.MemberRole.admin)),
+        testGroupMember("member", @backingInt(model.MemberRole.member)),
+        testGroupMember("applicant", @backingInt(model.MemberRole.admin)),
+        testGroupMember("nobody", 0),
+    };
+    try std_testing.testing.expect(isAdminRole(@backingInt(model.MemberRole.owner)));
+    try std_testing.testing.expect(isAdminRole(@backingInt(model.MemberRole.admin)));
+    try std_testing.testing.expect(!isAdminRole(@backingInt(model.MemberRole.member)));
+    try std_testing.testing.expect(!isAdminRole(0));
+
+    const recipients = try selectApplicationTipRecipients(allocator, &members, "applicant");
+    defer allocator.free(recipients);
+    try std_testing.testing.expectEqual(@as(usize, 2), recipients.len);
+    try std_testing.testing.expectEqualStrings("owner", recipients[0]);
+    try std_testing.testing.expectEqualStrings("admin", recipients[1]);
+}
