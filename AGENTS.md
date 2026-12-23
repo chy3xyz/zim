@@ -1438,6 +1438,17 @@ Edit `config/config.yaml`:
   object/rtc-sfu/perf）；`zig build test --summary all` 136/136；fmt/audit/deadcode/
   doctor/harden 全绿。
 
+
+## Phase 132: 多租户架构方案文档（Future Extension）
+
+- 新增 `docs/multi-tenancy-plan.md`（设计稿，未实施，零运行时代码改动）：记录当前
+  单租户审计（无 tenant_id、JWT 无 tid、全局配置/队列/通道/租约）、企业微信式
+  Tenant/Corp 模型、Shared/Shard-Schema/Silo 混合隔离、Host/企业编码租户解析、
+  JWT `tid/aud`、schema/RLS/z ent 路由方案、20 模块改造矩阵、事件/队列/WS/fanout/
+  存储/RTC/后台/机器人/指标运行时隔离及 Phase 0–4 分阶段路线与验收标准。
+- `docs/README.md` 数据层索引与 `docs/ROADMAP.md` Scale/availability 表加入链接；
+  `CHANGELOG.md` 记录设计稿；后续实施按文档阶段推进。
+
 ## 遗留项（Phase 35 之后）
 
 - **gateway handler 已按域拆分**（Phase 49）：`gateway/handlers.zig` 4125 行拆为 298 行骨架 + `handlers/{helpers,auth,account,user,friend,group,message,conversation,encryption,office,organization,third,statistics,rtc,jssdk,health}.zig` 16 个域文件；新增 handler 遵循同结构

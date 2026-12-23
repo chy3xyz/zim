@@ -51,6 +51,8 @@ welcome — see [CONTRIBUTING.md](../CONTRIBUTING.md).
 | Document | Language | What it covers |
 |----------|----------|----------------|
 | [zent migration](zent-migration.md) | ZH | Dual-path persistence pattern, typed vs raw selection rules, transaction allocator rules, migration status |
+| [Multi-tenancy plan](multi-tenancy-plan.md) | ZH | Enterprise/WeCom-like tenant model, isolation modes, auth/data/runtime design, phased future extension |
+
 | [sqlx migration assessment](sqlx-migration-assessment.md) | ZH | Historical evaluation of moving from the libpq wrapper to zmodu sqlx (not adopted) |
 | [zigmodu sqlx patch](zigmodu-sqlx-patch.md) | ZH | Historical patch notes for a pre-release toolchain incompatibility (fixed upstream) |
 | [Structured logger patch](structured-logger-patch.md) | ZH | Historical patch notes; zim now logs through `core.logJson` |

@@ -52,6 +52,7 @@ Status values: **Done**, **In progress**, **Planned**, **Not started**,
 | Multi-region topology | Not started | Design in [multi-region.md](multi-region.md); single writer now, no cross-region fanout or read/write splitting |
 | Real-time online-status fanout across replicas | Planned | 2005 subscriptions are process-local; cross-replica status is read from the table, not pushed |
 | Load shedding / admission control tuning | In progress | Module bulkheads and `max_qps` exist; per-tenant budgets are not modeled |
+| Multi-tenancy (enterprise/WeCom-like tenants) | Design done (future extension) | Design in [multi-tenancy-plan.md](multi-tenancy-plan.md): current zim is single-tenant; plan covers Tenant control plane, auth/domain/JWT tid, data-model/RLS/shard/silo, all runtime components and phased rollout; implementation not started |
 
 ## Protocol and compatibility
 

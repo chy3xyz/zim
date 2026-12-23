@@ -10,6 +10,13 @@ compatible with OpenIM.
 
 ### Changed
 
+- **Multi-tenancy design (future extension)**: added
+  [docs/multi-tenancy-plan.md](docs/multi-tenancy-plan.md) documenting the
+  enterprise/WeCom-like tenant model, current single-tenant audit, isolation
+  modes (shared/shard/schema/silo), host/corp + JWT `tid` resolution, schema/RLS
+  plan, 20-module impact matrix, runtime isolation (events/PGMQ/leases/WS/
+  fanout/storage/RTC), and phased rollout with exit criteria. Design only;
+  runtime behavior unchanged.
 - **Smoke leak audit + fixes (Phase 131)**: full smoke suite (with short soak)
   passed but shutdown logs showed 493/412 SafeAllocator leaks. Fixed:
   per-frame/per-request arenas around WebSocket inline dispatch
